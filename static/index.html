@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent-Agent · Claude Code fleet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
+<style>
+:root{
+  --background: oklch(0.9670 0.0029 264.5419);
+  --foreground: oklch(0.2103 0.0059 285.8852);
+  --card: oklch(0.9846 0.0017 247.8389);
+  --card-foreground: oklch(0.3211 0 0);
+  --primary: oklch(0.6231 0.1880 259.8145);
+  --primary-foreground: oklch(0.9846 0.0017 247.8389);
+  --muted: oklch(0.9846 0.0017 247.8389);
+  --muted-foreground: oklch(0.5510 0.0234 264.3637);
+  --accent: oklch(0.9276 0.0058 264.5313);
+  --destructive: oklch(0.6368 0.2078 25.3313);
+  --border: oklch(0.9276 0.0058 264.5313);
+  --input: oklch(0.9276 0.0058 264.5313);
+  --ring: oklch(0.5461 0.2152 262.8809);
+  --status-active: oklch(0.62 0.18 145);
+  --status-idle:   oklch(0.65 0.16 85);
+  --status-init:   oklch(0.55 0.18 250);
+  --status-down:   oklch(0.60 0.20 25);
+  --status-resp:   oklch(0.55 0.20 300);
+  --radius: 0.375rem;
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --shadow-sm: 0 1px 3px 0 rgba(0,0,0,.06), 0 1px 2px -1px rgba(0,0,0,.06);
+  --shadow-md: 0 2px 8px -2px rgba(0,0,0,.08), 0 4px 12px -4px rgba(0,0,0,.06);
+}
+.dark{
+  --background: oklch(0.2046 0 0);
+  --foreground: oklch(0.9219 0 0);
+  --card: oklch(0.2686 0 0);
+  --card-foreground: oklch(0.9219 0 0);
+  --primary: oklch(0.6957 0.1867 48.9622);
+  --primary-foreground: oklch(1 0 0);
+  --muted: oklch(0.2393 0 0);
+  --muted-foreground: oklch(0.7155 0 0);
+  --accent: oklch(0.4386 0 0);
+  --destructive: oklch(0.7106 0.1661 22.2162);
+  --border: oklch(0.3715 0 0);
+  --input: oklch(0.4386 0 0);
+  --ring: oklch(0.7486 0.1613 44.8682);
+  --status-active: oklch(0.74 0.20 145);
+  --status-idle:   oklch(0.78 0.18 85);
+  --status-init:   oklch(0.70 0.15 250);
+  --status-down:   oklch(0.68 0.20 25);
+  --status-resp:   oklch(0.72 0.17 300);
+  --shadow-sm: 0 1px 3px 0 rgba(0,0,0,.4);
+  --shadow-md: 0 4px 16px -4px rgba(0,0,0,.5);
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--background);color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+.mono{font-family:var(--font-mono)}
+.muted{color:var(--muted-foreground)}
+button{font-family:inherit;font-size:13px;cursor:pointer}
+input,select{font-family:inherit}
+
+header{position:sticky;top:0;z-index:20;display:flex;flex-direction:column;gap:10px;
+  padding:12px 22px;border-bottom:1px solid var(--border);
+  background:color-mix(in oklch,var(--background) 90%,transparent);backdrop-filter:blur(8px)}
+.hrow{display:flex;align-items:center;gap:14px;flex-wrap:wrap;width:100%}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;letter-spacing:-.01em}
+.brand .dot{width:9px;height:9px;border-radius:50%;background:var(--status-active);box-shadow:0 0 0 3px color-mix(in oklch,var(--status-active) 22%,transparent)}
+.stats{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.stat{display:flex;align-items:baseline;gap:5px}
+.stat b{font-size:16px;font-weight:600}
+.spacer{flex:1}
+.wrap{padding:20px 22px;max-width:1560px;margin:0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(430px,1fr));gap:16px}
+
+.search{border:1px solid var(--input);background:var(--background);color:var(--foreground);
+  border-radius:var(--radius);padding:7px 11px;font-size:13px;outline:none;min-width:230px}
+.search:focus{border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 20%,transparent)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;cursor:pointer;user-select:none;
+  border:1px solid var(--border);background:var(--card);color:var(--muted-foreground)}
+.chip.on{background:color-mix(in oklch,var(--c,var(--primary)) 16%,transparent);color:var(--c,var(--primary));
+  border-color:color-mix(in oklch,var(--c,var(--primary)) 38%,transparent)}
+.chip .n{opacity:.65;margin-left:4px}
+.chip.busy{--c:var(--status-active)}.chip.idle{--c:var(--status-idle)}.chip.stuck{--c:var(--status-down)}
+.chip.queued{--c:var(--primary)}.chip.blocked{--c:var(--status-init)}.chip.responding{--c:var(--status-resp)}
+.ctrlgroup{display:flex;align-items:center;gap:6px}
+.sel{border:1px solid var(--input);background:var(--background);color:var(--foreground);
+  border-radius:var(--radius);padding:6px 8px;font-size:12.5px;outline:none}
+.sel.sm{padding:3px 6px;font-size:11.5px}
+.sel:focus{border-color:var(--ring)}
+
+.btn{border:1px solid var(--border);background:var(--card);color:var(--card-foreground);padding:6px 11px;border-radius:var(--radius);font-weight:500;display:inline-flex;align-items:center;gap:6px;transition:.12s}
+.btn:hover{background:var(--accent)}
+.btn.primary{background:var(--primary);color:var(--primary-foreground);border-color:transparent}
+.btn.primary:hover{filter:brightness(1.07)}
+.btn.sm{padding:4px 9px;font-size:12px}
+.btn.danger:hover{background:color-mix(in oklch,var(--destructive) 16%,transparent);color:var(--destructive);border-color:color-mix(in oklch,var(--destructive) 40%,transparent)}
+.iconbtn{border:1px solid var(--border);background:var(--card);color:var(--card-foreground);width:32px;height:32px;border-radius:var(--radius);display:inline-flex;align-items:center;justify-content:center}
+.iconbtn:hover{background:var(--accent)}
+
+.card{background:var(--card);border:1px solid var(--border);border-radius:calc(var(--radius) + 3px);box-shadow:var(--shadow-sm);overflow:hidden;display:flex;flex-direction:column}
+.card.stuck{border-color:color-mix(in oklch,var(--status-down) 55%,var(--border));box-shadow:0 0 0 1px color-mix(in oklch,var(--status-down) 30%,transparent),var(--shadow-md)}
+.card-head{padding:13px 15px 10px;display:flex;gap:10px;align-items:flex-start}
+.head-right{display:flex;align-items:center;gap:8px;flex:none}
+.cardx{border:none;background:transparent;color:var(--muted-foreground);width:24px;height:24px;border-radius:var(--radius);font-size:14px;line-height:1;cursor:pointer;flex:none}
+.cardx:hover{background:color-mix(in oklch,var(--destructive) 16%,transparent);color:var(--destructive)}
+.card-title{font-weight:600;font-size:14px;letter-spacing:-.01em;display:flex;gap:8px;align-items:center;min-width:0}
+.card-title .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cwd{font-size:11.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}
+
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;white-space:nowrap;background:color-mix(in oklch,var(--c) 16%,transparent);color:var(--c);border:1px solid color-mix(in oklch,var(--c) 30%,transparent)}
+.badge .bd{width:6px;height:6px;border-radius:50%;background:var(--c)}
+.badge.busy{--c:var(--status-active)}.badge.idle{--c:var(--status-idle)}.badge.stuck{--c:var(--status-down)}
+.badge.blocked{--c:var(--status-init)}.badge.queued{--c:var(--primary)}.badge.responding{--c:var(--status-resp)}.badge.gray{--c:var(--muted-foreground)}
+.pulse .bd{animation:pulse 1.3s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+
+.metrics{padding:2px 15px 10px;display:grid;grid-template-columns:1fr 1fr;gap:7px 16px}
+.m{display:flex;flex-direction:column;gap:1px;min-width:0}
+.m .k{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted-foreground);font-weight:600}
+.m .v{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctx{grid-column:1 / -1}
+.bar{height:5px;border-radius:999px;background:color-mix(in oklch,var(--muted-foreground) 20%,transparent);margin-top:4px;overflow:hidden}
+.bar > i{display:block;height:100%;border-radius:999px;background:var(--primary);transition:width .4s}
+.bar.hot > i{background:var(--status-down)}
+
+.resprow{display:flex;align-items:center;gap:6px;padding:0 15px 10px;font-size:11px;color:var(--muted-foreground)}
+.resprow .lbl{text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+
+.screen{margin:0 15px;border:1px solid var(--border);border-radius:var(--radius);background:#0b0b0e;color:#cfd3dc;font-family:var(--font-mono);font-size:11px;line-height:1.4;padding:9px 11px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.screen::-webkit-scrollbar{width:7px;height:7px}
+.screen::-webkit-scrollbar-thumb{background:#333;border-radius:6px}
+
+.act{padding:11px 15px 4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.lastaction{padding:2px 15px 10px;font-size:12px;color:var(--muted-foreground)}
+.lastaction b{color:var(--foreground);font-weight:500}
+.sendrow{padding:0 15px 14px;display:flex;gap:6px}
+.sendrow input{flex:1;min-width:0;border:1px solid var(--input);background:var(--background);color:var(--foreground);border-radius:var(--radius);padding:7px 10px;font-size:13px;outline:none}
+.sendrow input:focus{border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 20%,transparent)}
+
+.switch{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:500}
+.card-head .switch{margin-left:auto}
+.sw{width:34px;height:19px;border-radius:999px;background:color-mix(in oklch,var(--muted-foreground) 35%,transparent);position:relative;transition:.15s;flex:none;cursor:pointer}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;transition:.15s;box-shadow:var(--shadow-sm)}
+.sw.on{background:var(--primary)}
+.sw.on::after{left:17px}
+
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(2px);z-index:40;display:none;align-items:center;justify-content:center;padding:20px}
+.overlay.show{display:flex}
+.modal{background:var(--card);border:1px solid var(--border);border-radius:calc(var(--radius) + 4px);box-shadow:var(--shadow-md);width:min(1050px,96vw);max-height:92vh;display:flex;flex-direction:column;overflow:hidden}
+.modal-head{padding:13px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+.modal-body{padding:16px;overflow:auto}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:13px}
+.field label{font-size:12px;font-weight:600;color:var(--muted-foreground)}
+.field input{border:1px solid var(--input);background:var(--background);color:var(--foreground);border-radius:var(--radius);padding:9px 11px;font-size:14px;outline:none}
+.field input:focus{border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 20%,transparent)}
+#termHost{width:100%;height:60vh;background:#0b0b0e;border-radius:var(--radius);padding:8px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:60;background:var(--card);border:1px solid var(--border);box-shadow:var(--shadow-md);border-radius:var(--radius);padding:9px 15px;font-size:13px;opacity:0;transition:.2s;pointer-events:none}
+.toast.show{opacity:1}
+.empty{padding:60px 20px;text-align:center;color:var(--muted-foreground)}
+.tmuxline{font-size:11px;margin-top:4px;cursor:pointer;display:inline-flex;gap:5px;align-items:center;color:var(--muted-foreground)}
+.tmuxline:hover{color:var(--foreground)}
+.tmuxline .ren{opacity:.55}
+.dlg-input{width:100%;margin-bottom:14px;border:1px solid var(--input);background:var(--background);color:var(--foreground);border-radius:var(--radius);padding:9px 11px;font-size:14px;outline:none;font-family:var(--font-mono)}
+.dlg-input:focus{border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklch,var(--ring) 20%,transparent)}
+.btn.solid-danger{background:var(--destructive);color:#fff;border-color:transparent}
+.btn.solid-danger:hover{filter:brightness(1.07);background:var(--destructive)}
+</style>
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <div class="brand"><span class="dot"></span> Agent-Agent</div>
+    <div class="stats" id="stats"></div>
+    <div class="spacer"></div>
+    <button class="btn primary" onclick="openLaunch()">+ New Agent</button>
+    <button class="btn" onclick="renameAll()" title="rename all numeric tmux sessions to their folder name">⧉ Name sessions</button>
+    <button class="iconbtn" title="Toggle theme" onclick="toggleTheme()">◐</button>
+  </div>
+  <div class="hrow">
+    <input id="search" class="search" placeholder="search  title / dir / model / branch…" oninput="render()">
+    <div class="chips" id="chips"></div>
+    <div class="spacer"></div>
+    <div class="ctrlgroup">
+      <span class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;font-weight:600">responder</span>
+      <select id="gModel" class="sel" onchange="saveSettings()" title="responder model (global default)"></select>
+      <select id="gEffort" class="sel" onchange="saveSettings()" title="responder effort (global default)"></select>
+    </div>
+    <label class="switch">auto-babysit all <span class="sw" id="autoAll" onclick="toggleAutoAll()"></span></label>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" style="display:none"></div>
+</div>
+
+<!-- launch modal -->
+<div class="overlay" id="launchOverlay">
+  <div class="modal" style="width:min(560px,96vw)">
+    <div class="modal-head"><b>Launch a Claude Code agent</b><div class="spacer"></div><button class="iconbtn" onclick="closeLaunch()">✕</button></div>
+    <div class="modal-body">
+      <div class="field"><label>Directory (any path)</label><input id="lCwd" placeholder="/Users/husein.z/Documents/…" spellcheck="false"></div>
+      <div class="field"><label>Session name (optional)</label><input id="lName" placeholder="auto from folder name" spellcheck="false"></div>
+      <div class="field"><label>Initial prompt (optional)</label><input id="lPrompt" placeholder="e.g. review the failing tests and fix them" spellcheck="false"></div>
+      <p class="muted" style="font-size:12px;margin:0 0 14px">Runs <span class="mono">claude --dangerously-skip-permissions</span> in a new tmux session.</p>
+      <button class="btn primary" style="width:100%;justify-content:center" onclick="doLaunch()">Launch agent</button>
+    </div>
+  </div>
+</div>
+
+<!-- live terminal modal -->
+<div class="overlay" id="termOverlay">
+  <div class="modal">
+    <div class="modal-head">
+      <span class="badge busy"><span class="bd"></span>LIVE</span>
+      <b id="termTitle">terminal</b>
+      <div class="spacer"></div>
+      <button class="btn sm" onclick="termSendKey('Escape')">Esc</button>
+      <button class="iconbtn" onclick="closeTerm()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="termHost"></div>
+      <div class="sendrow" style="padding:12px 0 0">
+        <input id="termInput" placeholder="type to this agent and press Enter…" spellcheck="false" onkeydown="if(event.key==='Enter'){termSendLine()}">
+        <button class="btn primary" onclick="termSendLine()">Send</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- themed confirm / prompt dialog -->
+<div class="overlay" id="dlgOverlay">
+  <div class="modal" style="width:min(440px,94vw)">
+    <div class="modal-body">
+      <div id="dlgTitle" style="font-weight:600;font-size:15px;margin-bottom:8px"></div>
+      <div id="dlgMsg" class="muted" style="font-size:13px;margin-bottom:14px;white-space:pre-line"></div>
+      <input id="dlgInput" class="dlg-input" style="display:none" spellcheck="false"
+             onkeydown="if(event.key==='Enter')dlgAccept();">
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn" id="dlgCancel" onclick="dlgCancel()">Cancel</button>
+        <button class="btn primary" id="dlgOk" onclick="dlgAccept()">OK</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ---------- theme ----------
+(function(){ const t=localStorage.getItem('aa-theme')|| (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+  if(t==='dark') document.documentElement.classList.add('dark'); })();
+function toggleTheme(){ const d=document.documentElement.classList.toggle('dark'); localStorage.setItem('aa-theme', d?'dark':'light'); }
+
+// ---------- helpers ----------
+const $=s=>document.querySelector(s);
+function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),2200); }
+function fmtTok(n){ n=n||0; if(n>=1e6) return (n/1e6).toFixed(2)+'M'; if(n>=1e3) return (n/1e3).toFixed(1)+'k'; return ''+n; }
+function fmtDur(s){ s=Math.max(0,s|0); if(s<60) return s+'s'; const m=(s/60)|0,r=s%60; if(m<60) return m+'m '+r+'s'; const h=(m/60)|0; return h+'h '+(m%60)+'m'; }
+function uptime(ms){ return ms? fmtDur((Date.now()-Number(ms))/1000):'—'; }
+function ago(ms){ return ms? fmtDur((Date.now()-ms)/1000)+' ago':''; }
+function esc(s){ return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function ansiStrip(s){ return (s||'').replace(/\x1b\[[0-9;?]*[A-Za-z]/g,''); }
+async function post(url,body){ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  if(!r.ok){ toast('✕ '+(await r.text())); throw new Error('http '+r.status); } return r.json(); }
+
+const STATUS_LABEL={busy:'working',idle:'idle',stuck:'stuck',blocked:'rate-limited',queued:'queued',responding:'agent-agent typing…'};
+const CHIP_DEFS=[['responding','typing'],['busy','working'],['idle','idle'],['stuck','stuck'],['queued','queued'],['blocked','rate-limited']];
+let DATA={agents:[],config:{}};
+let FILTERS=new Set();
+const cards=new Map();
+
+async function poll(){ try{ DATA=await fetch('/api/agents').then(r=>r.json()); }catch(e){ return; } populateGlobals(); render(); }
+
+function optionList(vals, cur){ return vals.map(v=>`<option value="${v}" ${v===cur?'selected':''}>${v}</option>`).join(''); }
+function populateGlobals(){ const c=DATA.config||{}; if(!c.models) return;
+  const gm=$('#gModel'), ge=$('#gEffort');
+  if(!gm.dataset.init){ gm.innerHTML=optionList(c.models,c.model); gm.dataset.init='1'; }
+  if(!ge.dataset.init){ ge.innerHTML=optionList(c.efforts,c.effort); ge.dataset.init='1'; }
+  if(document.activeElement!==gm) gm.value=c.model;
+  if(document.activeElement!==ge) ge.value=c.effort;
+}
+
+function render(){
+  const ags=DATA.agents||[];
+  const n={}; ags.forEach(a=>n[a.status_class]=(n[a.status_class]||0)+1);
+  $('#stats').innerHTML=`
+    <div class="stat"><b>${ags.length}</b><span class="muted">agents</span></div>
+    <div class="stat"><b style="color:var(--status-active)">${n.busy||0}</b><span class="muted">working</span></div>
+    <div class="stat"><b style="color:var(--status-down)">${n.stuck||0}</b><span class="muted">stuck</span></div>
+    <div class="stat"><b style="color:var(--status-init)">${n.blocked||0}</b><span class="muted">limited</span></div>`;
+  $('#chips').innerHTML=CHIP_DEFS.map(([k,lbl])=>`<span class="chip ${k} ${FILTERS.has(k)?'on':''}" onclick="toggleFilter('${k}')">${lbl}<span class="n">${n[k]||0}</span></span>`).join('');
+  const mapped=ags.filter(a=>a.target);
+  $('#autoAll').classList.toggle('on', mapped.length>0 && mapped.every(a=>a.auto));
+
+  const q=($('#search').value||'').toLowerCase().trim();
+  const grid=$('#grid');
+  // remove cards whose agent is gone
+  for(const [sid,c] of cards){ if(!ags.find(a=>a.sid===sid)){ c.el.remove(); cards.delete(sid); } }
+  // create new (appended once — stable order, never reordered), update, then show/hide by filter.
+  // NOT re-appending existing cards is what stops the page from jumping on every poll.
+  let visible=0;
+  for(const a of ags){
+    let c=cards.get(a.sid);
+    if(!c){ c=createCard(a); cards.set(a.sid,c); grid.appendChild(c.el); }
+    updateCard(c,a);
+    const show=(!FILTERS.size||FILTERS.has(a.status_class)) &&
+      (!q||(a.title+' '+a.cwd+' '+a.name+' '+(a.model||'')+' '+(a.git_branch||'')).toLowerCase().includes(q));
+    c.el.style.display=show?'':'none'; if(show) visible++;
+  }
+  const em=$('#empty'); em.style.display=visible?'none':'block';
+  em.textContent = ags.length? 'No agents match this filter/search.' : 'No Claude Code sessions found. Launch one with + New Agent.';
+}
+
+function toggleFilter(k){ FILTERS.has(k)?FILTERS.delete(k):FILTERS.add(k); render(); }
+async function saveSettings(){ await post('/api/settings',{model:$('#gModel').value,effort:$('#gEffort').value}); toast('responder → '+$('#gModel').value+' / '+$('#gEffort').value); }
+async function toggleAutoAll(){ const on=!$('#autoAll').classList.contains('on'); await post('/api/auto_all',{enabled:on}); $('#autoAll').classList.toggle('on',on); toast('auto-babysit ALL '+(on?'ON':'off')); setTimeout(poll,300); }
+async function renameAll(){
+  const nums=(DATA.agents||[]).filter(a=>a.target && /^\d+$/.test(a.target));
+  if(!nums.length){ toast('no numeric sessions to rename'); return; }
+  const ok=await uiConfirm('Name '+nums.length+' session'+(nums.length>1?'s':'')+'?',
+    'Renames numeric tmux sessions ('+nums.map(a=>a.target).join(', ')+') to their folder name.\nResume later with:  tmux a -t <name>',{ok:'Rename all'});
+  if(!ok) return;
+  const r=await post('/api/rename_all');
+  toast('renamed '+r.count+' session'+(r.count!==1?'s':''));
+  setTimeout(poll,400);
+}
+
+function createCard(a){
+  const c=DATA.config||{};
+  const el=document.createElement('div'); el.className='card';
+  el.innerHTML=`
+    <div class="card-head">
+      <div style="min-width:0;flex:1">
+        <div class="card-title"><span class="badge" data-badge></span><span class="name" data-title></span></div>
+        <div class="cwd muted mono" data-cwd></div>
+        <div class="tmuxline mono" data-tmux title="rename tmux session (resume with tmux a -t <name>)"></div>
+      </div>
+      <div class="head-right">
+        <div class="switch"><span data-autolabel class="muted">auto</span><span class="sw" data-sw></span></div>
+        <button class="cardx" data-kill title="kill this agent">✕</button>
+      </div>
+    </div>
+    <div class="metrics">
+      <div class="m"><span class="k">model</span><span class="v mono" data-model></span></div>
+      <div class="m"><span class="k">kind · mode</span><span class="v" data-kind></span></div>
+      <div class="m ctx"><span class="k" data-ctxk>context</span><div class="bar" data-bar><i></i></div></div>
+      <div class="m"><span class="k">last out</span><span class="v mono" data-out></span></div>
+      <div class="m"><span class="k">branch · effort</span><span class="v mono" data-branch></span></div>
+      <div class="m"><span class="k">idle</span><span class="v mono" data-idle></span></div>
+      <div class="m"><span class="k">uptime</span><span class="v mono" data-up></span></div>
+    </div>
+    <div class="resprow">
+      <span class="lbl">responder</span>
+      <select class="sel sm" data-rmodel><option value="global">global</option>${optionList(c.models||[])}</select>
+      <select class="sel sm" data-reffort><option value="global">global</option>${optionList(c.efforts||[])}</select>
+    </div>
+    <div class="screen mono" data-screen></div>
+    <div class="lastaction" data-last></div>
+    <div class="act">
+      <button class="btn sm" data-live>▶ Live</button>
+      <button class="btn sm" data-suggest>✦ AI suggest</button>
+      <button class="btn sm" data-nudge>Nudge</button>
+      <button class="btn sm" data-compact>/compact</button>
+      <button class="btn sm danger" data-clear>/clear</button>
+      <button class="btn sm danger" data-int>Esc</button>
+    </div>
+    <div class="sendrow"><input data-input placeholder="type to this agent…" spellcheck="false"><button class="btn primary" data-send>Send</button></div>`;
+  const q=s=>el.querySelector(s);
+  const refs={el, badge:q('[data-badge]'),title:q('[data-title]'),cwd:q('[data-cwd]'),model:q('[data-model]'),
+    kind:q('[data-kind]'),bar:q('[data-bar]'),ctxk:q('[data-ctxk]'),out:q('[data-out]'),branch:q('[data-branch]'),
+    idle:q('[data-idle]'),up:q('[data-up]'),screen:q('[data-screen]'),last:q('[data-last]'),sw:q('[data-sw]'),
+    input:q('[data-input]'),rmodel:q('[data-rmodel]'),reffort:q('[data-reffort]'),tmux:q('[data-tmux]')};
+  refs.ctl=[q('[data-send]'),q('[data-nudge]'),q('[data-int]'),q('[data-suggest]'),q('[data-live]'),
+    q('[data-compact]'),q('[data-clear]'),refs.input,refs.sw,refs.rmodel,refs.reffort];
+  const send=()=>{ const v=refs.input.value.trim(); if(!v) return; post(`/api/agents/${a.sid}/send`,{text:v}).then(()=>{refs.input.value='';toast('sent');}); };
+  q('[data-send]').onclick=send; refs.input.onkeydown=e=>{ if(e.key==='Enter') send(); };
+  q('[data-nudge]').onclick=()=>post(`/api/agents/${a.sid}/nudge`).then(()=>toast('nudged'));
+  q('[data-int]').onclick=()=>post(`/api/agents/${a.sid}/interrupt`).then(()=>toast('Esc sent'));
+  q('[data-compact]').onclick=()=>post(`/api/agents/${a.sid}/send`,{text:'/compact'}).then(()=>toast('/compact sent'));
+  q('[data-clear]').onclick=async()=>{ if(await uiConfirm('Clear conversation?','Sends /clear — this wipes the agent’s context.',{ok:'Clear',danger:true})) post(`/api/agents/${a.sid}/send`,{text:'/clear'}).then(()=>toast('/clear sent')); };
+  refs.tmux.onclick=async()=>{ if(!refs._target) return; const nn=await uiPrompt('Rename tmux session','Resume later with:  tmux a -t <name>',{value:refs._target,ok:'Rename'});
+    if(nn && nn!==refs._target){ post(`/api/agents/${a.sid}/rename`,{text:nn}).then(r=>{ toast('renamed → '+r.name); setTimeout(poll,400); }); } };
+  q('[data-suggest]').onclick=async()=>{ toast('thinking…'); const r=await post(`/api/agents/${a.sid}/suggest`);
+    refs.input.value=r.text==='NOOP'?'':r.text; refs.input.focus(); toast(r.text==='NOOP'?'AI: leave it alone (NOOP)':'AI suggested — review & Send'); };
+  q('[data-live]').onclick=()=>openTerm(a.sid, refs._title||a.title);
+  q('[data-kill]').onclick=async()=>{ if(await uiConfirm('Kill this agent?','Ends its tmux session / claude process — unsaved work is lost.',{ok:'Kill',danger:true})) post(`/api/agents/${a.sid}/kill`).then(r=>{ toast('killed · '+(r.detail||'')); setTimeout(poll,500); }); };
+  refs.sw.onclick=()=>{ const on=!refs.sw.classList.contains('on'); post(`/api/agents/${a.sid}/auto`,{enabled:on}).then(()=>{ refs.sw.classList.toggle('on',on); toast('auto-babysit '+(on?'ON':'off')); }); };
+  const setResp=()=>post(`/api/agents/${a.sid}/responder`,{model:refs.rmodel.value,effort:refs.reffort.value}).then(()=>toast('responder set for this agent'));
+  refs.rmodel.onchange=setResp; refs.reffort.onchange=setResp;
+  return refs;
+}
+
+function updateCard(c,a){
+  c._title=a.title;
+  c.el.classList.toggle('stuck', a.status_class==='stuck');
+  c.badge.className='badge '+a.status_class+(['stuck','responding'].includes(a.status_class)?' pulse':'');
+  c.badge.innerHTML=`<span class="bd"></span>${STATUS_LABEL[a.status_class]||a.status_class}`;
+  if(a.reason) c.badge.title=a.reason;
+  c.title.textContent=a.title; c.title.title=a.title;
+  c.cwd.textContent=a.cwd; c.cwd.title=a.cwd;
+  c._target=a.target;
+  c.tmux.style.display=a.target?'inline-flex':'none';
+  if(a.target) c.tmux.innerHTML='⧉ '+esc(a.target)+' <span class="ren">✎ rename</span>';
+  c.model.textContent=a.model||'—'; c.model.title=a.model||'';
+  c.kind.textContent=(a.kind||'?')+' · '+(a.permission_mode||'—');
+  c.out.textContent=fmtTok(a.last_output_tokens);
+  c.branch.textContent=(a.git_branch||'—')+(a.effort?(' · '+a.effort):'');
+  c.idle.textContent=a.status_class==='busy'?'—':fmtDur(a.idle_secs);
+  c.up.textContent=uptime(a.started_at);
+  c.ctxk.textContent='context · '+fmtTok(a.context_tokens)+' / '+fmtTok(a.context_ceiling)+' ('+a.context_pct+'%)';
+  c.bar.querySelector('i').style.width=Math.min(100,a.context_pct)+'%';
+  c.bar.classList.toggle('hot', a.context_pct>=80);
+  { const s=c.screen, txt=a.screen||''; if(txt!==c._scr){ // only touch scroll when output actually changed (working agents)
+      const stick=(s.scrollHeight-s.scrollTop-s.clientHeight)<40; c._scr=txt; s.textContent=txt; if(stick) s.scrollTop=s.scrollHeight; } }
+  c.sw.classList.toggle('on', !!a.auto);
+  if(document.activeElement!==c.rmodel) c.rmodel.value=a.resp_model||'global';
+  if(document.activeElement!==c.reffort) c.reffort.value=a.resp_effort||'global';
+  const noPane=!a.target;
+  c.ctl.forEach(b=>{ if(b){ b.disabled=noPane; b.style.opacity=noPane?.4:''; b.style.pointerEvents=noPane?'none':''; }});
+  if(noPane) c.input.placeholder='read-only · not in a tmux pane';
+  if(a.last_action){ const la=a.last_action; c.last.innerHTML=`${la.auto?'🤖':'👤'} <b>${esc(la.text)}</b> <span class="muted">· ${ago(la.ts*1000)}</span>`; }
+  else c.last.textContent='';
+}
+
+// ---------- launch ----------
+function openLaunch(){ $('#launchOverlay').classList.add('show'); $('#lCwd').focus(); }
+function closeLaunch(){ $('#launchOverlay').classList.remove('show'); }
+async function doLaunch(){ const cwd=$('#lCwd').value.trim(); if(!cwd){ toast('enter a directory'); return; }
+  try{ const r=await post('/api/launch',{cwd,name:$('#lName').value.trim()||null,prompt:$('#lPrompt').value.trim()||null});
+    toast('launched '+r.session); closeLaunch(); $('#lCwd').value=$('#lName').value=$('#lPrompt').value=''; setTimeout(poll,700);
+  }catch(e){} }
+
+// ---------- live terminal ----------
+let term=null,fit=null,es=null,termSid=null;
+function openTerm(sid,title){ termSid=sid; $('#termTitle').textContent=title||sid; $('#termOverlay').classList.add('show');
+  const host=$('#termHost'); host.innerHTML='';
+  if(window.Terminal){ term=new Terminal({fontFamily:'JetBrains Mono, monospace',fontSize:12,convertEol:true,theme:{background:'#0b0b0e',foreground:'#cfd3dc'},scrollback:2000,disableStdin:true});
+    try{ fit=new FitAddon.FitAddon(); term.loadAddon(fit);}catch(e){} term.open(host); try{ fit.fit(); }catch(e){}
+  } else { host.innerHTML='<pre id="termPre" style="color:#cfd3dc;font:12px/1.4 monospace;white-space:pre-wrap;margin:0"></pre>'; }
+  es=new EventSource(`/api/agents/${sid}/stream`);
+  es.onmessage=ev=>{ let d; try{ d=JSON.parse(ev.data);}catch(e){ return; }
+    if(term){ term.write('\x1b[2J\x1b[H'+d.screen, ()=>term.scrollToBottom()); }
+    else { const p=$('#termPre'); if(p){ p.textContent=ansiStrip(d.screen); const h=$('#termHost'); h.scrollTop=h.scrollHeight; } } };
+  es.addEventListener('gone',()=>{ toast('pane gone'); closeTerm(); }); es.onerror=()=>{};
+  setTimeout(()=>$('#termInput').focus(),100);
+}
+function closeTerm(){ if(es){es.close();es=null;} if(term){term.dispose();term=null;} $('#termOverlay').classList.remove('show'); termSid=null; }
+function termSendLine(){ const i=$('#termInput'),v=i.value; if(!v.trim()||!termSid) return; post(`/api/agents/${termSid}/send`,{text:v}).then(()=>{ i.value=''; }); }
+function termSendKey(k){ if(termSid) post(`/api/agents/${termSid}/interrupt`); }
+addEventListener('keydown',e=>{ if(e.key==='Escape'){ if($('#dlgOverlay').classList.contains('show'))dlgCancel(); else if($('#termOverlay').classList.contains('show'))closeTerm(); else if($('#launchOverlay').classList.contains('show'))closeLaunch(); }});
+addEventListener('resize',()=>{ if(fit) try{fit.fit();}catch(e){} });
+
+// ---------- themed confirm / prompt (replaces browser confirm/prompt) ----------
+let _dlgResolve=null;
+function _dlgClose(v){ $('#dlgOverlay').classList.remove('show'); const r=_dlgResolve; _dlgResolve=null; if(r) r(v); }
+function dlgAccept(){ const i=$('#dlgInput'); _dlgClose(i.style.display==='none'? true : i.value.trim()); }
+function dlgCancel(){ const i=$('#dlgInput'); _dlgClose(i.style.display==='none'? false : null); }
+function uiConfirm(title,msg,{ok='OK',danger=false}={}){ return new Promise(res=>{ _dlgResolve=res;
+  $('#dlgTitle').textContent=title; $('#dlgMsg').textContent=msg||''; $('#dlgInput').style.display='none';
+  const b=$('#dlgOk'); b.textContent=ok; b.className='btn '+(danger?'solid-danger':'primary');
+  $('#dlgOverlay').classList.add('show'); setTimeout(()=>$('#dlgOk').focus(),30); }); }
+function uiPrompt(title,msg,{value='',placeholder='',ok='Save'}={}){ return new Promise(res=>{ _dlgResolve=res;
+  $('#dlgTitle').textContent=title; $('#dlgMsg').textContent=msg||''; const i=$('#dlgInput'); i.style.display='block'; i.value=value; i.placeholder=placeholder;
+  const b=$('#dlgOk'); b.textContent=ok; b.className='btn primary';
+  $('#dlgOverlay').classList.add('show'); setTimeout(()=>{i.focus();i.select();},30); }); }
+
+poll(); setInterval(poll, 3000);
+</script>
+</body>
+</html>
