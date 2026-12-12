@@ -174,6 +174,7 @@ agent-agent resume <session>          # reopen an exited session
 agent-agent board                     # facts and claimed resources
 agent-agent board set <key> <value> | rm <key> | release <resource>
 agent-agent digest                    # the last 24 hours
+agent-agent notify                    # send a test message to Telegram
 agent-agent log [session] [-n N]      # recent events
 agent-agent status                    # is the supervisor up?
 ```

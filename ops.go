@@ -174,6 +174,15 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		return s.boardOp(ctx, req.Op, me, a)
 
+	case "notify_test": // prove the path to the phone works
+		cfg := s.c()
+		if cfg.TGToken == "" || cfg.TGChat == "" {
+			return "", fmt.Errorf("Telegram is not connected and paired yet (Settings → Telegram)")
+		}
+		st.Notify(ctx, "", "test", "Test from Agent-Agent",
+			"Sent from "+st.Machine+" at "+time.Now().Format("15:04")+". If you can read this, notifications reach your phone.")
+		return "Test message queued. It arrives within a few seconds.", nil
+
 	case "digest": // the last 24 hours, written now (nothing is stored or sent)
 		d, err := s.buildDigest(ctx, time.Now().Add(-24*time.Hour), time.Now())
 		if err != nil {

@@ -132,6 +132,8 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		}
 	case "digest":
 		out, err = callOp(cfg, "digest", nil)
+	case "notify":
+		out, err = callOp(cfg, "notify_test", nil)
 	case "send":
 		if len(args) < 2 {
 			return errors.New("usage: agent-agent send <session|all> <text>")

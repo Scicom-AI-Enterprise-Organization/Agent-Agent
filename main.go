@@ -37,6 +37,7 @@ Everyday:
   agent-agent board                    shared facts and claimed resources
   agent-agent board set <key> <value> | rm <key> | release <resource>
   agent-agent digest                   what happened in the last 24 hours
+  agent-agent notify                   send a test message to Telegram
   agent-agent log [session] [-n N]     recent events
   agent-agent status                   is the daemon up?
 
@@ -77,7 +78,7 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	case "ls", "goal", "send", "wake", "resume", "log", "status", "board", "digest":
+	case "ls", "goal", "send", "wake", "resume", "log", "status", "board", "digest", "notify":
 		err = runCLI(cfg, cmd, args)
 	case "version", "--version", "-v":
 		fmt.Println("agent-agent", version)

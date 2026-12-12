@@ -61,7 +61,7 @@
           <div class="desc">Open the bot in Telegram and send it these six digits. The chat you send them from becomes the only chat it answers. This page updates by itself.</div>
           <button class="btn sm danger" id="tg-remove" style="margin-top:10px">${icon("trash-2")}Remove the token</button></div></div>`;
     } else {
-      body = `<div class="setting"><div><h3>Connected <span class="pill good">@${esc(tg.bot || "bot")}</span></h3><div class="desc">Reply to any of its messages and your reply goes to that session. <code>/ls</code>, <code>/goal</code>, <code>/send</code>, <code>/digest</code> and <code>/help</code> work too.</div>${tg.error ? `<div class="hint" style="color:var(--warn);margin-top:6px">Last error: ${esc(tg.error)}</div>` : ""}</div><div class="ctl"><button class="btn sm" id="tg-unpair">Unpair</button><button class="btn sm danger" id="tg-remove">Remove</button></div></div>
+      body = `<div class="setting"><div><h3>Connected <span class="pill good">@${esc(tg.bot || "bot")}</span></h3><div class="desc">Reply to any of its messages and your reply goes to that session. <code>/ls</code>, <code>/goal</code>, <code>/send</code>, <code>/digest</code> and <code>/help</code> work too.</div>${tg.error ? `<div class="hint" style="color:var(--warn);margin-top:6px">Last error: ${esc(tg.error)}</div>` : ""}</div><div class="ctl"><button class="btn sm" id="tg-test">${icon("send")}Send a test message</button><button class="btn sm" id="tg-unpair">Unpair</button><button class="btn sm danger" id="tg-remove">Remove</button></div></div>
         <div class="setting"><div class="full"><h3>Tell me when</h3><div class="checks-col">${KINDS.map(([k, t]) => `<label class="check"><input type="checkbox" data-kind="${k}" ${on.includes(k) ? "checked" : ""}>${t}</label>`).join("")}</div></div></div>`;
     }
     return `<div class="card" id="telegram"><div class="card-head"><div><h2>${icon("send")}Telegram</h2><p>Get told on your phone when a session needs you, and answer it from there.</p></div></div>${body}</div>`;
@@ -144,7 +144,11 @@
     save({ [k]: String(v).trim() });
   });
   document.addEventListener("click", async (e) => {
-    const b = e.target.closest("#tg-save, #tg-remove, #tg-unpair"); if (!b) return;
+    const b = e.target.closest("#tg-save, #tg-remove, #tg-unpair, #tg-test"); if (!b) return;
+    if (b.id === "tg-test") {
+      let res; try { res = await AA.op("notify_test"); } catch (err) { res = { ok: false, text: err.message }; }
+      return toast(res.ok ? "Test message sent. Check Telegram." : "Not sent: " + res.text, res.ok ? "send" : "triangle-alert");
+    }
     if (b.id === "tg-save") {
       const v = $("#tg-token").value.trim();
       if (!v) return toast("Paste the token first", "triangle-alert");

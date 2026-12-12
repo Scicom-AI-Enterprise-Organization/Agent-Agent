@@ -332,7 +332,7 @@ func (s *Server) tgSessions(ctx context.Context) string {
 	return b.String()
 }
 
-var tgIcon = map[string]string{"blocked": "✋", "stalled": "⚠️", "done": "✅", "permission": "🟠", "limited": "⏳", "dead": "💀", "digest": "📋"}
+var tgIcon = map[string]string{"blocked": "✋", "stalled": "⚠️", "done": "✅", "permission": "🟠", "limited": "⏳", "dead": "💀", "digest": "📋", "test": "🔔"}
 
 // tgOutbox delivers notifications, wherever they were raised. Only the supervisor that has
 // the token does this, so with several machines there is still one voice.
@@ -368,7 +368,7 @@ func (s *Server) tgOutbox(ctx context.Context) {
 		rows.Close()
 		wanted := "," + strings.ReplaceAll(cfg.TGNotify, " ", "") + ","
 		for _, n := range list {
-			if !strings.Contains(wanted, ","+n.kind+",") {
+			if n.kind != "test" && !strings.Contains(wanted, ","+n.kind+",") {
 				_ = s.st.Exec(ctx, `UPDATE notifications SET tg_sent_at=now() WHERE id=$1`, n.id)
 				continue
 			}
