@@ -203,14 +203,25 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 	}
 
 	// a reply to one of our messages goes to the session that message was about
+	replyTo := ""
 	if m.ReplyTo != nil && !strings.HasPrefix(text, "/") {
-		var sid string
 		_ = s.st.db.QueryRow(ctx, `SELECT COALESCE(session_id,'') FROM notifications WHERE tg_message_id=$1
-			ORDER BY id DESC LIMIT 1`, m.ReplyTo.MessageID).Scan(&sid)
-		if sid != "" {
-			say(human("send", map[string]string{"to": sid, "message": text}))
-			return
+			ORDER BY id DESC LIMIT 1`, m.ReplyTo.MessageID).Scan(&replyTo)
+	}
+	// every message that comes in is in the event log, under the session it is for when there is one
+	got := func(target string) {
+		sid := ""
+		if target != "" && target != "all" && target != "*" {
+			if ss, _ := s.st.Resolve(ctx, target); len(ss) > 0 {
+				sid = ss[0].ID
+			}
 		}
+		s.st.Event(ctx, sid, "telegram_received", head(oneLine(text), 160))
+	}
+	if replyTo != "" {
+		got(replyTo)
+		say(human("send", map[string]string{"to": replyTo, "message": text}))
+		return
 	}
 
 	if strings.HasPrefix(text, "/") {
@@ -219,6 +230,12 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 		rest = strings.TrimSpace(rest)
 		first, more, _ := strings.Cut(rest, " ")
 		more = strings.TrimSpace(more)
+		switch cmd {
+		case "/goal", "/send", "/wake", "/done", "/drop":
+			got(first)
+		default:
+			got("")
+		}
 		need := func(usage string, ok bool) bool {
 			if !ok {
 				say("Usage: " + usage)
@@ -273,12 +290,14 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 		names[x.Name] = true
 	}
 	if name, body, ok := strings.Cut(text, ":"); ok && names[strings.ToLower(strings.TrimSpace(name))] && strings.TrimSpace(body) != "" {
+		got(strings.ToLower(strings.TrimSpace(name)))
 		say(human("send", map[string]string{"to": strings.ToLower(strings.TrimSpace(name)), "message": strings.TrimSpace(body)}))
 		return
 	}
 	if strings.HasPrefix(text, "@") {
 		name, body, _ := strings.Cut(text[1:], " ")
 		if names[strings.ToLower(name)] && strings.TrimSpace(body) != "" {
+			got(strings.ToLower(name))
 			say(human("send", map[string]string{"to": strings.ToLower(name), "message": strings.TrimSpace(body)}))
 			return
 		}
@@ -291,9 +310,11 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 		}
 	}
 	if len(waiting) == 1 {
+		got(waiting[0].ID)
 		say(human("send", map[string]string{"to": waiting[0].ID, "message": text}))
 		return
 	}
+	got("")
 	say("Who is that for? Reply to one of my messages, or start with the session's name and a colon.\n\n" + s.tgSessions(ctx))
 }
 
@@ -317,7 +338,7 @@ func (s *Server) tgSessions(ctx context.Context) string {
 			}
 			line += " · " + state + ": " + head(g.Text, 70)
 		} else if g, _ := s.st.LastGoal(ctx, x.ID); g != nil && g.Status == "blocked" {
-			line = "✋ " + x.Name + " · waiting on you: " + head(g.Note, 90)
+			line = "✋ " + x.Name + " · waiting on you: " + head(lastLine(g.Note), 90)
 		} else if x.Status == "waiting" {
 			line += " · at a permission prompt"
 		}
@@ -339,6 +360,7 @@ var tgIcon = map[string]string{"blocked": "✋", "stalled": "⚠️", "done": "�
 func (s *Server) tgOutbox(ctx context.Context) {
 	t := time.NewTicker(3 * time.Second)
 	defer t.Stop()
+	var failed int64 // the notification whose failure is already in the event log
 	for {
 		select {
 		case <-ctx.Done():
@@ -349,19 +371,19 @@ func (s *Server) tgOutbox(ctx context.Context) {
 		if cfg.TGToken == "" || cfg.TGChat == "" {
 			continue
 		}
-		rows, err := s.st.db.Query(ctx, `SELECT id, kind, title, body FROM notifications
+		rows, err := s.st.db.Query(ctx, `SELECT id, COALESCE(session_id,''), kind, title, body FROM notifications
 			WHERE tg_sent_at IS NULL AND created_at > now() - interval '6 hours' ORDER BY id LIMIT 10`)
 		if err != nil {
 			continue
 		}
 		type note struct {
-			id                int64
-			kind, title, body string
+			id                     int64
+			sid, kind, title, body string
 		}
 		var list []note
 		for rows.Next() {
 			var n note
-			if rows.Scan(&n.id, &n.kind, &n.title, &n.body) == nil {
+			if rows.Scan(&n.id, &n.sid, &n.kind, &n.title, &n.body) == nil {
 				list = append(list, n)
 			}
 		}
@@ -382,9 +404,14 @@ func (s *Server) tgOutbox(ctx context.Context) {
 			id, err := tgSend(ctx, cfg, cfg.TGChat, text, 0)
 			if err != nil {
 				s.tgErr = err.Error()
+				if n.id != failed { // once per notification, not once per retry
+					failed = n.id
+					s.st.Event(ctx, n.sid, "telegram_failed", n.kind+": "+head(n.title, 120)+" ("+err.Error()+")")
+				}
 				break // try again on the next tick
 			}
 			_ = s.st.Exec(ctx, `UPDATE notifications SET tg_sent_at=now(), tg_message_id=$2 WHERE id=$1`, n.id, id)
+			s.st.Event(ctx, n.sid, "telegram_sent", n.kind+": "+head(n.title, 160))
 		}
 	}
 }

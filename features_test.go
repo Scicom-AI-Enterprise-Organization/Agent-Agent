@@ -127,3 +127,40 @@ func TestTelegramToken(t *testing.T) {
 		}
 	}
 }
+
+func TestJudgeNotes(t *testing.T) {
+	got := judgeNotes("The user must decide whether to push.\n12-12 09:47 the user answered: go ahead\n\n12-12 10:02 scored AISHELL-4")
+	want := "[an earlier check paused the goal] The user must decide whether to push.\n12-12 09:47 the user answered: go ahead\n12-12 10:02 scored AISHELL-4"
+	if got != want {
+		t.Fatalf("judgeNotes:\n%s\nwant:\n%s", got, want)
+	}
+	if lastLine("a\nb\n") != "b" || lastLine("") != "" || oneLine(" a\n b  c ") != "a b c" {
+		t.Fatal("lastLine / oneLine")
+	}
+}
+
+func TestHoursRuns(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	m := func(n int) time.Time { return t0.Add(time.Duration(n) * time.Minute) }
+	// three working minutes, the third recorded twice; one idle minute; a gap; working again
+	at := []time.Time{m(0), m(1), m(2), m(2), m(3), m(10)}
+	st := []string{"working", "working", "working", "working", "idle_goal", "working"}
+	runs := hoursRuns(at, st)
+	if len(runs) != 3 {
+		t.Fatalf("want 3 runs, got %d: %+v", len(runs), runs)
+	}
+	if !runs[0].From.Equal(m(0)) || !runs[0].To.Equal(m(3)) || runs[0].State != "working" {
+		t.Fatalf("first run: %+v", runs[0])
+	}
+	if !runs[1].To.Equal(m(4)) || runs[1].State != "idle_goal" {
+		t.Fatalf("second run: %+v", runs[1])
+	}
+	if !runs[2].From.Equal(m(10)) || !runs[2].To.Equal(m(11)) { // the gap is not bridged
+		t.Fatalf("third run: %+v", runs[2])
+	}
+	for in, want := range map[[2]string]string{{"busy", "n"}: "working", {"waiting", "y"}: "held", {"limited", "n"}: "held", {"idle", "y"}: "idle_goal", {"idle", "n"}: "idle"} {
+		if got := sampleState(in[0], in[1] == "y"); got != want {
+			t.Fatalf("sampleState(%v) = %s, want %s", in, got, want)
+		}
+	}
+}

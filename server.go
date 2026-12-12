@@ -177,7 +177,15 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		_ = st.Exec(ctx, `UPDATE sessions SET tools_since_stop=0, empty_stops=0 WHERE id=$1`, sess.ID)
 		var extra []string
 		p := strings.TrimSpace(in.Prompt)
-		human := !strings.HasPrefix(p, fromAA) && p != s.c().ResumeText &&
+		// a finished background job arrives as a prompt too: the session is working again, so a
+		// paused goal is looked at again, but nobody answered anything
+		job := strings.HasPrefix(p, "<task-notification>")
+		if job {
+			if g, _ := st.ReopenGoal(ctx, sess.ID); g != nil {
+				st.Event(ctx, sess.ID, "goal_reopened", "a background job finished")
+			}
+		}
+		human := !job && !strings.HasPrefix(p, fromAA) && p != s.c().ResumeText &&
 			!strings.HasPrefix(p, "The laptop restarted while you were working")
 		if human {
 			// a human is engaged: reset the "in a row" counters, and re-open a goal that
@@ -187,7 +195,8 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 			if m := goalPrefix.FindStringSubmatch(in.Prompt); m != nil {
 				extra = append(extra, s.goalFromPrompt(ctx, sess, m[1]))
 			} else if g, _ := st.ReopenGoal(ctx, sess.ID); g != nil {
-				st.Event(ctx, sess.ID, "goal_reopened", head(g.Text, 120))
+				st.Event(ctx, sess.ID, "goal_reopened", "you answered in the session")
+				_ = st.AddNote(ctx, g.ID, time.Now().Format("01-02 15:04")+" the user answered: "+head(oneLine(p), 300))
 				extra = append(extra, fmt.Sprintf("%s Your goal is active again: %s\nKeep working until it is done.",
 					fromAA, g.Text))
 			}

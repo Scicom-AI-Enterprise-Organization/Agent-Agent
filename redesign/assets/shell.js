@@ -66,6 +66,7 @@
     let text = l.detail, lead = "";
     if (l.kind === "verdict") { const i = text.indexOf(": "); if (i > 0 && VERDICT[text.slice(0, i)]) { lead = VERDICT[text.slice(0, i)]; text = text.slice(i + 2); } }
     else if (l.kind === "progress") lead = "Note";
+    else if (l.kind === "goal_reopened") lead = "Re-opened";
     return { lead, text, at: l.at };
   }
   const GOAL = {
@@ -81,7 +82,7 @@
   const hostChip = (h) => (HOST[h] ? `<span class="chip">${icon(HOST[h][0])}${HOST[h][1]}</span>` : "");
   const EVENT = {
     check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""],
-    claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], restore_failed: ["triangle-alert", "bad"],
+    claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
     goal_suggested: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"],

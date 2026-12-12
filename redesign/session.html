@@ -20,11 +20,75 @@
 <script src="assets/icons.js"></script>
 <script src="assets/data.js"></script>
 <script src="assets/shell.js"></script>
+<script src="assets/charts.js"></script>
 <script>
 (function () {
   const { $, esc, icon, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, latestLine, sessionMenu, resumeCmd, EVENT } = UI;
   const want = new URLSearchParams(location.search).get("id");
 
+  // The plot and the event list live in nodes of their own, put back after every redraw of
+  // the page, so a refresh does not wipe a hover or a page turn.
+  const PER = 15;
+  const STATES = [
+    { key: "working", name: "Working", color: "var(--s-work)" },
+    { key: "idle_goal", name: "Idle with a goal", color: "var(--s-idle)" },
+    { key: "held", name: "Held up", color: "var(--s-held)" },
+    { key: "idle", name: "Idle, no goal", color: "var(--s-off)" },
+  ];
+  const hoursNode = document.createElement("div"), tlNode = document.createElement("div");
+  let shown = null, hoursDays = 7, hoursKey = "", hoursAt = 0, tlPage = 0, tlSig = "", tlAt = 0;
+  const evRow = (e) => { const [ic, tone] = EVENT[e.kind] || ["circle-dot", ""]; return `<div class="ev"><span class="ic ${tone}">${icon(ic)}</span><div><span class="k">${esc(e.kind.replace(/_/g, " "))}</span> <span class="d">${esc(e.detail)}</span></div><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`; };
+
+  function loadHours(s) {
+    const key = s.id + "|" + hoursDays;
+    if (key === hoursKey && Date.now() - hoursAt < 60000) return;
+    if (key !== hoursKey) hoursNode.innerHTML = '<div class="chart-none">Loading…</div>';
+    hoursKey = key; hoursAt = Date.now();
+    AA.timeline(s.id, hoursDays).then((d) => {
+      if (key !== hoursKey) return;
+      Charts.hours(hoursNode, {
+        label: `What ${s.name} was doing over the last ${hoursDays} days, hour by hour`,
+        states: STATES, main: "working", runs: d.runs, until: d.until,
+        emptyText: "Nothing recorded for this session yet. Its state is sampled once a minute from now on.",
+      });
+      if (d.first_sample && new Date(d.first_sample) > new Date(d.since)) {
+        const n = document.createElement("div"); n.className = "hint"; n.style.marginTop = "8px";
+        n.textContent = "Recording for this session started " + clock(d.first_sample) + ". Earlier time is not shown because it was not measured.";
+        hoursNode.appendChild(n);
+      }
+    }).catch((e) => { hoursKey = ""; hoursNode.innerHTML = `<div class="chart-none">Working hours are not available: ${esc(e.message)}</div>`; });
+  }
+  function loadTimeline(s) {
+    const page = tlPage;
+    AA.events({ session: s.id, offset: page * PER, limit: PER }).then((d) => {
+      if (!shown || shown.id !== s.id || page !== tlPage) return;
+      const pages = Math.max(1, Math.ceil(d.total / PER));
+      if (page >= pages) { tlPage = pages - 1; return loadTimeline(s); }
+      const sig = JSON.stringify([s.id, page, d.total, d.events.map((e) => e.id)]);
+      if (sig === tlSig && Date.now() - tlAt < 30000) return; // nothing new: leave the buttons alone
+      tlSig = sig; tlAt = Date.now();
+      const from = d.total ? page * PER + 1 : 0, to = page * PER + d.events.length;
+      tlNode.innerHTML = `<div class="tl">${d.events.map(evRow).join("") || '<div class="card-empty">Nothing yet.</div>'}</div>`
+        + (d.total > PER ? `<div class="pager"><span><b>${from}–${to}</b> of <b>${d.total}</b></span><span class="sp"></span><span>Page ${page + 1} of ${pages}</span><button class="btn sm" data-tl="-1" ${page ? "" : "disabled"}>${icon("chevron-left", "sm")}Newer</button><button class="btn sm" data-tl="1" ${page < pages - 1 ? "" : "disabled"}>Older${icon("chevron-right", "sm")}</button></div>` : "");
+    }).catch((e) => { tlNode.innerHTML = `<div class="card-empty">The timeline is not available: ${esc(e.message)}</div>`; });
+  }
+  tlNode.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tl]");
+    if (!b || b.disabled || !shown) return;
+    tlPage = Math.max(0, tlPage + +b.dataset.tl); tlSig = "";
+    loadTimeline(shown);
+  });
+  $("#root").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-days]");
+    if (!b || !shown) return;
+    hoursDays = +b.dataset.days;
+    b.parentNode.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    loadHours(shown);
+  });
+
+  let notesOpen = false;
+  const noteRow = (n) => { const m = n.match(/^(\d\d-\d\d \d\d:\d\d) (.*)$/); return `<div class="n"><time>${m ? m[1] : "paused"}</time><span>${esc(m ? m[2] : n)}</span></div>`; };
+  document.addEventListener("toggle", (e) => { if (e.target.id === "notes-more") notesOpen = e.target.open; }, true);
   function goalCard(s, history) {
     const g = s.goal || s.last_goal;
     if (!g || g.status === "replaced") {
@@ -48,7 +112,7 @@
         ${g.check ? `<div class="checkbox"><div class="row wrap"><span class="lbl">Done when this exits 0</span><code class="cmd">${esc(g.check)}</code>${g.check_at ? `<span class="pill ${g.check_ok ? "good" : "bad"}">${g.check_ok ? "Passed" : "Failed"}</span><span class="muted">${rel(g.check_at)}</span>` : '<span class="muted">not run yet: it runs the next time the session stops</span>'}</div>${g.check_at && g.check_out ? `<details><summary>Output of the last run</summary><pre>${esc(g.check_out)}</pre></details>` : ""}</div>` : ""}
         ${active && latestLine(s) ? `<div class="nowline"><span class="lbl">Latest${latestLine(s).lead ? " · " + latestLine(s).lead : ""}</span><span class="tx">${esc(latestLine(s).text)}</span><time>${rel(latestLine(s).at)}</time></div>` : ""}
         ${active && g.stuck >= 2 ? `<div class="notice warn" style="margin-top:12px">${icon("rotate-cw")}<div><strong>Going in circles.</strong> It has stopped in the same place ${g.stuck + 1} times and has been told to change approach. After 5 its goal is stalled.</div></div>` : ""}
-        ${notes.length ? `<div class="notes">${notes.map((n) => { const m = n.match(/^(\d\d-\d\d \d\d:\d\d) (.*)$/); return `<div class="n"><time>${m ? m[1] : ""}</time><span>${esc(m ? m[2] : n)}</span></div>`; }).join("")}</div>` : ""}
+        ${notes.length ? `<div class="notes">${notes.length > 3 ? `<details id="notes-more" ${notesOpen ? "open" : ""}><summary>${notes.length - 3} earlier note${notes.length > 4 ? "s" : ""}</summary>${notes.slice(0, -3).map(noteRow).join("")}</details>` : ""}${notes.slice(-3).map(noteRow).join("")}</div>` : ""}
       </div>
       ${history.length ? `<div class="card-foot">${icon("history", "sm")}<span>${history.length} earlier goal${history.length > 1 ? "s" : ""}: ${history.slice(0, 3).map((h) => `${esc(h.text.slice(0, 46))}${h.text.length > 46 ? "…" : ""} <b style="color:var(--text-2)">${h.status}</b>`).join(" · ")}</span><a class="link" href="goals.html?q=${encodeURIComponent(s.name)}" style="margin-left:auto">All goals</a></div>` : ""}
     </div>`;
@@ -68,7 +132,8 @@
     const alive = s.status !== "dead" && s.status !== "ended";
     const cur = s.goal || s.last_goal;
     const history = st.goals.filter((g) => g.session_id === s.id && (!cur || g.id !== cur.id));
-    const events = st.events.filter((e) => e.session_id === s.id).slice(0, 60);
+    if (!shown || shown.id !== s.id) { tlPage = 0; tlSig = ""; }
+    shown = s;
     const msgs = st.messages.filter((m) => m.to_id === s.id || m.from_id === s.id);
 
     root.innerHTML = `
@@ -93,8 +158,13 @@
         <div class="stack">
           ${goalCard(s, history)}
           <div class="card">
-            <div class="card-head"><div><h2>${icon("activity")}Timeline</h2><p>What the supervisor saw and did for this session, newest first.</p></div><a class="btn sm ghost" href="activity.html?q=${encodeURIComponent(s.name)}">All activity</a></div>
-            <div class="tl">${events.map((e) => { const [ic, tone] = EVENT[e.kind] || ["circle-dot", ""]; return `<div class="ev"><span class="ic ${tone}">${icon(ic)}</span><div><span class="k">${esc(e.kind.replace(/_/g, " "))}</span> <span class="d">${esc(e.detail)}</span></div><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`; }).join("") || '<div class="card-empty">Nothing yet.</div>'}</div>
+            <div class="card-head"><div><h2>${icon("clock")}Working hours</h2><p>What this session was doing, a row per day. A blank stretch means it was not running, or the supervisor was not.</p></div>
+              <div class="seg" role="group" aria-label="Days shown" style="flex:none;white-space:nowrap">${[7, 14, 30].map((n) => `<button data-days="${n}" aria-pressed="${hoursDays === n}">${n} days</button>`).join("")}</div></div>
+            <div class="card-body"><div id="hours-slot"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>${icon("activity")}Timeline</h2><p>What the supervisor saw and did for this session, newest first. Telegram messages about it are included.</p></div><a class="btn sm ghost" href="activity.html?q=${encodeURIComponent(s.name)}">All activity</a></div>
+            <div id="tl-slot"></div>
           </div>
         </div>
         <div class="stack">
@@ -118,6 +188,10 @@
           </div>
         </div>
       </div>`;
+    $("#hours-slot").appendChild(hoursNode);
+    $("#tl-slot").appendChild(tlNode);
+    loadHours(s);
+    loadTimeline(s);
   });
 })();
 </script>

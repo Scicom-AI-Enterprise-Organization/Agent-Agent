@@ -30,6 +30,8 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
     op: (op, args) => fetch("/op", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op, args: args || {} }) }).then(json),
     saveSettings: (kv) => fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(kv) }).then(json),
     metrics: (range) => fetch("/api/metrics?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),
+    events: (q) => fetch("/api/events?" + new URLSearchParams(q), { cache: "no-store" }).then(json),
+    timeline: (session, days) => fetch("/api/timeline?session=" + encodeURIComponent(session) + "&days=" + days, { cache: "no-store" }).then(json),
   };
 })();
 `
@@ -38,6 +40,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("POST /api/settings", s.handleSettings)
 	mux.HandleFunc("GET /api/metrics", s.handleMetrics)
+	mux.HandleFunc("GET /api/events", s.handleEvents)
+	mux.HandleFunc("GET /api/timeline", s.handleTimeline)
 	mux.HandleFunc("GET /assets/data.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -184,7 +188,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 
 	latest := map[string]*latestJSON{}
 	rows, err = db.Query(ctx, `SELECT DISTINCT ON (session_id) session_id, kind, detail, created_at FROM events
-		WHERE session_id IS NOT NULL AND kind IN ('verdict','progress','goal_blocked','goal_stalled','goal_done','limited')
+		WHERE session_id IS NOT NULL AND kind IN ('verdict','progress','goal_blocked','goal_stalled','goal_done','goal_reopened','limited')
 		AND created_at > now() - interval '14 days' ORDER BY session_id, id DESC`)
 	if err != nil {
 		return nil, err
@@ -263,7 +267,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	}
 	events := []evJSON{}
 	rows, err = db.Query(ctx, `SELECT e.id, e.created_at, COALESCE(e.session_id,''), COALESCE(s.name,''), e.kind, e.detail
-		FROM events e LEFT JOIN sessions s ON s.id=e.session_id ORDER BY e.id DESC LIMIT 500`)
+		FROM events e LEFT JOIN sessions s ON s.id=e.session_id ORDER BY e.created_at DESC, e.id DESC LIMIT 500`)
 	if err != nil {
 		return nil, err
 	}

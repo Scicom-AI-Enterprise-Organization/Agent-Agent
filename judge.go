@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -25,7 +26,8 @@ const judgePrompt = `You supervise a Claude Code coding agent. It just stopped. 
 GOAL:
 %s
 
-PROGRESS NOTES FROM THE AGENT:
+NOTES ON THIS GOAL, oldest first. "[an earlier check paused the goal]" lines are what an earlier check
+concluded, not something the agent said. "the user answered" lines are the human's replies since:
 %s
 
 WHAT EARLIER CHECKS OF THIS GOAL CONCLUDED (oldest first):
@@ -40,7 +42,7 @@ Reply with ONLY one JSON object, no prose:
 {"verdict":"done|continue|needs_user|waiting","reason":"<one short sentence>","next":"<the concrete next step, if continue>","stuck":true|false}
 
 - done: the whole goal is achieved AND verified (tests/commands actually run, not merely planned or partly done).
-- needs_user: it genuinely needs something only the human can give: a decision between real options, a credential, access, a payment, or approval for something risky/irreversible.
+- needs_user: it genuinely needs something only the human can give: a decision between real options, a credential, access, a payment, or approval for something risky/irreversible. Decide this from THE AGENT'S LAST MESSAGE alone: answer needs_user only when that message itself stops to ask the human, or says it cannot go on without them. A question from an earlier check or an earlier pause is not a reason. If the user has answered since, it is settled; if the last message does not raise it again, the agent has moved on and so do you.
 - waiting: it started a long external job (training, CI, deploy, download, a remote run) and there is nothing useful to do until it finishes.
 - continue: anything else. Work remains that it can do itself. This includes stopping to ask "should I continue?", "want me to…?", summarising partial progress, listing next steps instead of doing them, or giving up after one failed attempt.
 - stuck: true only when the earlier checks show it failing the SAME way again, or reporting the same state with no real progress. A first failure, or a new and different problem, is not stuck. When stuck, make "next" a different approach from what it has been trying.`
@@ -53,7 +55,7 @@ func judge(ctx context.Context, cfg Config, g *Goal, last, earlier, checkOut str
 	if g.CheckCmd != "" {
 		check = fmt.Sprintf("\nTHE GOAL HAS A CHECK COMMAND, AND IT JUST FAILED, so the goal is NOT done (never answer done):\n$ %s\n%s\n", g.CheckCmd, orNone(tail(checkOut, 1500)))
 	}
-	prompt := fmt.Sprintf(judgePrompt, g.Text, orNone(tail(g.Note, 2000)), orNone(earlier), check, tail(last, 6000))
+	prompt := fmt.Sprintf(judgePrompt, g.Text, orNone(tail(judgeNotes(g.Note), 2500)), orNone(earlier), check, tail(last, 6000))
 	var v Verdict
 	if err := askClaude(ctx, cfg.JudgeModel, prompt, 90*time.Second, &v); err != nil {
 		return Verdict{}, fmt.Errorf("judge: %w", err)
@@ -64,6 +66,27 @@ func judge(ctx context.Context, cfg Config, g *Goal, last, earlier, checkOut str
 		v.Verdict = "continue"
 	}
 	return v, nil
+}
+
+var noteStamp = regexp.MustCompile(`^\d\d-\d\d \d\d:\d\d `)
+
+// judgeNotes labels a goal's notes for the judge. The agent's progress notes and the user's
+// answers carry a timestamp; the reasons the supervisor itself paused the goal do not. Unlabelled,
+// the judge read its own earlier "needs the user" back as the agent's words and paused the goal
+// for the same question again and again, however often the user answered.
+func judgeNotes(note string) string {
+	var out []string
+	for _, l := range strings.Split(note, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if !noteStamp.MatchString(l) {
+			l = "[an earlier check paused the goal] " + l
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
 }
 
 // askClaude runs one prompt through the local claude CLI (the user's own login) and decodes
@@ -170,6 +193,15 @@ func head(s string, n int) string {
 	}
 	return string([]rune(s)[:n]) + "…"
 }
+
+// lastLine is the newest of a goal's notes: the reason it is in the state it is in.
+func lastLine(s string) string {
+	l := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(l[len(l)-1])
+}
+
+// oneLine folds text onto one line: notes are kept one per line.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func orNone(s string) string {
 	if strings.TrimSpace(s) == "" {

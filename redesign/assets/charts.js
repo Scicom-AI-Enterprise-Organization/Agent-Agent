@@ -152,7 +152,16 @@
     series.forEach((s) => hr.appendChild(h("th", "r", s.name)));
     const thead = h("thead"); thead.appendChild(hr); t.appendChild(thead);
     const tb = h("tbody");
+    // rows before the first recorded bucket are not data, so they are one line, not forty
+    let lead = buckets.findIndex((b) => !b.gap);
+    if (lead < 0) lead = buckets.length;
+    if (lead > 0) {
+      const tr = h("tr"), td = h("td", "muted", lead === buckets.length ? "Nothing recorded in this window." : `Nothing recorded before ${opt.fmtTip(buckets[lead].t, lead)}.`);
+      td.colSpan = series.length + 1;
+      tr.appendChild(td); tb.appendChild(tr);
+    }
     buckets.forEach((b, i) => {
+      if (i < lead) return;
       const tr = h("tr");
       tr.appendChild(h("td", "", opt.fmtTip(b.t, i)));
       series.forEach((s) => tr.appendChild(h("td", "r num", b.gap ? "—" : fmtV(b.v[s.key] || 0))));
@@ -205,5 +214,142 @@
     host.appendChild(list);
   }
 
-  window.Charts = { columns, hbars, split, num };
+  /* What one session was doing, a row per day with the day's 24 hours left to right. Each
+     stretch of one state is a segment; a blank track means nothing was recorded (the session or
+     the supervisor was not running). The day's working total is written at the end of its row.
+     opt: { label, states:[{key,name,color}], main, runs:[{from,to,state}], until, emptyText } */
+  function hours(host, opt) {
+    host.textContent = "";
+    host.classList.add("chart-host");
+    const states = opt.states, main = opt.main || states[0].key;
+    const byKey = Object.fromEntries(states.map((s) => [s.key, s]));
+    const midnight = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d; };
+    const nextDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+    const hhmm = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const dur = (ms) => { const m = Math.round(ms / 6e4); if (m < 60) return m + " min"; const hh = Math.floor(m / 60), r = m % 60; return r ? `${hh} h ${r} min` : `${hh} h`; };
+    const until = new Date(opt.until || Date.now()), today = midnight(until);
+    const dayName = (d) => (+d === +today ? "Today" : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }));
+
+    const runs = (opt.runs || []).map((r) => ({ a: +new Date(r.from), b: +new Date(r.to), state: r.state })).filter((r) => r.b > r.a && byKey[r.state]).sort((x, y) => x.a - y.a);
+    if (!runs.length) { host.appendChild(h("div", "chart-none", opt.emptyText || "Nothing recorded yet")); return; }
+
+    // one row per day from the first day that has data to today, newest on top
+    const days = [];
+    for (let d = midnight(runs[0].a); d <= today; d = nextDay(d)) days.push({ d, end: nextDay(d), segs: [], tot: {}, first: 0, last: 0 });
+    const at = (t) => days.find((x) => t >= +x.d && t < +x.end);
+    const total = {};
+    runs.forEach((r) => {
+      for (let a = r.a; a < r.b; ) {
+        const day = at(a);
+        if (!day) break;
+        const b = Math.min(r.b, +day.end);
+        day.segs.push({ a, b, state: r.state, day });
+        day.tot[r.state] = (day.tot[r.state] || 0) + (b - a);
+        total[r.state] = (total[r.state] || 0) + (b - a);
+        if (r.state === main) { if (!day.first) day.first = a; day.last = b; }
+        a = b;
+      }
+    });
+    days.reverse();
+
+    const lg = h("div", "legend");
+    states.forEach((s) => { const it = h("span"); const sw = h("i"); sw.style.background = s.color; it.append(sw, document.createTextNode(s.name), h("b", "", total[s.key] ? dur(total[s.key]) : "0 min")); lg.appendChild(it); });
+    host.appendChild(lg);
+
+    // drawn at the width it is shown at, so the labels keep their size in a narrow card
+    const W = Math.max(520, Math.round(host.clientWidth) || 920), L = 92, R = 104, T = 24, B = 24, rowH = 30, barH = 14, pw = W - L - R, H = T + days.length * rowH + B;
+    const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label, tabindex: 0 });
+    host.appendChild(svg);
+    for (let hr = 0; hr <= 24; hr += 3) {
+      const x = L + (pw * hr) / 24;
+      svg.appendChild(el("line", { class: "grid", x1: x, x2: x, y1: T - 6, y2: H - B }));
+      svg.appendChild(el("text", { class: "axis", x, y: H - B + 16, "text-anchor": "middle" }, String(hr).padStart(2, "0") + ":00"));
+    }
+    svg.appendChild(el("text", { class: "axis", x: W - R + 12, y: 12 }, byKey[main].name));
+    const flat = [];
+    days.forEach((day, i) => {
+      const y = T + i * rowH + (rowH - barH) / 2, len = day.end - day.d;
+      day.y = y;
+      svg.appendChild(el("text", { class: "day", x: L - 12, y: y + barH - 3, "text-anchor": "end" }, dayName(day.d)));
+      svg.appendChild(el("rect", { class: "trk", x: L, y, width: pw, height: barH, rx: 4 }));
+      day.segs.forEach((s) => {
+        let x = L + (pw * (s.a - day.d)) / len, w = Math.max(1.5, (pw * (s.b - s.a)) / len);
+        if (w > 6) { x += 1; w -= 2; } // the gap between neighbours
+        s.x = x; s.w = w;
+        svg.appendChild(el("rect", { x, y, width: w, height: barH, rx: Math.min(3, w / 2), fill: byKey[s.state].color }));
+      });
+      if (+day.d === +today) { const x = L + (pw * (until - day.d)) / len; svg.appendChild(el("line", { class: "now", x1: x, x2: x, y1: y - 4, y2: y + barH + 4 })); }
+      svg.appendChild(el("text", { class: day.tot[main] ? "tot" : "axis", x: W - R + 12, y: y + barH - 3 }, day.tot[main] ? dur(day.tot[main]) : "—"));
+    });
+    days.slice().reverse().forEach((day) => day.segs.forEach((s) => flat.push(s)));
+    const hi = el("rect", { class: "seg-hi", height: barH + 4, rx: 4 });
+    hi.style.display = "none";
+    svg.appendChild(hi);
+
+    const tip = tooltip(host);
+    let cur = -1;
+    function show(i, note) {
+      cur = i;
+      hi.style.display = "none";
+      if (i < 0 && !note) { tip.hidden = true; return; }
+      tip.textContent = "";
+      let cx, cy;
+      if (i >= 0) {
+        const s = flat[i];
+        hi.setAttribute("x", s.x - 2); hi.setAttribute("y", s.day.y - 2); hi.setAttribute("width", s.w + 4); hi.style.display = "";
+        tip.appendChild(h("div", "ctip-h", `${dayName(s.day.d)}, ${hhmm(s.a)}–${s.b === +s.day.end ? "24:00" : hhmm(s.b)}`));
+        const row = h("div", "ctip-r"), key = h("i"); key.style.background = byKey[s.state].color;
+        row.append(key, h("b", "", dur(s.b - s.a)), h("span", "", byKey[s.state].name));
+        tip.appendChild(row);
+        cx = s.x + s.w / 2; cy = s.day.y;
+      } else {
+        tip.appendChild(h("div", "ctip-h", `${dayName(note.day.d)}, ${hhmm(note.t)}`));
+        tip.appendChild(h("div", "ctip-note", note.t > +until ? "Not yet" : "Nothing recorded: not running"));
+        cx = note.x; cy = note.day.y;
+      }
+      tip.hidden = false;
+      const box = svg.getBoundingClientRect(), hostBox = host.getBoundingClientRect(), k = box.width / W;
+      const px = cx * k + (box.left - hostBox.left);
+      tip.style.left = Math.min(Math.max(8, px - tip.offsetWidth / 2), hostBox.width - tip.offsetWidth - 8) + "px";
+      tip.style.top = (box.top - hostBox.top + (cy + barH + 10) * k) + "px";
+    }
+    svg.addEventListener("pointermove", (e) => {
+      const box = svg.getBoundingClientRect();
+      const x = ((e.clientX - box.left) / box.width) * W, y = ((e.clientY - box.top) / box.height) * H;
+      const day = days[Math.floor((y - T) / rowH)];
+      if (!day || x < L || x > L + pw) return show(-1);
+      let best = -1, gap = 4; // a little slack: one-minute segments are thin
+      day.segs.forEach((s) => { const g = x < s.x ? s.x - x : x > s.x + s.w ? x - s.x - s.w : 0; if (g < gap) { gap = g; best = flat.indexOf(s); } });
+      if (best >= 0) show(best); else show(-1, { day, x, t: +day.d + ((x - L) / pw) * (day.end - day.d) });
+    });
+    svg.addEventListener("pointerleave", () => show(-1));
+    svg.addEventListener("blur", () => show(-1));
+    svg.addEventListener("focus", () => { if (cur < 0) show(flat.length - 1); });
+    svg.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") { e.preventDefault(); show(Math.max(0, (cur < 0 ? flat.length : cur) - 1)); }
+      if (e.key === "ArrowRight") { e.preventDefault(); show(Math.min(flat.length - 1, cur + 1)); }
+      if (e.key === "Escape") show(-1);
+    });
+
+    // the same numbers as a table
+    const d = h("details", "tview");
+    d.appendChild(h("summary", "", "Show as a table"));
+    const wrap = h("div", "tview-scroll"), t = h("table", "tbl"), hr = h("tr");
+    hr.appendChild(h("th", "", "Day"));
+    states.forEach((s) => hr.appendChild(h("th", "r", s.name)));
+    hr.appendChild(h("th", "r", byKey[main].name + " between"));
+    const thead = h("thead"); thead.appendChild(hr); t.appendChild(thead);
+    const tb = h("tbody");
+    days.forEach((day) => {
+      const tr = h("tr");
+      tr.appendChild(h("td", "", dayName(day.d)));
+      states.forEach((s) => tr.appendChild(h("td", "r num", day.tot[s.key] ? dur(day.tot[s.key]) : "—")));
+      tr.appendChild(h("td", "r num", day.first ? `${hhmm(day.first)}–${day.last === +day.end ? "24:00" : hhmm(day.last)}` : "—"));
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb); wrap.appendChild(t); d.appendChild(wrap);
+    host.appendChild(d);
+  }
+
+  window.Charts = { columns, hbars, split, hours, num };
 })();

@@ -185,3 +185,19 @@
 .sl i { width: 10px; height: 10px; border-radius: 3px; }
 .sl b { font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
 .sl em { font: 500 12px/1 var(--font-mono); font-style: normal; color: var(--text-3); text-align: right; }
+
+/* working hours: a row per day. The neutral is "idle, no goal"; a bare track is "not recorded". */
+:root { --s-off: #aab1bd; }
+:root[data-theme="dark"] { --s-off: #596273; }
+.chart .trk { fill: var(--surface-3); }
+.chart .seg-hi { fill: none; stroke: var(--text); stroke-width: 1.5; pointer-events: none; }
+.chart .now { stroke: var(--text-2); stroke-width: 1.5; stroke-linecap: round; }
+.chart text.day { font: 500 12px var(--font-sans); fill: var(--text-2); }
+.chart text.tot { font: 600 12px var(--font-sans); fill: var(--text); font-variant-numeric: tabular-nums; }
+.chart-host .legend b { margin-left: 2px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.pager { display: flex; align-items: center; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--text-3); }
+.pager b { font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.pager .sp { flex: 1; }
+.notes details > summary { padding: 8px 0; font-size: 12.5px; color: var(--text-3); cursor: pointer; border-bottom: 1px solid var(--border); }
+.notes details > summary:hover { color: var(--text); }
+.notes details .n:last-child { border-bottom: 1px solid var(--border); }

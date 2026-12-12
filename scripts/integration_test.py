@@ -5,6 +5,7 @@ settings or database.
     make build && python3 scripts/integration_test.py ./agent-agent
 
 Needs a local Postgres; set PGHOST / PGPORT if it is not on /tmp:5432."""
+from datetime import datetime
 import json, os, subprocess, sys, time, urllib.request, shutil
 
 BIN = os.path.abspath(sys.argv[1])
@@ -158,6 +159,19 @@ try:
     ok(sql("select status from goals where session_id='%s' order by id desc limit 1" % B) == "active", "…and re-opens its goal")
     tgmsg(6, "/goal projb ship it | check: true"); time.sleep(2)
     ok(sql("select check_cmd from goals where session_id='%s' and status='active'" % B) == "true", "/goal with a check works from Telegram")
+    # what went to and came from Telegram is in the event log, under the session it was about
+    ok(sql("select count(*) from events where kind='telegram_sent' and session_id='%s' and detail like 'blocked:%%'" % B) == "1", "the question sent to Telegram is in that session's timeline")
+    ok(sql("select count(*) from events where kind='telegram_received' and session_id='%s'" % B) == "2", "the reply and the /goal are in its timeline too", sql("select session_id, detail from events where kind='telegram_received'"))
+    ok(sql("select count(*) from events where kind='telegram_received' and detail like '%%666%%'") == "0" and sql("select count(*) from events where kind='telegram_received' and session_id is null and detail='/ls'") == "1", "a stranger's message is not logged, the owner's /ls is")
+    ok("the user answered: use 10.2.3.4" in sql("select note from goals where session_id='%s' and text like 'deploy%%'" % B), "the answer is kept in the goal's notes for the next check")
+    e = get(7799, "/api/events?session=%s&limit=3" % B)
+    ok(e["total"] >= 6 and len(e["events"]) == 3 and all(x["session_id"] == B for x in e["events"]), "the session's events come a page at a time", e["total"])
+    e2 = get(7799, "/api/events?session=%s&limit=3&offset=3" % B)
+    ok(not {x["id"] for x in e["events"]} & {x["id"] for x in e2["events"]} and e["events"][-1]["at"] >= e2["events"][0]["at"], "the next page carries on where the first stopped")
+    # a finished background job re-opens a paused goal so it is looked at again, without inventing an answer
+    op(7799, "goal_blocked", {"reason": "Need a decision."}, session=B)
+    hook(7799, "UserPromptSubmit", B, "/tmp/projB", prompt="<task-notification><status>completed</status></task-notification>")
+    ok(sql("select status from goals where session_id='%s' order by id desc limit 1" % B) == "active" and "task-notification" not in sql("select note from goals where session_id='%s' order by id desc limit 1" % B), "a finished background job re-opens a paused goal")
 
     print("digest and metrics")
     sql("insert into samples (at, session_id, machine, status, has_goal) select date_trunc('minute', now()) - (i || ' minutes')::interval, '%s', 'laptop', case when i %% 3 = 0 then 'idle' else 'busy' end, true from generate_series(1, 240) i" % A)
@@ -168,6 +182,10 @@ try:
     ok(m["totals"]["working_min"] == 160 and m["totals"]["nudges"] >= 4, "metrics count working minutes and nudges", m["totals"])
     ok(len(m["activity"]) >= 48 and any(b["working"] > 0 for b in m["activity"]) and any(b["minutes"] == 0 for b in m["activity"]), "activity has data where there are samples and gaps where there are none")
     ok(m["outcomes"]["stalled"] == 1 and m["outcomes"]["done"] >= 1, "outcomes are counted", m["outcomes"])
+    tl = get(7799, "/api/timeline?session=%s&days=2" % A)
+    work = sum((datetime.fromisoformat(r["to"]) - datetime.fromisoformat(r["from"])).total_seconds() for r in tl["runs"] if r["state"] == "working") / 60
+    ok(work == 160 and {r["state"] for r in tl["runs"]} == {"working", "idle_goal"} and len(tl["runs"]) >= 159, "working hours: one run per stretch, adding up to the sampled minutes", (work, len(tl["runs"])))
+    ok(get(7799, "/api/timeline?session=nobody")["runs"] == [], "a session with no samples has an empty timeline")
     for rng in ("7d", "30d"):
         ok(len(get(7799, "/api/metrics?range=" + rng)["pushes"]) in (7, 8, 30, 31), rng + " range answers")
     r = post(7799, "/api/settings", {"AA_DIGEST_AT": "25:99"})

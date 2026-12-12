@@ -150,11 +150,12 @@ or **Open dashboard** in the menu bar.
 | Page | What is on it |
 | --- | --- |
 | **Sessions** | every session, its status, its goal and the latest progress line; **Set all goals**; what needs you |
+| a session's own page | its goal and notes, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
 | **Goals**, **Messages** | all goals with their state; every message relayed between sessions |
 | **Board** | claimed resources and shared facts |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
 | **Digest** | the daily summary, and the last 24 hours on demand |
-| **Activity** | the full event log |
+| **Activity** | the full event log, including what was sent to and received from Telegram |
 | **Settings** | everything below, plus Telegram and the list of machines |
 
 The pages are the ones in [`redesign/`](redesign), on the Scicom console design system: opened from disk they show mock data, served by the supervisor they show live data.
@@ -296,7 +297,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `board.go` | shared facts and resource claims |
 | `telegram.go`, `digest.go` | the bot, notifications, the daily digest |
 | `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
-| `metrics.go`, `api.go` | the dashboard API and the embedded pages |
+| `metrics.go`, `timeline.go`, `api.go` | the dashboard API and the embedded pages |
 | `ops.go`, `client.go` | the operations behind the MCP tools, CLI, dashboard, menu bar and Telegram |
 | `store.go` | Postgres schema and queries |
 | `install.go` | installer, launchd, extension packaging, menu bar build |

@@ -117,6 +117,7 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			if from == "user" {
 				if g, _ := st.ReopenGoal(ctx, t.ID); g != nil {
 					st.Event(ctx, t.ID, "goal_reopened", "you answered")
+					_ = st.AddNote(ctx, g.ID, time.Now().Format("01-02 15:04")+" the user answered: "+head(oneLine(body), 300))
 				}
 			}
 		}
