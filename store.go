@@ -73,7 +73,94 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_session ON events(session_id, id);
 `
 
-type Store struct{ db *pgxpool.Pool }
+// schema2: everything added after the first release. Columns are added in place so an
+// existing database upgrades on the next start.
+const schema2 = `
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS machine       text NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS limited_until timestamptz;   -- usage limit: leave alone until then
+ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_cmd text NOT NULL DEFAULT '';  -- exit 0 = the goal is done
+ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_ok  boolean;
+ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_out text NOT NULL DEFAULT '';
+ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_at  timestamptz;
+ALTER TABLE goals    ADD COLUMN IF NOT EXISTS stuck     int  NOT NULL DEFAULT 0;   -- stops in a row with no progress
+ALTER TABLE goals    ADD COLUMN IF NOT EXISTS last_sig  text NOT NULL DEFAULT '';
+
+-- every supervisor that shares this database
+CREATE TABLE IF NOT EXISTS machines (
+  name     text PRIMARY KEY,
+  os       text NOT NULL DEFAULT '',
+  version  text NOT NULL DEFAULT '',
+  seen_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- things only a session's own machine can do (type into its terminal, reopen it)
+CREATE TABLE IF NOT EXISTS commands (
+  id          bigserial PRIMARY KEY,
+  machine     text NOT NULL,
+  session_id  text NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  kind        text NOT NULL,           -- wake | resume
+  text        text NOT NULL DEFAULT '',
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  done_at     timestamptz,
+  result      text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS commands_todo ON commands(machine) WHERE done_at IS NULL;
+
+-- the shared board: facts any session may need
+CREATE TABLE IF NOT EXISTS board (
+  key         text PRIMARY KEY,
+  value       text NOT NULL,
+  by_name     text NOT NULL DEFAULT '',
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- claims on shared resources (a GPU, a port, a staging box)
+CREATE TABLE IF NOT EXISTS locks (
+  resource    text PRIMARY KEY,
+  session_id  text NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  holder      text NOT NULL,
+  note        text NOT NULL DEFAULT '',
+  claimed_at  timestamptz NOT NULL DEFAULT now(),
+  expires_at  timestamptz NOT NULL
+);
+
+-- one row per live session per minute: what the metrics page is drawn from
+CREATE TABLE IF NOT EXISTS samples (
+  at          timestamptz NOT NULL,
+  session_id  text NOT NULL,
+  machine     text NOT NULL DEFAULT '',
+  status      text NOT NULL,
+  has_goal    boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS samples_at ON samples(at);
+
+-- things worth telling the human; the supervisor that has Telegram delivers them
+CREATE TABLE IF NOT EXISTS notifications (
+  id             bigserial PRIMARY KEY,
+  session_id     text,
+  kind           text NOT NULL,        -- blocked | stalled | done | permission | limited | dead | digest
+  title          text NOT NULL,
+  body           text NOT NULL DEFAULT '',
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  tg_sent_at     timestamptz,
+  tg_message_id  bigint
+);
+CREATE INDEX IF NOT EXISTS notifications_todo ON notifications(id) WHERE tg_sent_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS digests (
+  day         date PRIMARY KEY,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  body        jsonb,
+  text        text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS kv (key text PRIMARY KEY, value text NOT NULL);
+`
+
+type Store struct {
+	db      *pgxpool.Pool
+	Machine string // this supervisor's name; it only acts on sessions of its own machine
+}
 
 type Session struct {
 	ID, Name, Cwd, Transcript string
@@ -91,6 +178,8 @@ type Session struct {
 	ResumeTries               int
 	ResumeAt                  *time.Time
 	CreatedAt                 time.Time
+	Machine                   string
+	LimitedUntil              *time.Time
 }
 
 type Goal struct {
@@ -102,6 +191,12 @@ type Goal struct {
 	RecheckAt         *time.Time
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+	CheckCmd          string
+	CheckOK           *bool
+	CheckOut          string
+	CheckAt           *time.Time
+	Stuck             int
+	LastSig           string
 }
 
 type Message struct {
@@ -113,32 +208,35 @@ type Message struct {
 
 const sessionCols = `id, name, cwd, transcript, pid, tmux_pane, status, last_event, last_seen,
   idle_since, tools_since_stop, empty_stops, wakes, last_wake, mode, host, boot, gone_since,
-  resume_tries, resume_at, created_at`
+  resume_tries, resume_at, created_at, machine, limited_until`
 
 func scanSession(r pgx.Row) (*Session, error) {
 	var s Session
 	err := r.Scan(&s.ID, &s.Name, &s.Cwd, &s.Transcript, &s.PID, &s.Pane, &s.Status, &s.LastEvent,
 		&s.LastSeen, &s.IdleSince, &s.ToolsSinceStop, &s.EmptyStops, &s.Wakes, &s.LastWake,
-		&s.Mode, &s.Host, &s.Boot, &s.GoneSince, &s.ResumeTries, &s.ResumeAt, &s.CreatedAt)
+		&s.Mode, &s.Host, &s.Boot, &s.GoneSince, &s.ResumeTries, &s.ResumeAt, &s.CreatedAt,
+		&s.Machine, &s.LimitedUntil)
 	if err != nil {
 		return nil, err
 	}
 	return &s, nil
 }
 
-const goalCols = `id, session_id, text, status, nudges, max_nudges, note, recheck_at, created_at, updated_at`
+const goalCols = `id, session_id, text, status, nudges, max_nudges, note, recheck_at, created_at, updated_at,
+  check_cmd, check_ok, check_out, check_at, stuck, last_sig`
 
 func scanGoal(r pgx.Row) (*Goal, error) {
 	var g Goal
 	err := r.Scan(&g.ID, &g.SessionID, &g.Text, &g.Status, &g.Nudges, &g.MaxNudges, &g.Note,
-		&g.RecheckAt, &g.CreatedAt, &g.UpdatedAt)
+		&g.RecheckAt, &g.CreatedAt, &g.UpdatedAt,
+		&g.CheckCmd, &g.CheckOK, &g.CheckOut, &g.CheckAt, &g.Stuck, &g.LastSig)
 	if err != nil {
 		return nil, err
 	}
 	return &g, nil
 }
 
-func openStore(ctx context.Context, dsn string) (*Store, error) {
+func openStore(ctx context.Context, dsn, machine string) (*Store, error) {
 	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, err
@@ -147,11 +245,15 @@ func openStore(ctx context.Context, dsn string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err := db.Exec(ctx, schema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
+	for _, q := range []string{schema, schema2} {
+		if _, err := db.Exec(ctx, q); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
 	}
-	return &Store{db: db}, nil
+	// sessions from before machines were recorded belong to whoever upgrades first
+	_, _ = db.Exec(ctx, `UPDATE sessions SET machine=$1 WHERE machine=''`, machine)
+	return &Store{db: db, Machine: machine}, nil
 }
 
 func (st *Store) Close() { st.db.Close() }
@@ -170,7 +272,7 @@ func (st *Store) Session(ctx context.Context, id string) (*Session, error) {
 // (after /clear the same process gets a new session id; the newest one wins).
 func (st *Store) SessionByPID(ctx context.Context, pid int) (*Session, error) {
 	s, err := scanSession(st.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions
-		WHERE pid=$1 AND status NOT IN ('ended','dead') ORDER BY last_seen DESC LIMIT 1`, pid))
+		WHERE pid=$1 AND machine=$2 AND status NOT IN ('ended','dead') ORDER BY last_seen DESC LIMIT 1`, pid, st.Machine))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -247,10 +349,10 @@ func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
 	if old == nil {
 		name := st.uniqueName(ctx, t.Cwd)
 		s, err := scanSession(st.db.QueryRow(ctx, `INSERT INTO sessions
-			(id, name, cwd, transcript, pid, tmux_pane, last_event, status, idle_since, mode, host, boot)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,'idle',now(),$8,$9,$10)
+			(id, name, cwd, transcript, pid, tmux_pane, last_event, status, idle_since, mode, host, boot, machine)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,'idle',now(),$8,$9,$10,$11)
 			ON CONFLICT (id) DO UPDATE SET last_seen=now()
-			RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot))
+			RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot, st.Machine))
 		return s, false, err
 	}
 	revived := old.Status == "ended" || old.Status == "dead"
@@ -275,8 +377,9 @@ func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
 		host=COALESCE(NULLIF($9::text,''), host),
 		boot=CASE WHEN $10::bigint > 0 THEN $10::bigint ELSE boot END,
 		gone_since=NULL,
+		machine=$11,
 		status=CASE WHEN status IN ('ended','dead','restoring') THEN 'idle' ELSE status END
-		WHERE id=$1 RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot))
+		WHERE id=$1 RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot, st.Machine))
 	return s, revived, err
 }
 
@@ -346,6 +449,47 @@ func (st *Store) Resolve(ctx context.Context, spec string) ([]*Session, error) {
 	return out[:1], nil
 }
 
+// SessionsMine: the live sessions this supervisor is responsible for.
+func (st *Store) SessionsMine(ctx context.Context) ([]*Session, error) {
+	rows, err := st.db.Query(ctx, `SELECT `+sessionCols+` FROM sessions
+		WHERE machine=$1 AND status NOT IN ('ended','dead') ORDER BY last_seen DESC`, st.Machine)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Session
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// Notify records something worth telling the human. The supervisor that has Telegram
+// configured delivers it, whichever machine it happened on.
+func (st *Store) Notify(ctx context.Context, sessionID, kind, title, body string) {
+	var sid any
+	if sessionID != "" {
+		sid = sessionID
+	}
+	_, _ = st.db.Exec(ctx, `INSERT INTO notifications (session_id, kind, title, body) VALUES ($1,$2,$3,$4)`,
+		sid, kind, title, body)
+}
+
+func (st *Store) KV(ctx context.Context, key string) string {
+	var v string
+	_ = st.db.QueryRow(ctx, `SELECT value FROM kv WHERE key=$1`, key).Scan(&v)
+	return v
+}
+
+func (st *Store) SetKV(ctx context.Context, key, value string) {
+	_, _ = st.db.Exec(ctx, `INSERT INTO kv (key, value) VALUES ($1,$2)
+		ON CONFLICT (key) DO UPDATE SET value=excluded.value`, key, value)
+}
+
 // ---- goals ----
 
 func (st *Store) ActiveGoal(ctx context.Context, sessionID string) (*Goal, error) {
@@ -366,7 +510,7 @@ func (st *Store) LastGoal(ctx context.Context, sessionID string) (*Goal, error) 
 	return g, err
 }
 
-func (st *Store) SetGoal(ctx context.Context, sessionID, text string, maxNudges int) (*Goal, error) {
+func (st *Store) SetGoal(ctx context.Context, sessionID, text, check string, maxNudges int) (*Goal, error) {
 	tx, err := st.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -376,8 +520,8 @@ func (st *Store) SetGoal(ctx context.Context, sessionID, text string, maxNudges 
 		WHERE session_id=$1 AND status='active'`, sessionID); err != nil {
 		return nil, err
 	}
-	g, err := scanGoal(tx.QueryRow(ctx, `INSERT INTO goals (session_id, text, max_nudges)
-		VALUES ($1,$2,$3) RETURNING `+goalCols, sessionID, text, maxNudges))
+	g, err := scanGoal(tx.QueryRow(ctx, `INSERT INTO goals (session_id, text, max_nudges, check_cmd)
+		VALUES ($1,$2,$3,$4) RETURNING `+goalCols, sessionID, text, maxNudges, check))
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +534,7 @@ func (st *Store) SetGoal(ctx context.Context, sessionID, text string, maxNudges 
 // FinishGoal moves the active goal to a final status (done, blocked, stalled, cancelled).
 func (st *Store) FinishGoal(ctx context.Context, sessionID, status, note string) (*Goal, error) {
 	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status=$2,
-		note = CASE WHEN $3::text='' THEN note ELSE trim(note || E'\n' || $3::text) END, updated_at=now()
+		note = CASE WHEN $3::text='' THEN note ELSE btrim(note || E'\n' || $3::text, E' \n') END, updated_at=now()
 		WHERE session_id=$1 AND status='active' RETURNING `+goalCols, sessionID, status, note))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -412,7 +556,7 @@ func (st *Store) ReopenGoal(ctx context.Context, sessionID string) (*Goal, error
 }
 
 func (st *Store) AddNote(ctx context.Context, goalID int64, note string) error {
-	return st.Exec(ctx, `UPDATE goals SET note=trim(note || E'\n' || $2), updated_at=now() WHERE id=$1`,
+	return st.Exec(ctx, `UPDATE goals SET note=btrim(note || E'\n' || $2, E' \n'), updated_at=now() WHERE id=$1`,
 		goalID, note)
 }
 

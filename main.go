@@ -9,7 +9,7 @@ import (
 	"os"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 const usage = `agent-agent — keeps Claude Code sessions working until their goal is done,
 relays messages between them, and reopens them after a restart. State lives in Postgres.
@@ -25,13 +25,18 @@ Daemon / plumbing:
 Everyday:
   agent-agent open                     open the dashboard in your browser
   agent-agent ls [-a]                  sessions, status, goals, unread messages
-  agent-agent goal <session> <text>    give a session a goal (it is kept working until done)
+  agent-agent goal <session> <text> [--check <command>]
+                                       give a session a goal (it is kept working until done;
+                                       with --check, done means the command exits 0)
   agent-agent goal <session> --done|--cancel
   agent-agent goal <session|all> --suggest   read the session history and propose its goal
   agent-agent goal <session|all> --auto      same, and set it where work is left
   agent-agent send <session|all> <text>  send a message to session(s) as "user"
   agent-agent wake <session> [text]    type text into a session's terminal now
   agent-agent resume <session>         reopen an exited session
+  agent-agent board                    shared facts and claimed resources
+  agent-agent board set <key> <value> | rm <key> | release <resource>
+  agent-agent digest                   what happened in the last 24 hours
   agent-agent log [session] [-n N]     recent events
   agent-agent status                   is the daemon up?
 
@@ -72,7 +77,7 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	case "ls", "goal", "send", "wake", "resume", "log", "status":
+	case "ls", "goal", "send", "wake", "resume", "log", "status", "board", "digest":
 		err = runCLI(cfg, cmd, args)
 	case "version", "--version", "-v":
 		fmt.Println("agent-agent", version)

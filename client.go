@@ -47,7 +47,7 @@ func runHook(cfg Config) {
 	_ = json.Unmarshal(raw, &probe)
 	timeout := 5 * time.Second
 	if probe.Event == "Stop" {
-		timeout = 110 * time.Second // the judge may take a while
+		timeout = 290 * time.Second // a check command, then the judge
 	}
 	pid := claudeAncestor(os.Getppid())
 	req := hookReq{Input: raw, PID: pid, Pane: os.Getenv("TMUX_PANE")}
@@ -108,8 +108,30 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		case "--cancel":
 			out, err = callOp(cfg, "goal_cancel", map[string]string{"session": args[0], "reason": "cancelled by user"})
 		default:
-			out, err = callOp(cfg, "goal_set", map[string]string{"session": args[0], "goal": strings.Join(args[1:], " ")})
+			text, check := args[1:], ""
+			for i, a := range text {
+				if a == "--check" && i+1 < len(text) {
+					check, text = strings.Join(text[i+1:], " "), text[:i]
+					break
+				}
+			}
+			out, err = callOp(cfg, "goal_set", map[string]string{"session": args[0], "goal": strings.Join(text, " "), "check": check})
 		}
+	case "board":
+		switch {
+		case len(args) >= 3 && args[0] == "set":
+			out, err = callOp(cfg, "board_set", map[string]string{"key": args[1], "value": strings.Join(args[2:], " ")})
+		case len(args) == 2 && args[0] == "rm":
+			out, err = callOp(cfg, "board_delete", map[string]string{"key": args[1]})
+		case len(args) == 2 && args[0] == "release":
+			out, err = callOp(cfg, "release", map[string]string{"resource": args[1]})
+		case len(args) == 0:
+			out, err = callOp(cfg, "board_get", nil)
+		default:
+			return errors.New("usage: agent-agent board | board set <key> <value> | board rm <key> | board release <resource>")
+		}
+	case "digest":
+		out, err = callOp(cfg, "digest", nil)
 	case "send":
 		if len(args) < 2 {
 			return errors.New("usage: agent-agent send <session|all> <text>")
@@ -209,13 +231,25 @@ var mcpTools = []tool{
 	{"inbox", "Fetch unread messages sent to this session (they're also delivered automatically).",
 		schemaOf(nil, nil)},
 	{"goal_set", "Set this session's goal. agent-agent then keeps this session working until the goal is done: when you stop early it sends you back to work. Write a goal with a clear, checkable finish line.",
-		schemaOf([]string{"goal"}, map[string]string{"goal": "what done looks like, checkable", "max_nudges": "optional cap on how many times agent-agent pushes you to continue"})},
+		schemaOf([]string{"goal"}, map[string]string{"goal": "what done looks like, checkable", "check": "optional shell command, run in this folder each time you stop: the goal is done exactly when it exits 0 (e.g. pytest -q tests/api)", "max_nudges": "optional cap on how many times agent-agent pushes you to continue"})},
 	{"goal_progress", "Record a milestone or progress note on the active goal (kept across restarts and context compaction).",
 		schemaOf([]string{"note"}, map[string]string{"note": "what was done / what's next"})},
 	{"goal_done", "Mark the active goal complete. Only when it is fully done and verified.",
 		schemaOf([]string{"evidence"}, map[string]string{"evidence": "how you verified it (tests run, output, links)"})},
 	{"goal_blocked", "Pause the goal because you need something only the human can give (a decision, credential, access, approval for something risky). The human is notified; the goal resumes when they reply.",
 		schemaOf([]string{"reason"}, map[string]string{"reason": "the exact question or what you need from the human"})},
+	{"board_set", "Post a fact to the board shared by every session, so others do not have to ask: an endpoint, a path, a result, a decision. Posting to an existing key replaces it.",
+		schemaOf([]string{"key", "value"}, map[string]string{"key": "short name, e.g. tts-staging-url", "value": "the fact"})},
+	{"board_get", "Read the shared board: one key, or everything (facts and claimed resources) when no key is given. Look here before asking another session or the user for something.",
+		schemaOf(nil, map[string]string{"key": "optional: one key"})},
+	{"board_delete", "Remove a fact from the shared board when it is no longer true.",
+		schemaOf([]string{"key"}, map[string]string{"key": "the key to remove"})},
+	{"claim", "Claim a shared resource before you use it (a GPU, a port, a staging box, a dataset being rewritten), so no other session takes it. Fails and names the holder if another session has it. Call again to extend your own claim.",
+		schemaOf([]string{"resource"}, map[string]string{"resource": "stable name others would use too, e.g. gpu-1023:4", "minutes": "how long you need it (default 60)", "note": "what you are doing with it"})},
+	{"release", "Release a resource you claimed, as soon as you are done with it.",
+		schemaOf([]string{"resource"}, map[string]string{"resource": "the resource name"})},
+	{"resources", "List the shared resources that are claimed right now, by whom and until when.",
+		schemaOf(nil, nil)},
 	{"rename", "Rename this session (one word) so other sessions can address it by a meaningful name.",
 		schemaOf([]string{"name"}, map[string]string{"name": "new name, one word"})},
 }

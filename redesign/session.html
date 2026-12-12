@@ -22,7 +22,7 @@
 <script src="assets/shell.js"></script>
 <script>
 (function () {
-  const { $, esc, icon, rel, clock, home, short, sessionPill, goalPill, hostChip, sessionMenu, resumeCmd, EVENT } = UI;
+  const { $, esc, icon, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, latestLine, sessionMenu, resumeCmd, EVENT } = UI;
   const want = new URLSearchParams(location.search).get("id");
 
   function goalCard(s, history) {
@@ -45,6 +45,9 @@
         <div class="goal-text">${esc(g.text)}</div>
         ${!active && state ? `<div class="notice ${state[0]}" style="margin-top:14px">${icon(state[1])}<div>${state[2]}</div></div>` : ""}
         ${active ? `<div class="goal-meter"><span class="meter"><i style="width:${pct}%;background:var(--${pct > 80 ? "bad" : pct > 50 ? "warn" : "run"})"></i></span><span><b class="num" style="color:var(--text)">${g.nudges}</b> of ${g.max_nudges} nudges used</span>${g.recheck_at ? `<span class="chip">${icon("hourglass")}next check ${rel(g.recheck_at)}</span>` : ""}</div>` : ""}
+        ${g.check ? `<div class="checkbox"><div class="row wrap"><span class="lbl">Done when this exits 0</span><code class="cmd">${esc(g.check)}</code>${g.check_at ? `<span class="pill ${g.check_ok ? "good" : "bad"}">${g.check_ok ? "Passed" : "Failed"}</span><span class="muted">${rel(g.check_at)}</span>` : '<span class="muted">not run yet: it runs the next time the session stops</span>'}</div>${g.check_at && g.check_out ? `<details><summary>Output of the last run</summary><pre>${esc(g.check_out)}</pre></details>` : ""}</div>` : ""}
+        ${active && latestLine(s) ? `<div class="nowline"><span class="lbl">Latest${latestLine(s).lead ? " · " + latestLine(s).lead : ""}</span><span class="tx">${esc(latestLine(s).text)}</span><time>${rel(latestLine(s).at)}</time></div>` : ""}
+        ${active && g.stuck >= 2 ? `<div class="notice warn" style="margin-top:12px">${icon("rotate-cw")}<div><strong>Going in circles.</strong> It has stopped in the same place ${g.stuck + 1} times and has been told to change approach. After 5 its goal is stalled.</div></div>` : ""}
         ${notes.length ? `<div class="notes">${notes.map((n) => { const m = n.match(/^(\d\d-\d\d \d\d:\d\d) (.*)$/); return `<div class="n"><time>${m ? m[1] : ""}</time><span>${esc(m ? m[2] : n)}</span></div>`; }).join("")}</div>` : ""}
       </div>
       ${history.length ? `<div class="card-foot">${icon("history", "sm")}<span>${history.length} earlier goal${history.length > 1 ? "s" : ""}: ${history.slice(0, 3).map((h) => `${esc(h.text.slice(0, 46))}${h.text.length > 46 ? "…" : ""} <b style="color:var(--text-2)">${h.status}</b>`).join(" · ")}</span><a class="link" href="goals.html?q=${encodeURIComponent(s.name)}" style="margin-left:auto">All goals</a></div>` : ""}
@@ -74,7 +77,7 @@
           <span class="glyph lg ${s.status}">${icon("bot")}</span>
           <div>
             <div class="page-title"><h1>${esc(s.name)}</h1>${sessionPill(s)}${s.unread ? `<span class="pill run no-dot">${s.unread} unread</span>` : ""}</div>
-            <div class="facts"><span class="mono" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span>${s.host ? `<span>${hostChip(s.host)}</span>` : ""}<span>${s.status === "idle" && s.idle_since ? `idle since <b>${rel(s.idle_since)}</b>` : `last activity <b>${rel(s.last_seen)}</b>`}</span></div>
+            <div class="facts"><span class="mono" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span>${s.host ? `<span>${hostChip(s.host)}${machineChip(s)}</span>` : ""}<span>${s.status === "idle" && s.idle_since ? `idle since <b>${rel(s.idle_since)}</b>` : `last activity <b>${rel(s.last_seen)}</b>`}</span></div>
           </div>
         </div>
         <div class="actions row">
@@ -107,6 +110,7 @@
               <div><dt>Permission mode</dt><dd>${esc(s.mode || "default")}</dd></div>
               <div><dt>Process</dt><dd>${s.pid ? "pid " + s.pid : "—"}</dd></div>
               <div><dt>Runs in</dt><dd>${esc(({ vscode: "VS Code terminal", terminal: "Terminal.app", iterm: "iTerm", tmux: "tmux" })[s.host] || "—")}</dd></div>
+              <div><dt>Machine</dt><dd>${esc(s.machine || "—")}</dd></div>
               <div><dt>Wake-ups in a row</dt><dd>${s.wakes} of ${esc(st.settings.AA_MAX_WAKES || "12")}</dd></div>
               <div><dt>After a restart</dt><dd>${st.settings.AA_RESTORE === "0" ? "not reopened" : "reopened in " + (st.settings.AA_TARGET === "terminal" ? "Terminal" : "VS Code")}</dd></div>
             </dl>

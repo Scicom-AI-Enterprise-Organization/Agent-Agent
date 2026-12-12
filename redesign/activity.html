@@ -38,8 +38,8 @@
   const { $, esc, icon, rel, clock, EVENT } = UI;
   let filter = "all", q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
   $("#q").value = q;
-  const GROUPS = { all: null, nudges: ["nudge", "wake", "wake_failed", "verdict"], goals: ["goal_set", "goal_done", "goal_blocked", "goal_stalled", "goal_cancelled", "goal_reopened", "progress"], messages: ["message", "delivered"], lifecycle: ["start", "end", "dead", "restored", "revived", "resumed", "renamed", "stop_failure", "judge_error"] };
-  const LABEL = { all: "All", nudges: "Nudges & verdicts", goals: "Goals", messages: "Messages", lifecycle: "Restarts & lifecycle" };
+  const GROUPS = { all: null, nudges: ["nudge", "wake", "wake_failed", "verdict", "check", "stuck"], goals: ["goal_set", "goal_done", "goal_blocked", "goal_stalled", "goal_cancelled", "goal_reopened", "goal_suggested", "progress"], messages: ["message", "delivered"], board: ["board", "claimed", "released"], lifecycle: ["start", "end", "dead", "restored", "revived", "resumed", "renamed", "stop_failure", "judge_error", "limited", "restore_failed", "digest", "telegram"] };
+  const LABEL = { all: "All", nudges: "Nudges & checks", goals: "Goals", messages: "Messages", board: "Board", lifecycle: "Restarts & lifecycle" };
   UI.page((st) => {
     const E = st.events;
     const inG = (k, e) => !GROUPS[k] || GROUPS[k].includes(e.kind);

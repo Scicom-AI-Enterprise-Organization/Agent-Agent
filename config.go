@@ -28,11 +28,38 @@ type Config struct {
 	Workspace  string        // VS Code workspace to open before restoring
 	AutoResume bool          // type ResumeText into sessions that died on a network error
 	ResumeText string
+	Machine    string        // this machine's name in a database shared by several supervisors
+	CheckTime  time.Duration // how long a goal's check command may run
+	DigestAt   string        // "08:00": when the daily digest is written; empty = never
+	TGToken    string        // Telegram bot token; empty = Telegram off
+	TGChat     string        // the chat the bot talks to (set by pairing)
+	TGNotify   string        // which notifications go to Telegram
+	TGAPI      string        // API base, overridable for tests
+}
+
+func defaultTarget() string {
+	if isLinux() {
+		return "tmux"
+	}
+	return "terminal"
+}
+
+func hostName() string {
+	h, _ := os.Hostname()
+	h = strings.TrimSuffix(h, ".local")
+	if i := strings.Index(h, "."); i > 0 {
+		h = h[:i]
+	}
+	if h == "" {
+		h = "local"
+	}
+	return strings.ToLower(h)
 }
 
 // settingKeys are the keys the dashboard may write to ~/.agent-agent/env.
 var settingKeys = []string{"AA_JUDGE", "AA_JUDGE_MODEL", "AA_INFER_MODEL", "AA_MAX_NUDGES", "AA_MAX_WAKES", "AA_IDLE_WAKE",
-	"AA_RECHECK", "AA_MSG_WAKE", "AA_RESTORE", "AA_TARGET", "AA_VSCODE_WORKSPACE", "AA_AUTO_RESUME", "AA_RESUME_TEXT"}
+	"AA_RECHECK", "AA_MSG_WAKE", "AA_RESTORE", "AA_TARGET", "AA_VSCODE_WORKSPACE", "AA_AUTO_RESUME", "AA_RESUME_TEXT",
+	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY"}
 
 // saveSettings rewrites the given keys in ~/.agent-agent/env and keeps every other line.
 func saveSettings(dir string, kv map[string]string) error {
@@ -91,6 +118,16 @@ func loadConfig() Config {
 		}
 		return def
 	}
+	// getRaw: like get, but a key that is present and empty stays empty (it means "off")
+	getRaw := func(k, def string) string {
+		if v, ok := os.LookupEnv(k); ok {
+			return v
+		}
+		if v, ok := file[k]; ok {
+			return v
+		}
+		return def
+	}
 	num := func(k string, def int) int {
 		if n, err := strconv.Atoi(get(k, "")); err == nil {
 			return n
@@ -117,9 +154,16 @@ func loadConfig() Config {
 		MsgWake:    dur("AA_MSG_WAKE", 20*time.Second),
 		Tick:       dur("AA_TICK", 15*time.Second),
 		Restore:    get("AA_RESTORE", "1") != "0",
-		Target:     get("AA_TARGET", "terminal"),
+		Target:     get("AA_TARGET", defaultTarget()),
 		Workspace:  get("AA_VSCODE_WORKSPACE", ""),
 		AutoResume: get("AA_AUTO_RESUME", "1") != "0",
 		ResumeText: get("AA_RESUME_TEXT", "update"),
+		Machine:    get("AA_MACHINE", hostName()),
+		CheckTime:  dur("AA_CHECK_TIMEOUT", 2*time.Minute),
+		DigestAt:   getRaw("AA_DIGEST_AT", "08:00"),
+		TGToken:    get("AA_TELEGRAM_TOKEN", ""),
+		TGChat:     get("AA_TELEGRAM_CHAT", ""),
+		TGNotify:   get("AA_TELEGRAM_NOTIFY", "blocked,stalled,done,permission,limited,dead,digest"),
+		TGAPI:      get("AA_TELEGRAM_API", "https://api.telegram.org"),
 	}
 }

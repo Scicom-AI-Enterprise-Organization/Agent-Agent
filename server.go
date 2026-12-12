@@ -23,6 +23,10 @@ type Server struct {
 	started time.Time
 	busy    sync.Mutex // one restore pass at a time
 	ticks   int
+	tgPair  string // code that pairs a Telegram chat with this supervisor
+	tgBot   string // the bot's username, once the token has been checked
+	tgErr   string // last Telegram error, shown on the settings page
+	lastDay string // day of the last housekeeping pass
 }
 
 // c returns the current config (the dashboard can change settings while we run).
@@ -45,7 +49,7 @@ func runServe(cfg Config) error {
 	var st *Store
 	var err error
 	for i := 0; ; i++ { // Postgres may still be starting at login
-		st, err = openStore(ctx, cfg.DSN)
+		st, err = openStore(ctx, cfg.DSN, cfg.Machine)
 		if err == nil {
 			break
 		}
@@ -77,6 +81,8 @@ func runServe(cfg Config) error {
 	}
 	srv := &http.Server{Handler: localOnly(mux), ReadHeaderTimeout: 5 * time.Second}
 	go s.watchdog(ctx)
+	go s.commands(ctx)
+	go s.telegram(ctx)
 	go func() { <-ctx.Done(); srv.Shutdown(context.Background()) }()
 	log.Printf("agent-agent %s listening on %s (judge=%s)", version, cfg.Addr, cfg.Judge)
 	if err := srv.Serve(ln); err != http.ErrServerClosed {
@@ -250,11 +256,16 @@ func (s *Server) goalFromPrompt(ctx context.Context, sess *Session, text string)
 		return fromAA + " Goal marked done."
 	case "", "?", "status":
 		if g, _ := s.st.ActiveGoal(ctx, sess.ID); g != nil {
-			return fmt.Sprintf("%s Active goal (nudge %d/%d): %s", fromAA, g.Nudges, g.MaxNudges, g.Text)
+			out := fmt.Sprintf("%s Active goal (nudge %d/%d): %s", fromAA, g.Nudges, g.MaxNudges, g.Text)
+			if g.CheckCmd != "" {
+				out += "\nChecked with: " + g.CheckCmd
+			}
+			return out
 		}
 		return fromAA + " No active goal."
 	}
-	g, err := s.st.SetGoal(ctx, sess.ID, text, s.c().MaxNudges)
+	goal, check := splitCheck(text)
+	g, err := s.st.SetGoal(ctx, sess.ID, goal, check, s.c().MaxNudges)
 	if err != nil {
 		return fromAA + " Could not save the goal: " + err.Error()
 	}
@@ -264,13 +275,18 @@ func (s *Server) goalFromPrompt(ctx context.Context, sess *Session, text string)
 
 // goalBrief tells a session what its goal is and how the supervision works.
 func goalBrief(g *Goal) string {
+	text := g.Text
+	if g.CheckCmd != "" {
+		text += "\n\nThis goal is verified by a command, run in this folder each time you stop: `" + g.CheckCmd +
+			"`. The goal is done exactly when it exits 0, so run it yourself before you stop."
+	}
 	return fmt.Sprintf(`%s Your goal for this session: %s
 
-agent-agent will keep you working until it is done: when you stop, it checks the goal and sends you back to work if it isn't finished. So don't stop to ask "should I continue?". Continue. When the goal is fully done and verified, call the agent-agent goal_done tool with the evidence. Call goal_blocked only if you need something only the human can give (a decision, a credential, approval for something risky). If you are waiting on a long job, say so and stop: you will be woken later to check on it. Use goal_progress to record milestones.`, fromAA, g.Text)
+agent-agent will keep you working until it is done: when you stop, it checks the goal and sends you back to work if it isn't finished. So don't stop to ask "should I continue?". Continue. When the goal is fully done and verified, call the agent-agent goal_done tool with the evidence. Call goal_blocked only if you need something only the human can give (a decision, a credential, approval for something risky). If you are waiting on a long job, say so and stop: you will be woken later to check on it. Use goal_progress to record milestones.`, fromAA, text)
 }
 
 func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[string]any, error) {
-	st := s.st
+	st, cfg := s.st, s.c()
 	// 1. undelivered messages always come first
 	if t := s.inbox(ctx, sess); t != "" {
 		_ = st.SetStatus(ctx, sess.ID, "busy")
@@ -288,6 +304,19 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 		_ = st.SetStatus(ctx, sess.ID, "idle")
 		return map[string]any{}, nil
 	}
+
+	// 2. a goal with a check command is done exactly when the command passes
+	checkOut := ""
+	if g.CheckCmd != "" {
+		ok, out := s.check(ctx, sess, g)
+		if ok {
+			s.finish(ctx, sess, "done", "check passed: "+g.CheckCmd)
+			return idle()
+		}
+		checkOut = out
+	}
+
+	// 3. limits: stop pushing a session that is going nowhere
 	if g.Nudges >= g.MaxNudges {
 		s.finish(ctx, sess, "stalled", fmt.Sprintf("hit %d nudges without finishing", g.MaxNudges))
 		return idle()
@@ -304,18 +333,25 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 		_ = st.Exec(ctx, `UPDATE sessions SET empty_stops=0 WHERE id=$1`, sess.ID)
 	}
 
+	// 4. ask the judge
 	last := in.LastAssistant
 	if last == "" {
 		last = lastAssistantText(s.transcriptOf(ctx, sess))
 	}
 	v := Verdict{Verdict: "continue", Reason: "the goal has not been marked done"}
-	if s.c().Judge == "claude" {
-		if jv, err := judge(ctx, s.cfg, g, last); err != nil {
+	if checkOut != "" {
+		v.Reason = "the check command still fails"
+	}
+	if cfg.Judge == "claude" {
+		if jv, err := judge(ctx, cfg, g, last, s.earlierVerdicts(ctx, g), checkOut); err != nil {
 			log.Printf("judge %s: %v", sess.Name, err)
 			st.Event(ctx, sess.ID, "judge_error", head(err.Error(), 300))
 		} else {
 			v = jv
 		}
+	}
+	if v.Verdict == "done" && g.CheckCmd != "" { // the command outranks the opinion
+		v.Verdict, v.Reason = "continue", "the check command still fails"
 	}
 	st.Event(ctx, sess.ID, "verdict", v.Verdict+": "+head(v.Reason, 200))
 
@@ -324,18 +360,39 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 		s.finish(ctx, sess, "done", v.Reason)
 		return idle()
 	case "needs_user":
-		s.finish(ctx, sess, "blocked", v.Reason)
+		s.finishAsk(ctx, sess, v.Reason, last)
 		return idle()
 	case "waiting":
-		_ = st.Exec(ctx, `UPDATE goals SET recheck_at=now() + $2::interval, updated_at=now() WHERE id=$1`,
-			g.ID, fmt.Sprintf("%d seconds", int(s.c().Recheck.Seconds())))
+		_ = st.Exec(ctx, `UPDATE goals SET recheck_at=now() + $2::interval, stuck=0, updated_at=now() WHERE id=$1`,
+			g.ID, fmt.Sprintf("%d seconds", int(cfg.Recheck.Seconds())))
 		return idle()
 	}
-	_ = st.Exec(ctx, `UPDATE goals SET nudges=nudges+1, recheck_at=NULL, updated_at=now() WHERE id=$1`, g.ID)
+
+	// 5. continue. Is it going round in circles? The same message as last time, or the
+	//    judge seeing the same failure again, both count.
+	sig := sigOf(last)
+	stuck := 0
+	if v.Stuck || (sig != "" && sig == g.LastSig) {
+		stuck = g.Stuck + 1
+	}
+	if stuck >= 4 {
+		_ = st.Exec(ctx, `UPDATE goals SET stuck=$2, last_sig=$3 WHERE id=$1`, g.ID, stuck, sig)
+		s.finish(ctx, sess, "stalled", "going in circles: "+orNone(v.Reason))
+		return idle()
+	}
+	_ = st.Exec(ctx, `UPDATE goals SET nudges=nudges+1, recheck_at=NULL, stuck=$2, last_sig=$3, updated_at=now() WHERE id=$1`,
+		g.ID, stuck, sig)
 	_ = st.SetStatus(ctx, sess.ID, "busy")
 	st.Event(ctx, sess.ID, "nudge", fmt.Sprintf("%d/%d", g.Nudges+1, g.MaxNudges))
 	msg := fmt.Sprintf("%s Not done yet, keep going (nudge %d/%d).\nGoal: %s\nWhy it isn't done: %s",
 		fromAA, g.Nudges+1, g.MaxNudges, g.Text, orNone(v.Reason))
+	if checkOut != "" {
+		msg += fmt.Sprintf("\nThe goal is checked with `%s`, which just failed:\n%s", g.CheckCmd, tail(checkOut, 700))
+	}
+	if stuck >= 2 {
+		st.Event(ctx, sess.ID, "stuck", fmt.Sprintf("%d checks with no progress", stuck))
+		msg += fmt.Sprintf("\nYou have now stopped %d times in the same place. Do NOT retry what you have been trying. Write down what you tried and why it failed, then take a different approach. If there is no other approach you can take yourself, call goal_blocked and say exactly what you need.", stuck+1)
+	}
 	if v.Next != "" {
 		msg += "\nNext step: " + v.Next
 	}
@@ -345,21 +402,58 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 
 // finish closes the active goal, logs it and tells the human.
 func (s *Server) finish(ctx context.Context, sess *Session, status, why string) {
+	s.finishWith(ctx, sess, status, why, "")
+}
+
+// finishAsk pauses the goal because the session needs the human, and passes on what the
+// session actually said so the question can be answered from a phone.
+func (s *Server) finishAsk(ctx context.Context, sess *Session, why, lastMessage string) {
+	s.finishWith(ctx, sess, "blocked", why, lastMessage)
+}
+
+func (s *Server) finishWith(ctx context.Context, sess *Session, status, why, lastMessage string) {
 	g, _ := s.st.FinishGoal(ctx, sess.ID, status, why)
 	if g == nil {
 		return
 	}
 	s.st.Event(ctx, sess.ID, "goal_"+status, head(why, 300))
 	icon := map[string]string{"done": "✅", "blocked": "✋", "stalled": "⚠️"}[status]
-	notify("agent-agent: "+sess.Name, fmt.Sprintf("%s %s: %s", icon, status, why))
+	if s.mine(sess) {
+		notify("agent-agent: "+sess.Name, fmt.Sprintf("%s %s: %s", icon, status, why))
+	}
+	title := map[string]string{"done": sess.Name + " finished its goal", "blocked": sess.Name + " needs you",
+		"stalled": sess.Name + " stalled"}[status]
+	if title == "" {
+		return // cancelled by the human: they know
+	}
+	body := why
+	if status != "blocked" {
+		body = "Goal: " + head(g.Text, 300) + "\n" + why
+	} else if m := strings.TrimSpace(lastMessage); m != "" && !strings.Contains(m, why) {
+		body = why + "\n\nIts last message:\n" + tail(m, 1500)
+	}
+	s.st.Notify(ctx, sess.ID, status, title, body)
 }
 
 func (s *Server) intro(ctx context.Context, sess *Session) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s This Claude Code session is registered with agent-agent as `%s`. agent-agent relays messages "+
 		"between Claude Code sessions and keeps sessions working until their goal is done. Use the agent-agent MCP "+
-		"tools: sessions, send (to a session name or \"all\"), inbox, goal_set, goal_progress, goal_done, goal_blocked.",
+		"tools: sessions, send (to a session name or \"all\"), inbox, goal_set, goal_progress, goal_done, goal_blocked. "+
+		"There is a board shared by all sessions: board_set / board_get for facts another session may need (an endpoint, "+
+		"a path, a result), and claim / release / resources for things only one session should use at a time (a GPU, a "+
+		"port, a staging box). Claim before you use a shared resource.",
 		fromAA, sess.Name)
+	if locks, _ := s.st.Locks(ctx); len(locks) > 0 {
+		b.WriteString(" Claimed right now: ")
+		for i, l := range locks {
+			if i > 0 {
+				b.WriteString("; ")
+			}
+			fmt.Fprintf(&b, "%s by %s until %s", l.Resource, l.Holder, l.ExpiresAt.Local().Format("15:04"))
+		}
+		b.WriteString(".")
+	}
 	if others, err := s.st.Sessions(ctx, false); err == nil {
 		var names []string
 		for _, o := range others {

@@ -11,7 +11,7 @@ import (
 
 func TestGoalPrefix(t *testing.T) {
 	for in, want := range map[string]string{
-		"goal: ship it":            "ship it",
+		"goal: ship it":             "ship it",
 		"  Goal :  all tests pass ": "all tests pass",
 		"GOAL: line one\nline two":  "line one\nline two",
 	} {

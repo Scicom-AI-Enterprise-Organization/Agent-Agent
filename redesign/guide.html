@@ -13,54 +13,92 @@
   <aside id="sidebar" data-active="guide"></aside>
   <div class="main">
     <header id="topbar" data-crumbs='[{"label":"Help"},{"label":"Guide"}]'></header>
-    <main class="page narrow">
+    <main class="page">
       <div class="page-head"><div><div class="page-title"><h1>How Agent-Agent works</h1></div>
-        <div class="facts"><span>One supervisor for every Claude Code session on this Mac</span></div></div></div>
-      <div class="guide">
-        <h2>Give a session a goal</h2>
-        <p>In any Claude Code session, type a prompt that starts with <code>goal:</code></p>
-        <pre>goal: all tests in tests/api pass and the PR is open</pre>
-        <p>From then on, every time that session stops, the supervisor checks the goal. Not done: the session is sent straight back to work with the reason and the next step. It ends in one of four ways:</p>
-        <ul>
-          <li><b>Done</b>: verified finished. You get a notification.</li>
-          <li><b>Waiting on a job</b>: training, CI or a deploy is running. The session is left idle and woken later to check.</li>
-          <li><b>Waiting on you</b>: it needs a decision, a credential or approval. It resumes when you reply.</li>
-          <li><b>Stalled</b>: it ran out of nudges, or kept stopping without doing anything.</li>
-        </ul>
-        <p><code>goal: off</code> drops the goal, <code>goal: done</code> closes it, <code>goal: ?</code> shows it. You can do the same from the Sessions page or with <code>agent-agent goal &lt;session&gt; &lt;text&gt;</code>.</p>
-
-        <h2>Goals from a session's history</h2>
-        <p>For sessions that are already under way you do not have to write the goals yourself. <b>Set all goals</b> on the Sessions page reads what you typed in each session and where the agent left off, and proposes a goal for each: work left, finished, waiting on you, or no clear goal. The ones with work left are ticked. Edit them if you like, then set them together. From the command line:</p>
-        <pre>agent-agent goal all --suggest      propose, set nothing
+        <div class="facts"><span>One supervisor for every Claude Code session, on this machine and any other that shares its database</span></div></div></div>
+      <div class="ggrid" style="margin-top:20px">
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="target"></i>Give a session a goal</h2></div></div><div class="card-body guide">
+          <p>In any Claude Code session, type a prompt that starts with <code>goal:</code></p>
+          <pre>goal: all tests in tests/api pass and the PR is open</pre>
+          <p>From then on, every time that session stops, the supervisor checks the goal. Not done: the session is sent straight back to work with the reason and the next step. It ends in one of four ways:</p>
+          <ul>
+            <li><b>Done</b>: verified finished. You are told.</li>
+            <li><b>Waiting on a job</b>: training, CI or a deploy is running. The session is left idle and woken later to check.</li>
+            <li><b>Waiting on you</b>: it needs a decision, a credential or approval. It resumes when you reply.</li>
+            <li><b>Stalled</b>: it ran out of nudges, kept stopping without doing anything, or went round in circles.</li>
+          </ul>
+          <p><code>goal: off</code> drops the goal, <code>goal: done</code> closes it, <code>goal: ?</code> shows it.</p>
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="list-checks"></i>Make done a fact, not an opinion</h2></div></div><div class="card-body guide">
+          <p>Add a check command. The goal is done exactly when the command exits 0, whatever the session says about itself.</p>
+          <pre>goal: MOS on the dev clips is at least 3.0 | check: python score.py --min 3.0</pre>
+          <p>The command runs in the session's folder every time it stops. While it fails, the session is sent back with the command's output. A session cannot mark a checked goal done by itself; you still can.</p>
+          <p>Keep it quick: the session waits for it, and it is cut off after the time limit in Settings.</p>
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="sparkles"></i>Goals from a session's history</h2></div></div><div class="card-body guide">
+          <p>For sessions already under way you do not have to write the goals yourself. <b>Set all goals</b> on the Sessions page reads what you typed in each session and where the agent left off, and proposes a goal for each: work left, finished, waiting on you, or no clear goal. Tick and edit the ones you want, then set them together.</p>
+          <pre>agent-agent goal all --suggest      propose, set nothing
 agent-agent goal all --auto         propose, and set the ones with work left</pre>
-
-        <h2>Sessions talking to each other</h2>
-        <p>Every session has a name (its folder, by default). Ask one to tell another something and it uses these tools:</p>
-        <ul>
-          <li><code>sessions</code>: who else is running, what they are working on</li>
-          <li><code>send</code>: a message to one session by name, or to <code>all</code></li>
-          <li><code>inbox</code>, <code>whoami</code>, <code>rename</code></li>
-          <li><code>goal_set</code>, <code>goal_progress</code>, <code>goal_done</code>, <code>goal_blocked</code></li>
-        </ul>
-        <p>A working session reads a message after its next tool call. An idle one is woken up. You can send one too: the <b>Message</b> button up top, or <code>agent-agent send &lt;session|all&gt; &lt;text&gt;</code>.</p>
-
-        <h2>After a restart or a network drop</h2>
-        <p>Sessions that were open when the Mac restarted are reopened in the same folder and permission mode, and the ones that were mid-task are told to continue. A session that stopped on a network error is resumed once the API is reachable again. Goals and unread messages survive both, because they live in Postgres.</p>
-
-        <h2>What it will not do</h2>
-        <ul>
-          <li>It never answers a permission prompt for you.</li>
-          <li>It only types into a session that is idle at its prompt.</li>
-          <li>It listens on this Mac only (<span class="mono">127.0.0.1</span>).</li>
-        </ul>
-
-        <h2>Command line</h2>
-        <pre>agent-agent ls                       sessions, status, goals, unread
-agent-agent goal &lt;session&gt; &lt;text&gt;    set a goal   (--done, --cancel)
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="messages-square"></i>Sessions talking to each other</h2></div></div><div class="card-body guide">
+          <p>Every session has a name (its folder, by default). Ask one to tell another something and it uses these tools:</p>
+          <ul>
+            <li><code>sessions</code>: who else is running, and what they are working on</li>
+            <li><code>send</code>: a message to one session by name, or to <code>all</code></li>
+            <li><code>inbox</code>, <code>whoami</code>, <code>rename</code></li>
+          </ul>
+          <p>A working session reads a message after its next tool call. An idle one is woken up. You can send one too: the <b>Message</b> button up top, or from Telegram.</p>
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="clipboard"></i>The shared board</h2></div></div><div class="card-body guide">
+          <p>Two things every session can see:</p>
+          <ul>
+            <li><b>Facts</b>: what one session found out and another will need. <code>board_set</code> posts one, <code>board_get</code> reads them.</li>
+            <li><b>Claimed resources</b>: a GPU, a port, a staging box. A session calls <code>claim</code> before using one. A second session that asks is refused and told who has it and until when. <code>release</code> gives it back; a claim also ends when its time runs out or its session exits.</li>
+          </ul>
+          <p>A session is told what is claimed when it starts. You can post, change and release from the Board page.</p>
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="send"></i>On your phone</h2></div></div><div class="card-body guide">
+          <p>Connect a Telegram bot in Settings and the supervisor tells you when a session needs you, a goal stalls or finishes, or a permission prompt has been waiting. Reply to the message and your reply goes to that session, which wakes up and carries on.</p>
+          <pre>/ls                      what every session is doing
+/goal &lt;session&gt; &lt;text&gt;   set a goal (add " | check: &lt;command&gt;")
+/send &lt;session|all&gt; &lt;text&gt;
+/digest                  the last 24 hours</pre>
+          <p>The bot talks to one chat only: the one you paired with the code from Settings.</p>
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="history"></i>When something goes wrong</h2></div></div><div class="card-body guide">
+          <ul>
+            <li><b>The machine restarts</b>: every session that was open is reopened in the same folder and permission mode. The ones that were mid-task are told to continue.</li>
+            <li><b>The network drops</b>: a session that stopped on a network error is resumed once the API answers again.</li>
+            <li><b>A usage limit</b>: the session is left alone until the limit resets, then resumed. It is not nudged in between.</li>
+            <li><b>Going in circles</b>: a session that stops in the same place three times is told to change approach. After five its goal is stalled and you are told.</li>
+          </ul>
+          <p>Goals, messages and the board survive all of these, because they live in Postgres.</p>
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="server"></i>More than one machine</h2></div></div><div class="card-body guide">
+          <p>Install the supervisor on another machine and point it at the same database. Its sessions show up here, can be messaged by name, and share the board and its claims. Each supervisor looks after its own machine: a nudge for a session on a GPU box is typed by the supervisor on that box.</p>
+          <pre>./agent-agent install --dsn 'postgres://USER:PASSWORD@HOST:5434/agent_agent'</pre>
+          <p>On Linux, run <code>claude</code> inside tmux: that is how its sessions are typed into and reopened.</p>
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="shield-check"></i>What it will not do</h2></div></div><div class="card-body guide">
+          <ul>
+            <li>It never answers a permission prompt for you.</li>
+            <li>It only types into a session that is idle at its prompt.</li>
+            <li>The dashboard listens on this machine only (<span class="mono">127.0.0.1</span>).</li>
+            <li>The Telegram bot ignores every chat except the one you paired.</li>
+          </ul>
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="terminal"></i>Command line</h2></div></div><div class="card-body guide">
+          <pre>agent-agent ls                        sessions, status, goals, unread
+agent-agent goal &lt;session&gt; &lt;text&gt; [--check &lt;command&gt;]
+agent-agent goal &lt;session&gt; --done | --cancel
 agent-agent send &lt;session|all&gt; &lt;text&gt;
-agent-agent wake &lt;session&gt; [text]    type into its terminal now
-agent-agent log [session] [-n N]     recent events
-agent-agent status                   is the supervisor up?</pre>
+agent-agent wake &lt;session&gt; [text]     type into its terminal now
+agent-agent resume &lt;session&gt;          reopen an exited session
+agent-agent board                     facts and claimed resources
+agent-agent digest                    the last 24 hours
+agent-agent log [session] [-n N]      recent events
+agent-agent status                    is the supervisor up?</pre>
+        </div></section>
       </div>
     </main>
   </div>

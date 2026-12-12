@@ -32,27 +32,47 @@ func (s *Server) sweep(ctx context.Context) error {
 	s.reload() // settings may have been edited by hand
 	cfg := s.c()
 	s.ticks++
+	s.heartbeat(ctx)
 	if s.ticks%4 == 1 { // about once a minute
 		s.scan(ctx)
 	}
-	list, err := st.Sessions(ctx, false)
+	list, err := st.SessionsMine(ctx)
 	if err != nil {
 		return err
 	}
 	alive := s.lifecycle(ctx, list)
 	if s.ticks%2 == 0 {
+		s.limits(ctx, alive)
 		s.autoResume(ctx, alive)
 	}
+	if s.ticks%4 == 0 {
+		s.sample(ctx, alive)
+		st.expireLocks(ctx)
+		s.digestDue(ctx)
+	}
 	now := time.Now()
+	if day := now.Format("2006-01-02"); day != s.lastDay {
+		s.lastDay = day
+		s.prune(ctx)
+	}
 	for _, sess := range alive {
+		// a permission prompt nobody has answered for a while: say so, once
+		if sess.Status == "waiting" && now.Sub(sess.LastSeen) > 2*time.Minute {
+			key, mark := "perm:"+sess.ID, fmt.Sprint(sess.LastSeen.Unix())
+			if st.KV(ctx, key) != mark {
+				st.SetKV(ctx, key, mark)
+				st.Notify(ctx, sess.ID, "permission", sess.Name+" is waiting at a permission prompt",
+					"Approve or deny it in its terminal. The supervisor never answers these for you.")
+			}
+		}
 		if sess.Status != "idle" || sess.IdleSince == nil {
 			continue // only idle sessions at their prompt are safe to type into
 		}
 		if sess.LastWake != nil && now.Sub(*sess.LastWake) < time.Minute {
 			continue
 		}
-		if sess.ResumeTries > 0 {
-			continue // stopped on a network error: autoResume owns it
+		if sess.ResumeTries > 0 || sess.LimitedUntil != nil {
+			continue // stopped on a network error or a usage limit: those have their own handling
 		}
 		idleFor := now.Sub(*sess.IdleSince)
 

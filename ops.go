@@ -114,6 +114,11 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		for _, t := range to {
 			st.Event(ctx, t.ID, "message", "from "+fromName+": "+head(body, 120))
+			if from == "user" {
+				if g, _ := st.ReopenGoal(ctx, t.ID); g != nil {
+					st.Event(ctx, t.ID, "goal_reopened", "you answered")
+				}
+			}
 		}
 		return fmt.Sprintf("Queued for %s. Busy sessions get it after their next tool call; idle ones are woken up.",
 			strings.Join(names, ", ")), nil
@@ -141,17 +146,44 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		if n, err := strconv.Atoi(a["max_nudges"]); err == nil && n > 0 {
 			max = n
 		}
-		g, err := st.SetGoal(ctx, me.ID, text, max)
+		check := strings.TrimSpace(a["check"])
+		if check == "" {
+			text, check = splitCheck(text)
+		}
+		g, err := st.SetGoal(ctx, me.ID, text, check, max)
 		if err != nil {
 			return "", err
 		}
 		st.Event(ctx, me.ID, "goal_set", head(text, 200))
-		if req.PID == 0 && me.Status == "idle" && claudeAlive(me.PID) { // set by the human from the CLI
-			if err := inject(me, fromAA+" The user gave this session a goal (attached). Pick it up and keep going until it is done."); err == nil {
-				_ = st.Exec(ctx, `UPDATE sessions SET last_wake=now() WHERE id=$1`, me.ID)
+		if req.PID == 0 && me.Status == "idle" { // set by the human: start it now
+			_, _ = s.typeInto(ctx, me, fromAA+" The user gave this session a goal (attached). Pick it up and keep going until it is done.")
+		}
+		out := fmt.Sprintf("Goal #%d set for %s (up to %d nudges): %s", g.ID, me.Name, g.MaxNudges, g.Text)
+		if g.CheckCmd != "" {
+			out += "\nDone when this exits 0: " + g.CheckCmd
+		}
+		return out, nil
+
+	case "board_set", "board_get", "board_delete", "claim", "release", "resources":
+		var me *Session
+		if req.PID > 0 || req.Session != "" {
+			var err error
+			if me, err = s.caller(ctx, req); err != nil {
+				return "", err
 			}
 		}
-		return fmt.Sprintf("Goal #%d set for %s (up to %d nudges): %s", g.ID, me.Name, g.MaxNudges, g.Text), nil
+		return s.boardOp(ctx, req.Op, me, a)
+
+	case "digest": // the last 24 hours, written now (nothing is stored or sent)
+		d, err := s.buildDigest(ctx, time.Now().Add(-24*time.Hour), time.Now())
+		if err != nil {
+			return "", err
+		}
+		if a["format"] == "json" {
+			b, _ := json.Marshal(d)
+			return string(b), nil
+		}
+		return d.Text, nil
 
 	case "goal_suggest": // read the session's history and propose its goal (sets nothing)
 		spec := a["session"]
@@ -202,7 +234,19 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		if g == nil {
 			return "No active goal.", nil
 		}
-		s.finish(ctx, me, status, orNone(why))
+		// A session cannot declare a checked goal done: the command decides. (You can, from
+		// the dashboard or the CLI.)
+		if status == "done" && g.CheckCmd != "" && req.PID > 0 && a["session"] == "" {
+			if ok, out := s.check(ctx, me, g); !ok {
+				return "", fmt.Errorf("not marked done: this goal is checked with `%s`, and it fails:\n%s\nFix that first.", g.CheckCmd, tail(out, 800))
+			}
+			why = strings.TrimSpace("check passed: " + g.CheckCmd + ". " + why)
+		}
+		if status == "blocked" {
+			s.finishAsk(ctx, me, orNone(why), "")
+		} else {
+			s.finish(ctx, me, status, orNone(why))
+		}
 		switch status {
 		case "done":
 			return "Goal marked done. Nice work.", nil
@@ -246,11 +290,16 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if !s.mine(ss[0]) {
+			return s.remote(ctx, ss[0], "resume", "")
+		}
 		if err := s.reopen(ctx, ss[0], false, "reopened by you"); err != nil {
 			return "", err
 		}
 		where := "a Terminal window"
-		if s.c().Target == "vscode" {
+		if s.c().Target == "tmux" {
+			where = "a detached tmux session (tmux ls)"
+		} else if s.c().Target == "vscode" {
 			where = "a VS Code terminal"
 			_ = exec.Command("open", "-a", "Visual Studio Code").Run()
 		}
@@ -265,11 +314,12 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		if text == "" {
 			text = fromAA + " Check on your goal / messages and continue."
 		}
-		if err := inject(ss[0], text); err != nil {
+		out, err := s.typeInto(ctx, ss[0], text)
+		if err != nil {
 			return "", err
 		}
 		st.Event(ctx, ss[0].ID, "wake", "manual: "+head(text, 120))
-		return "Typed into " + ss[0].Name + ".", nil
+		return out, nil
 
 	case "log":
 		sid := ""
@@ -316,6 +366,9 @@ func (s *Server) describe(ctx context.Context, me *Session) string {
 	fmt.Fprintf(&b, "You are `%s` (session %s, %s).\n", me.Name, me.ID, me.Cwd)
 	if g, _ := s.st.ActiveGoal(ctx, me.ID); g != nil {
 		fmt.Fprintf(&b, "Active goal (nudge %d/%d): %s\n", g.Nudges, g.MaxNudges, g.Text)
+		if g.CheckCmd != "" {
+			fmt.Fprintf(&b, "Done when this exits 0: %s\n", g.CheckCmd)
+		}
 		if g.Note != "" {
 			fmt.Fprintf(&b, "Progress notes:\n%s\n", g.Note)
 		}

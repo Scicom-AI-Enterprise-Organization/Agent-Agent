@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" data-active="board"></aside>
+  <div class="main">
+    <header id="topbar" data-crumbs='[{"label":"Supervise"},{"label":"Board"}]'></header>
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <div class="page-title"><h1>Shared board</h1></div>
+          <div class="facts" id="facts"></div>
+        </div>
+        <div class="actions"><button class="btn primary" id="add"><i data-icon="plus"></i>Post a fact</button></div>
+      </div>
+
+      <div class="sub-head" style="margin-top:22px"><div><h3>Claimed resources<span class="n" id="ln">0</span></h3><p>Things only one session should use at a time: a GPU, a port, a staging box. A session claims one before using it; a second session that asks is told who has it and until when.</p></div></div>
+      <div class="tbl-card">
+        <table class="tbl">
+          <thead><tr><th>Resource</th><th>Held by</th><th>What for</th><th>Until</th><th class="acts"></th></tr></thead>
+          <tbody id="locks"></tbody>
+        </table>
+      </div>
+
+      <div class="sub-head"><div><h3>Facts<span class="n" id="fn">0</span></h3><p>What one session found out and another will need: an endpoint, a path, a result, a decision. Sessions read these before asking each other, or you.</p></div></div>
+      <div class="tbl-card">
+        <table class="tbl">
+          <thead><tr><th style="width:24%">Key</th><th>Value</th><th>Posted by</th><th>Updated</th><th class="acts"></th></tr></thead>
+          <tbody id="facts-rows"></tbody>
+        </table>
+      </div>
+      <p class="hint" style="margin-top:12px">Sessions use the <code>board_set</code>, <code>board_get</code>, <code>claim</code> and <code>release</code> tools. A claim ends by itself when its time runs out or its session exits.</p>
+    </main>
+  </div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/shell.js"></script>
+<script>
+(function () {
+  const { $, esc, icon, rel, clock, modal, confirm, run } = UI;
+  const errRow = '<div class="hint" data-err style="color:var(--bad);display:flex;gap:6px;align-items:flex-start;margin-right:auto;text-align:left"></div>';
+  function factDialog(f) {
+    const s = modal(`<div class="modal-head"><h2>${f ? "Change a fact" : "Post a fact"}</h2><p>Every session can read it. Posting to a key that exists replaces its value.</p></div>
+      <div class="modal-body">
+        <div class="field"><label for="bk">Key</label><input class="input mono" id="bk" value="${esc(f ? f.key : "")}" placeholder="tts-staging-url" ${f ? "readonly" : ""}></div>
+        <div class="field" style="margin-top:12px"><label for="bv">Value</label><textarea class="input" id="bv" rows="3" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="http://box1024:8091">${esc(f ? f.value : "")}</textarea></div>
+      </div>
+      <div class="modal-foot">${errRow}<button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon("save")}${f ? "Save" : "Post"}</button></div>`);
+    $("[data-go]", s).addEventListener("click", () => run(s, "board_set", { key: $("#bk", s).value.trim(), value: $("#bv", s).value.trim() }, "Posted to the board", "check"));
+  }
+  UI.page((st) => {
+    const L = st.locks || [], F = st.board || [];
+    $("#facts").innerHTML = `<span><b>${L.length}</b> resource${L.length === 1 ? "" : "s"} claimed</span><span><b>${F.length}</b> fact${F.length === 1 ? "" : "s"}</span>`;
+    $("#ln").textContent = L.length; $("#fn").textContent = F.length;
+    $("#locks").innerHTML = L.map((l) => {
+      const left = (new Date(l.expires_at) - Date.now()) / 60000;
+      return `<tr><td><span class="t mono">${esc(l.resource)}</span></td>
+        <td><a class="tag" href="session.html?id=${l.session_id}">${esc(l.holder)}</a></td>
+        <td>${esc(l.note) || '<span class="muted">—</span>'}</td>
+        <td><span title="${esc(clock(l.expires_at))}">${rel(l.expires_at)}</span>${left < 10 ? '<span class="s" style="color:var(--warn)">about to free up</span>' : `<span class="s">claimed ${rel(l.claimed_at)}</span>`}</td>
+        <td class="acts"><button class="btn sm" data-release="${esc(l.resource)}" data-holder="${esc(l.holder)}">Release</button></td></tr>`;
+    }).join("") || `<tr><td colspan="5" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("lock")}</div><h3>Nothing is claimed</h3><p>When a session claims a GPU, a port or a box, it shows here with who holds it and until when.</p></div></td></tr>`;
+    $("#facts-rows").innerHTML = F.map((f) => `<tr>
+        <td><span class="t mono">${esc(f.key)}</span></td>
+        <td style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(f.value)}</td>
+        <td>${f.by === "you" ? '<span class="tag you">you</span>' : `<span class="tag">${esc(f.by)}</span>`}</td>
+        <td><span title="${esc(clock(f.updated_at))}">${rel(f.updated_at)}</span></td>
+        <td class="acts"><div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Actions">${icon("ellipsis")}</button><div class="menu" hidden style="right:0;top:calc(100% + 4px)"><button data-edit="${esc(f.key)}">${icon("pencil")}Change</button><button data-copy="${esc(f.value)}" data-copy-label="Value copied">${icon("copy")}Copy value</button><button class="danger" data-rm="${esc(f.key)}">${icon("trash-2")}Remove</button></div></div></td></tr>`
+    ).join("") || `<tr><td colspan="5" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("clipboard")}</div><h3>The board is empty</h3><p>Sessions post here with <code>board_set</code>. You can post too: a fact every session should know.</p></div></td></tr>`;
+  });
+  $("#add").addEventListener("click", () => factDialog());
+  document.addEventListener("click", (e) => {
+    const st = UI.state(); if (!st) return;
+    const ed = e.target.closest("[data-edit]"), rm = e.target.closest("[data-rm]"), rl = e.target.closest("[data-release]");
+    if (ed) factDialog((st.board || []).find((f) => f.key === ed.dataset.edit));
+    if (rm) confirm({ title: `Remove ${rm.dataset.rm}?`, body: "Sessions will no longer find it on the board.", action: "Remove", danger: true, onConfirm: () => run(null, "board_delete", { key: rm.dataset.rm }, "Removed", "trash-2") });
+    if (rl) confirm({ title: `Release ${rl.dataset.release}?`, body: `${esc(rl.dataset.holder)} is not told. If it is still using it, another session may now take it.`, action: "Release", danger: true, onConfirm: () => run(null, "release", { resource: rl.dataset.release }, "Released", "check") });
+  });
+})();
+</script>
+</body>
+</html>

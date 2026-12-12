@@ -47,7 +47,27 @@
     busy: ["run pulse", "Working"], idle: ["", "Idle"], waiting: ["warn", "Needs permission"],
     restoring: ["run", "Restoring"], dead: ["bad", "Exited"], ended: ["", "Closed"],
   };
-  const sessionPill = (s) => { const [c, t] = SESSION[s.status] || ["", s.status]; return `<span class="pill ${c}">${t}</span>`; };
+  const hhmm = (iso) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const sessionPill = (s) => {
+    const alive = s.status !== "dead" && s.status !== "ended";
+    if (alive && s.limited_until) return `<span class="pill violet" title="It hit a usage limit. It is left alone until then, and resumed by itself.">Usage limit · until ${hhmm(s.limited_until)}</span>`;
+    const [c, t] = SESSION[s.status] || ["", s.status];
+    return `<span class="pill ${c}">${t}</span>`;
+  };
+  // More than one machine shares the database: say where a session runs.
+  const machineChip = (s) => (STATE && (STATE.machines || []).length > 1 && s.machine ? `<span class="chip" title="Runs on ${esc(s.machine)}">${icon("server")}${esc(s.machine)}</span>` : "");
+  // The check command of a goal and how its last run went.
+  const checkChip = (g) => (g && g.check ? `<span class="chip" title="Done when this exits 0: ${esc(g.check)}${g.check_at ? "\nLast run " + rel(g.check_at) + ": " + (g.check_ok ? "passed" : "failed") : ""}">${icon(g.check_ok ? "circle-check" : "list-checks")}check${g.check_at ? (g.check_ok ? " passed" : " failing") : ""}</span>` : "");
+  // What is known about a session's progress right now, in one line.
+  const VERDICT = { continue: "Kept going", waiting: "Waiting", done: "Done", needs_user: "Needs you" };
+  function latestLine(s) {
+    const l = s.latest;
+    if (!l || !l.detail) return null;
+    let text = l.detail, lead = "";
+    if (l.kind === "verdict") { const i = text.indexOf(": "); if (i > 0 && VERDICT[text.slice(0, i)]) { lead = VERDICT[text.slice(0, i)]; text = text.slice(i + 2); } }
+    else if (l.kind === "progress") lead = "Note";
+    return { lead, text, at: l.at };
+  }
   const GOAL = {
     active: ["run", "Active"], done: ["good", "Done"], blocked: ["warn", "Waiting on you"],
     stalled: ["bad", "Stalled"], cancelled: ["", "Cancelled"], replaced: ["", "Replaced"],
@@ -60,6 +80,8 @@
   const HOST = { vscode: ["square-terminal", "VS Code"], terminal: ["terminal", "Terminal"], iterm: ["terminal", "iTerm"], tmux: ["layers", "tmux"] };
   const hostChip = (h) => (HOST[h] ? `<span class="chip">${icon(HOST[h][0])}${HOST[h][1]}</span>` : "");
   const EVENT = {
+    check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""],
+    claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
     goal_suggested: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"],
@@ -73,6 +95,11 @@
       { id: "sessions", label: "Sessions", icon: "bot", href: "index.html" },
       { id: "goals", label: "Goals", icon: "target", href: "goals.html" },
       { id: "messages", label: "Messages", icon: "messages-square", href: "messages.html" },
+      { id: "board", label: "Board", icon: "clipboard", href: "board.html" },
+    ],
+    review: [
+      { id: "metrics", label: "Metrics", icon: "chart-line", href: "metrics.html" },
+      { id: "digest", label: "Digest", icon: "scroll-text", href: "digest.html" },
       { id: "activity", label: "Activity", icon: "activity", href: "activity.html" },
     ],
     configure: [
@@ -109,13 +136,16 @@
     const unread = st.messages.filter((m) => !m.delivered_at).length;
     nav.supervise[2].count = unread ? String(unread) : "";
     nav.supervise[2].title = unread ? `${unread} not delivered yet` : "";
+    const held = (st.locks || []).length;
+    nav.supervise[3].count = held ? String(held) : "";
+    nav.supervise[3].title = held ? `${held} resource${held > 1 ? "s" : ""} claimed` : "";
     el.className = "sidebar";
     el.innerHTML = `
       <a class="brand" href="index.html" title="Scicom AI — Agent-Agent">${window.SCICOM_LOGO || ""}<span class="product">Agent-Agent</span></a>
       <div class="pop-anchor" style="display:block">
         <button class="cluster-switch" data-menu-toggle title="The supervisor daemon on this machine">
           <span class="glyph" style="${ok ? "" : "background:var(--bad-soft);color:var(--bad)"}">${icon(ok ? "shield-check" : "triangle-alert")}</span>
-          <span class="grow"><div class="name truncate">${ok ? "Supervisor on" : "Supervisor down"}</div><div class="sub truncate">${STATE ? `${esc(d.addr || "")} · ${rel(d.started) === "just now" ? "just started" : "up " + esc(rel(d.started).replace(" ago", ""))}` : "connecting…"}</div></span>
+          <span class="grow"><div class="name truncate">${ok ? "Supervisor on" : "Supervisor down"}</div><div class="sub truncate">${STATE ? `${esc(d.machine || d.addr || "")} · ${rel(d.started) === "just now" ? "just started" : "up " + esc(rel(d.started).replace(" ago", ""))}` : "connecting…"}</div></span>
           ${icon("chevrons-up-down", "sm muted")}
         </button>
         <div class="menu" hidden style="top:calc(100% - 2px);left:12px;right:12px;min-width:0">
@@ -129,6 +159,8 @@
       <nav class="nav" aria-label="Primary">
         <div class="nav-label" style="margin-top:6px">Supervise</div>
         ${nav.supervise.map((i) => item(i, active)).join("")}
+        <div class="nav-label">Review</div>
+        ${nav.review.map((i) => item(i, active)).join("")}
         <div class="nav-label">Configure</div>
         ${nav.configure.map((i) => item(i, active)).join("")}
         <div class="nav-label">Help</div>
@@ -157,7 +189,7 @@
         ${crumbs.map((c, i) => {
           const last = i === crumbs.length - 1;
           const text = c.mono ? `<span class="mono">${esc(c.label)}</span>` : esc(c.label);
-          const href = c.href || { Sessions: "index.html", Goals: "goals.html", Messages: "messages.html" }[c.label] || "#";
+          const href = c.href || { Sessions: "index.html", Goals: "goals.html", Messages: "messages.html", Board: "board.html" }[c.label] || "#";
           return (last ? `<span class="here truncate">${text}</span>` : `<a href="${href}">${text}</a>`) + (last ? "" : '<span class="sep">/</span>');
         }).join("")}
       </nav>
@@ -242,6 +274,9 @@
         <div class="field"><div class="row" style="justify-content:space-between"><label for="gd-text" style="font-size:12.5px;font-weight:550;color:var(--text-2)">Goal</label><button class="btn sm ghost" id="gd-sug" type="button" title="Read this session's history and propose its goal">${icon("sparkles")}Suggest from its history</button></div>
           <textarea class="input" id="gd-text" rows="4" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="What done looks like, in a way that can be checked. e.g. All tests in tests/api pass and the PR is open.">${esc(current ? current.text : "")}</textarea>
           <span class="hint" id="gd-hint">A checkable finish line works best. Vague goals get marked done too early or never.</span></div>
+        <div class="field" style="margin-top:12px"><label for="gd-check">Check command <span class="muted" style="font-weight:450">(optional)</span></label>
+          <input class="input mono" id="gd-check" value="${esc(current && current.check ? current.check : "")}" placeholder="pytest -q tests/api">
+          <span class="hint">Runs in the session's folder each time it stops. The goal is done exactly when it exits 0, whatever the session says.</span></div>
         <div class="field" style="margin-top:12px;max-width:220px"><label for="gd-max">Stop pushing after</label>
           <div class="row"><input class="input num" id="gd-max" type="number" min="1" max="200" value="${current ? current.max_nudges : (STATE && STATE.settings.AA_MAX_NUDGES) || 25}" style="width:90px"><span class="hint">nudges</span></div></div>
       </div>
@@ -249,7 +284,7 @@
     $("[data-go]", s).addEventListener("click", () => {
       const text = $("#gd-text", s).value.trim();
       if (!text) { $("[data-err]", s).innerHTML = icon("triangle-alert", "sm") + "Describe the goal first."; return; }
-      run(s, "goal_set", { session: session.id, goal: text, max_nudges: $("#gd-max", s).value }, `Goal set for ${session.name}`, "target");
+      run(s, "goal_set", { session: session.id, goal: text, check: $("#gd-check", s).value.trim(), max_nudges: $("#gd-max", s).value }, `Goal set for ${session.name}`, "target");
     });
     $("#gd-sug", s).addEventListener("click", async (e) => {
       const b = e.currentTarget, hint = $("#gd-hint", s), was = b.innerHTML;
@@ -416,7 +451,7 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, sessionMenu, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); hydrate();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

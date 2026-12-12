@@ -13,14 +13,17 @@
   <aside id="sidebar" data-active="settings"></aside>
   <div class="main">
     <header id="topbar" data-crumbs='[{"label":"Configure"},{"label":"Settings"}]'></header>
-    <main class="page narrow">
+    <main class="page">
       <div class="page-head">
         <div>
           <div class="page-title"><h1>Settings</h1></div>
-          <div class="facts"><span>Stored in <span class="mono">~/.agent-agent/env</span></span><span>applied without a restart</span></div>
+          <div class="facts"><span>Stored in <span class="mono">~/.agent-agent/env</span> on this machine</span><span>applied within 15 seconds, no restart</span></div>
         </div>
       </div>
-      <div id="root" style="margin-top:20px;display:grid;gap:16px"></div>
+      <div class="sgrid" style="margin-top:20px">
+        <div class="stack"><div id="s-goal"></div><div id="s-restore"></div><div id="s-daemon"></div></div>
+        <div class="stack"><div id="s-tg"></div><div id="s-digest"></div><div id="s-machines"></div></div>
+      </div>
     </main>
   </div>
 </div>
@@ -30,59 +33,125 @@
 <script src="assets/shell.js"></script>
 <script>
 (function () {
-  const { $, $$, esc, icon, rel, toast } = UI;
+  const { $, $$, esc, icon, rel, toast, confirm } = UI;
   let drawn = false;
   const sw = (k, on) => `<label class="switch"><input type="checkbox" data-k="${k}" ${on ? "checked" : ""}><span></span></label>`;
   const num = (k, v, unit) => `<input class="input num" data-k="${k}" value="${esc(v)}" style="width:86px"><span class="hint">${unit}</span>`;
   async function save(kv, msg) {
     let res; try { res = await AA.saveSettings(kv); } catch (e) { res = { ok: false, text: e.message }; }
-    if (res.ok) toast(msg || "Saved"); else toast("Not saved: " + res.text, "triangle-alert");
+    if (res.ok) { toast(msg || "Saved"); document.dispatchEvent(new CustomEvent("aa-changed")); } else toast("Not saved: " + res.text, "triangle-alert");
+    return res.ok;
   }
-  UI.page((st) => {
-    if (drawn) return; drawn = true; // a settings form is not redrawn under the person editing it
-    const s = st.settings, d = st.daemon;
+  const editing = (host) => host.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  const KINDS = [["blocked", "A session needs you"], ["stalled", "A goal stalled"], ["done", "A goal is done"], ["permission", "A permission prompt has waited 2 minutes"], ["limited", "A session hit a usage limit"], ["dead", "A session exited with its goal unfinished"], ["digest", "The daily digest"]];
+
+  function telegram(st) {
+    const tg = st.telegram || {}, on = (st.settings.AA_TELEGRAM_NOTIFY || "").split(",").map((x) => x.trim());
+    let body;
+    if (!tg.configured) {
+      body = `<div class="setting"><div class="full"><h3>Connect a bot</h3>
+          <ol class="steps-list"><li>In Telegram, message <b>@BotFather</b>, send <code>/newbot</code> and follow it. It gives you a token.</li><li>Paste the token here.</li><li>Send your new bot the code this page then shows. That chat becomes the only one it talks to.</li></ol>
+          <div class="row" style="margin-top:10px"><input class="input mono" id="tg-token" type="password" autocomplete="off" placeholder="123456789:AA…" style="max-width:420px"><button class="btn primary" id="tg-save">${icon("send")}Connect</button></div>
+          <div class="desc" style="margin-top:8px">The token stays in <code>~/.agent-agent/env</code> on this machine. What a session asks, goal texts and the digest pass through Telegram's servers.</div></div></div>`;
+    } else if (tg.error && !tg.bot) {
+      body = `<div class="setting"><div class="full"><div class="notice bad">${icon("triangle-alert")}<div><strong>Telegram did not accept the token.</strong> ${esc(tg.error)}</div></div><button class="btn sm danger" id="tg-remove" style="margin-top:10px">${icon("trash-2")}Remove the token</button></div></div>`;
+    } else if (!tg.paired) {
+      body = `<div class="setting"><div class="full"><h3>Send this code to ${tg.bot ? `<a class="link" href="https://t.me/${esc(tg.bot)}" target="_blank" rel="noopener">@${esc(tg.bot)}</a>` : "your bot"}</h3>
+          <div class="paircode" data-copy="${esc(tg.pair_code || "")}" data-copy-label="Code copied" title="Copy">${esc(tg.pair_code || "······")}</div>
+          <div class="desc">Open the bot in Telegram and send it these six digits. The chat you send them from becomes the only chat it answers. This page updates by itself.</div>
+          <button class="btn sm danger" id="tg-remove" style="margin-top:10px">${icon("trash-2")}Remove the token</button></div></div>`;
+    } else {
+      body = `<div class="setting"><div><h3>Connected <span class="pill good">@${esc(tg.bot || "bot")}</span></h3><div class="desc">Reply to any of its messages and your reply goes to that session. <code>/ls</code>, <code>/goal</code>, <code>/send</code>, <code>/digest</code> and <code>/help</code> work too.</div>${tg.error ? `<div class="hint" style="color:var(--warn);margin-top:6px">Last error: ${esc(tg.error)}</div>` : ""}</div><div class="ctl"><button class="btn sm" id="tg-unpair">Unpair</button><button class="btn sm danger" id="tg-remove">Remove</button></div></div>
+        <div class="setting"><div class="full"><h3>Tell me when</h3><div class="checks-col">${KINDS.map(([k, t]) => `<label class="check"><input type="checkbox" data-kind="${k}" ${on.includes(k) ? "checked" : ""}>${t}</label>`).join("")}</div></div></div>`;
+    }
+    return `<div class="card" id="telegram"><div class="card-head"><div><h2>${icon("send")}Telegram</h2><p>Get told on your phone when a session needs you, and answer it from there.</p></div></div>${body}</div>`;
+  }
+
+  function machines(st) {
+    const M = st.machines || [], me = (st.daemon || {}).machine;
+    const count = (name) => st.sessions.filter((s) => s.machine === name && s.status !== "dead" && s.status !== "ended").length;
+    return `<div class="card" id="machines"><div class="card-head"><div><h2>${icon("server")}Machines</h2><p>Every supervisor that shares this database. Each looks after its own machine's sessions; goals, messages, the board and this dashboard span all of them.</p></div></div>
+      <div class="card-body flush"><table class="tbl" style="border-top:1px solid var(--border)"><thead><tr><th>Machine</th><th>Supervisor</th><th class="r">Live sessions</th><th>Last seen</th></tr></thead><tbody>
+      ${M.map((m) => `<tr><td><span class="t">${esc(m.name)}</span>${m.name === me ? '<span class="s">this machine</span>' : `<span class="s">${esc(m.os === "darwin" ? "macOS" : m.os)}</span>`}</td><td><span class="pill ${m.up ? "good" : "bad"}">${m.up ? "Running" : "Not answering"}</span> <span class="muted mono" style="font-size:12px">v${esc(m.version)}</span></td><td class="r num">${count(m.name)}</td><td>${m.up ? "now" : esc(rel(m.seen_at))}</td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="setting"><div class="full"><h3>Add a machine</h3><div class="desc">On the other machine (Linux or macOS, with <code>claude</code> logged in), install the same binary and point it at this database. On Linux, run <code>claude</code> inside tmux so its sessions can be typed into.</div>
+        <pre class="snippet">./agent-agent install --dsn 'postgres://USER:PASSWORD@THIS-MAC:5434/agent_agent'</pre>
+        <div class="desc">Postgres on this Mac has to accept connections from it first (over Tailscale, for example). The README has the two lines to change.</div></div></div></div>`;
+  }
+
+  function daemon(st) {
+    const d = st.daemon;
     const okRow = (label, ok, good, bad, fix) => `<div><dt>${label}</dt><dd style="font-family:var(--font-sans)"><span class="pill ${ok ? "good" : "warn"}">${ok ? good : bad}</span>${ok || !fix ? "" : ` <span class="hint">${fix}</span>`}</dd></div>`;
-    $("#root").innerHTML = `
-      <div class="card">
+    return `<div class="card" id="daemon"><div class="card-head"><div><h2>${icon("shield-check")}Supervisor on this machine</h2><p>One background process, kept alive by launchd. Everything it knows is in Postgres, so it picks up where it left off.</p></div></div>
+      <div class="card-body"><dl class="kv one">
+        <div><dt>Machine name</dt><dd>${esc(d.machine || "")}</dd></div>
+        <div><dt>Version</dt><dd>${esc(d.version)}</dd></div>
+        <div><dt>Listening on</dt><dd>${esc(d.addr)} (this machine only)</dd></div>
+        <div><dt>Running since</dt><dd>${esc(rel(d.started))}</dd></div>
+        ${okRow("Postgres", d.postgres, "connected", "down", "")}
+        <div><dt>Database</dt><dd>${esc(d.dsn || "")}</dd></div>
+        ${okRow("Claude Code hooks", d.hooks, "installed", "missing", "run <code>agent-agent install</code>")}
+        ${okRow("MCP tools in sessions", d.mcp, "registered", "missing", "run <code>agent-agent install</code>")}
+        ${okRow("VS Code extension", d.extension, "installed", "not found", "run <code>./install.sh --vscode</code>")}
+      </dl></div></div>`;
+  }
+
+  UI.page((st) => {
+    const s = st.settings;
+    // the parts that change by themselves redraw; a part you are typing in does not
+    if (!editing($("#s-tg"))) $("#s-tg").innerHTML = telegram(st);
+    $("#s-machines").innerHTML = machines(st);
+    $("#s-daemon").innerHTML = daemon(st);
+    if (drawn) return; drawn = true;
+    $("#s-goal").innerHTML = `<div class="card">
         <div class="card-head"><div><h2>${icon("target")}Keeping sessions on their goal</h2><p>When a session with a goal stops, the supervisor decides whether it is really done.</p></div></div>
-        <div class="setting"><div><h3>Ask a model whether the goal is done</h3><div class="desc">A small model reads the goal and the session's last message, and answers done, keep going, waiting on a job, or needs you. It runs through your own <code>claude</code> login. Off: a session is pushed until it calls <code>goal_done</code> itself.</div></div><div class="ctl">${sw("AA_JUDGE", s.AA_JUDGE !== "none")}</div></div>
-        <div class="setting"><div><h3>Judge model</h3><div class="desc">Any model alias <code>claude --model</code> accepts. A small one is enough and keeps each check to a few seconds.</div></div><div class="ctl"><select class="select" data-k="AA_JUDGE_MODEL" style="width:140px">${["haiku", "sonnet", "opus"].map((m) => `<option ${s.AA_JUDGE_MODEL === m ? "selected" : ""}>${m}</option>`).join("")}</select></div></div>
-        <div class="setting"><div><h3>Stop pushing after</h3><div class="desc">Nudges per goal before it is marked <b>stalled</b> and you are told. A prompt you type yourself resets the count.</div></div><div class="ctl">${num("AA_MAX_NUDGES", s.AA_MAX_NUDGES, "nudges")}</div></div>
+        <div class="setting"><div><h3>Ask a model whether the goal is done</h3><div class="desc">A small model reads the goal and the session's last message, and answers done, keep going, waiting on a job, or needs you. It runs through your own <code>claude</code> login. Off: a session is pushed until it calls <code>goal_done</code> itself, or its check command passes.</div></div><div class="ctl">${sw("AA_JUDGE", s.AA_JUDGE !== "none")}</div></div>
+        <div class="setting"><div><h3>Judge model</h3><div class="desc">Any alias <code>claude --model</code> accepts. A small one keeps each check to a few seconds.</div></div><div class="ctl"><select class="select" data-k="AA_JUDGE_MODEL" style="width:120px">${["haiku", "sonnet", "opus"].map((m) => `<option ${s.AA_JUDGE_MODEL === m ? "selected" : ""}>${m}</option>`).join("")}</select></div></div>
+        <div class="setting"><div><h3>Check command time limit</h3><div class="desc">A goal can carry a command that must exit 0 (<code>goal: … | check: pytest -q</code>). It runs every time the session stops, and the session waits for it. Up to 4 minutes.</div></div><div class="ctl">${num("AA_CHECK_TIMEOUT", s.AA_CHECK_TIMEOUT, "per run")}</div></div>
+        <div class="setting"><div><h3>Stop pushing after</h3><div class="desc">Nudges per goal before it is marked <b>stalled</b> and you are told. A session that stops five times in the same place is stalled sooner. A prompt you type yourself resets the count.</div></div><div class="ctl">${num("AA_MAX_NUDGES", s.AA_MAX_NUDGES, "nudges")}</div></div>
         <div class="setting"><div><h3>Wake an idle session after</h3><div class="desc">A session that sits at its prompt with an unfinished goal gets a continue prompt typed into its terminal. Durations like <code>15m</code> or <code>1h</code>.</div></div><div class="ctl">${num("AA_IDLE_WAKE", s.AA_IDLE_WAKE, "idle")}</div></div>
         <div class="setting"><div><h3>Check back on a waiting job after</h3><div class="desc">When a session stops because it is waiting on training, CI or a deploy, it is left alone this long, then asked to check.</div></div><div class="ctl">${num("AA_RECHECK", s.AA_RECHECK, "later")}</div></div>
         <div class="setting"><div><h3>Wake-ups in a row</h3><div class="desc">At most this many wake-ups without a prompt from you. Then the goal is marked stalled.</div></div><div class="ctl">${num("AA_MAX_WAKES", s.AA_MAX_WAKES, "times")}</div></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><div><h2>${icon("history")}After a restart</h2><p>Sessions that were open when the Mac went down are reopened in the same folder and permission mode. The ones that were mid-task are told to continue.</p></div></div>
-        <div class="setting"><div><h3>Reopen sessions after a restart</h3><div class="desc">Sessions you closed yourself (<code>/exit</code>, Ctrl+D, <code>/clear</code>) are never reopened.</div></div><div class="ctl">${sw("AA_RESTORE", s.AA_RESTORE !== "0")}</div></div>
-        <div class="setting"><div><h3>Reopen them in</h3><div class="desc">VS Code needs the Agent-Agent extension, which <code>install.sh --vscode</code> adds.</div>
-          <div class="choices" style="grid-template-columns:repeat(2,minmax(0,1fr))"><label class="choice"><input type="radio" name="tgt" data-k="AA_TARGET" value="vscode" ${s.AA_TARGET !== "terminal" ? "checked" : ""}><span class="t">${icon("square-terminal", "sm")}VS Code</span><span class="d">One integrated terminal per session</span></label><label class="choice"><input type="radio" name="tgt" data-k="AA_TARGET" value="terminal" ${s.AA_TARGET === "terminal" ? "checked" : ""}><span class="t">${icon("terminal", "sm")}Terminal</span><span class="d">One Terminal.app window per session</span></label></div></div><div class="ctl"></div></div>
-        <div class="setting"><div><h3>VS Code workspace</h3><div class="desc">Opened before the sessions are restored. Leave empty to use whichever window VS Code opens.</div><input class="input mono" data-k="AA_VSCODE_WORKSPACE" value="${esc(s.AA_VSCODE_WORKSPACE || "")}" placeholder="/path/to/x.code-workspace" style="margin-top:8px"></div><div class="ctl"></div></div>
-        <div class="setting"><div><h3>Resume after a network error</h3><div class="desc">A session that died on <i>Can't reach the API</i> gets <code>${esc(s.AA_RESUME_TEXT || "update")}</code> typed into it once the API answers again. Up to 5 tries. Auth, billing and rate-limit errors are left alone.</div></div><div class="ctl">${sw("AA_AUTO_RESUME", s.AA_AUTO_RESUME !== "0")}</div></div>
-      </div>
-
-      <div class="card" id="daemon">
-        <div class="card-head"><div><h2>${icon("shield-check")}Supervisor</h2><p>One background process, kept alive by launchd. Everything it knows is in Postgres, so it picks up where it left off.</p></div></div>
-        <div class="card-body"><dl class="kv one">
-          <div><dt>Version</dt><dd>${esc(d.version)}</dd></div>
-          <div><dt>Listening on</dt><dd>${esc(d.addr)} (this Mac only)</dd></div>
-          <div><dt>Running since</dt><dd>${esc(rel(d.started))}</dd></div>
-          ${okRow("Postgres", d.postgres, "connected", "down", "")}
-          <div><dt>Database</dt><dd>${esc(d.dsn || "")}</dd></div>
-          ${okRow("Claude Code hooks", d.hooks, "installed", "missing", "run <code>agent-agent install</code>")}
-          ${okRow("MCP tools in sessions", d.mcp, "registered", "missing", "run <code>agent-agent install</code>")}
-          ${okRow("VS Code extension", d.extension, "installed", "not found", "run <code>./install.sh --vscode</code>")}
-        </dl></div>
       </div>`;
-    const root = $("#root");
-    root.addEventListener("change", (e) => {
-      const el = e.target.closest("[data-k]"); if (!el) return;
-      const k = el.dataset.k; let v = el.value;
-      if (el.type === "checkbox") v = k === "AA_JUDGE" ? (el.checked ? "claude" : "none") : (el.checked ? "1" : "0");
-      if (el.type === "radio" && !el.checked) return;
-      save({ [k]: String(v).trim() });
-    });
+    $("#s-restore").innerHTML = `<div class="card">
+        <div class="card-head"><div><h2>${icon("history")}After a restart</h2><p>Sessions that were open when this machine went down are reopened in the same folder and permission mode. The ones that were mid-task are told to continue.</p></div></div>
+        <div class="setting"><div><h3>Reopen sessions after a restart</h3><div class="desc">Sessions you closed yourself (<code>/exit</code>, Ctrl+D, <code>/clear</code>) are never reopened.</div></div><div class="ctl">${sw("AA_RESTORE", s.AA_RESTORE !== "0")}</div></div>
+        <div class="setting"><div class="full"><h3>Reopen them in</h3>
+          <div class="choices" style="grid-template-columns:repeat(3,minmax(0,1fr))"><label class="choice"><input type="radio" name="tgt" data-k="AA_TARGET" value="vscode" ${s.AA_TARGET === "vscode" ? "checked" : ""}><span class="t">${icon("square-terminal", "sm")}VS Code</span><span class="d">One integrated terminal each. Needs the extension.</span></label><label class="choice"><input type="radio" name="tgt" data-k="AA_TARGET" value="terminal" ${s.AA_TARGET === "terminal" ? "checked" : ""}><span class="t">${icon("terminal", "sm")}Terminal</span><span class="d">One Terminal.app window each</span></label><label class="choice"><input type="radio" name="tgt" data-k="AA_TARGET" value="tmux" ${s.AA_TARGET === "tmux" ? "checked" : ""}><span class="t">${icon("layers", "sm")}tmux</span><span class="d">One detached tmux session each</span></label></div></div></div>
+        <div class="setting"><div class="full"><h3>VS Code workspace</h3><div class="desc">Opened before the sessions are restored. Leave empty to use whichever window VS Code opens.</div><input class="input mono" data-k="AA_VSCODE_WORKSPACE" value="${esc(s.AA_VSCODE_WORKSPACE || "")}" placeholder="/path/to/x.code-workspace" style="margin-top:8px"></div></div>
+        <div class="setting"><div><h3>Resume after a network error or a usage limit</h3><div class="desc">A session that stopped on <i>Can't reach the API</i> gets <code>${esc(s.AA_RESUME_TEXT || "update")}</code> typed into it once the API answers again. One that hit a usage limit is left alone until the limit resets, then resumed. Auth and billing errors are never retried.</div></div><div class="ctl">${sw("AA_AUTO_RESUME", s.AA_AUTO_RESUME !== "0")}</div></div>
+      </div>`;
+    $("#s-digest").innerHTML = `<div class="card" id="digest">
+        <div class="card-head"><div><h2>${icon("scroll-text")}Daily digest</h2><p>One summary a day: what each session finished, what is waiting on you, what stalled. On the <a class="link" href="digest.html">Digest</a> page, and on Telegram if it is connected.</p></div></div>
+        <div class="setting"><div><h3>Write a digest every day</h3><div class="desc">It covers the 24 hours before it is written.</div></div><div class="ctl">${sw("AA_DIGEST_ON", !!s.AA_DIGEST_AT)}</div></div>
+        <div class="setting"><div><h3>At</h3><div class="desc">24-hour time on this machine's clock.</div></div><div class="ctl"><input class="input num" type="time" id="dg-at" value="${esc(s.AA_DIGEST_AT || "08:00")}" style="width:120px"></div></div>
+      </div>`;
+    UI.hydrate();
+  });
+
+  document.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.dataset.kind) {
+      const kinds = $$("#s-tg [data-kind]").filter((b) => b.checked).map((b) => b.dataset.kind);
+      return void save({ AA_TELEGRAM_NOTIFY: kinds.join(",") });
+    }
+    if (el.id === "dg-at") { if ($('[data-k="AA_DIGEST_ON"]').checked) save({ AA_DIGEST_AT: el.value }); return; }
+    const k = el.dataset.k; if (!k) return;
+    if (k === "AA_DIGEST_ON") return void save({ AA_DIGEST_AT: el.checked ? ($("#dg-at").value || "08:00") : "" }, el.checked ? "Daily digest on" : "Daily digest off");
+    let v = el.value;
+    if (el.type === "checkbox") v = k === "AA_JUDGE" ? (el.checked ? "claude" : "none") : (el.checked ? "1" : "0");
+    if (el.type === "radio" && !el.checked) return;
+    save({ [k]: String(v).trim() });
+  });
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("#tg-save, #tg-remove, #tg-unpair"); if (!b) return;
+    if (b.id === "tg-save") {
+      const v = $("#tg-token").value.trim();
+      if (!v) return toast("Paste the token first", "triangle-alert");
+      if (await save({ AA_TELEGRAM_TOKEN: v }, "Token saved. Checking it with Telegram…")) { $("#tg-token").blur(); $("#s-tg").innerHTML = ""; setTimeout(() => document.dispatchEvent(new CustomEvent("aa-changed")), 2500); }
+    }
+    if (b.id === "tg-unpair") confirm({ title: "Unpair this chat?", body: "The bot stops talking to it. Send the bot a new code to pair again.", action: "Unpair", danger: true, onConfirm: () => save({ AA_TELEGRAM_CHAT: "" }, "Unpaired") });
+    if (b.id === "tg-remove") confirm({ title: "Remove the Telegram bot?", body: "The token is deleted from this machine and notifications stop.", action: "Remove", danger: true, onConfirm: () => save({ AA_TELEGRAM_TOKEN: "" }, "Telegram removed") });
   });
 })();
 </script>

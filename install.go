@@ -36,6 +36,9 @@ var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "No
 func step(format string, a ...any) { fmt.Printf("  • "+format+"\n", a...) }
 
 func runInstall(cfg Config, args []string) error {
+	if isLinux() {
+		return installLinux(cfg, args)
+	}
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	dsn := fs.String("dsn", "", "Postgres connection string (default: keep current, or a local database named agent_agent)")
 	judge := fs.String("judge", "", "claude (ask a small model if the goal is done) or none")
@@ -121,7 +124,7 @@ func runInstall(cfg Config, args []string) error {
 	if err := ensureDatabase(ctx, cfg.DSN); err != nil {
 		return fmt.Errorf("postgres (%s): %w\n  pass a reachable one with --dsn 'postgres://user:pass@host:5432/agent_agent'", maskDSN(cfg.DSN), err)
 	}
-	st, err := openStore(ctx, cfg.DSN)
+	st, err := openStore(ctx, cfg.DSN, cfg.Machine)
 	if err != nil {
 		return fmt.Errorf("postgres: %w", err)
 	}
@@ -208,6 +211,9 @@ func runInstall(cfg Config, args []string) error {
 }
 
 func runUninstall(cfg Config) error {
+	if isLinux() {
+		return uninstallLinux(cfg)
+	}
 	home, _ := os.UserHomeDir()
 	uid := fmt.Sprint(os.Getuid())
 	for _, l := range []string{daemonLabel, menuLabel} {
@@ -272,10 +278,12 @@ func readKV(path string) map[string]string {
 
 // guessDSN finds a local Postgres socket (Homebrew uses /tmp, sometimes on another port).
 func guessDSN() string {
-	socks, _ := filepath.Glob("/tmp/.s.PGSQL.*")
-	for _, s := range socks {
-		if port := strings.TrimPrefix(filepath.Base(s), ".s.PGSQL."); !strings.Contains(port, ".") {
-			return "postgres:///agent_agent?host=/tmp&port=" + port
+	for _, dir := range []string{"/tmp", "/var/run/postgresql"} {
+		socks, _ := filepath.Glob(dir + "/.s.PGSQL.*")
+		for _, s := range socks {
+			if port := strings.TrimPrefix(filepath.Base(s), ".s.PGSQL."); !strings.Contains(port, ".") {
+				return "postgres:///agent_agent?host=" + dir + "&port=" + port
+			}
 		}
 	}
 	return "postgres://localhost:5432/agent_agent"
@@ -403,7 +411,7 @@ func editHooks(path, bin string, add bool) (bool, error) {
 		for _, ev := range hookEvents {
 			h := map[string]any{"type": "command", "command": cmd}
 			if ev == "Stop" {
-				h["timeout"] = 120 // the goal check can take a while
+				h["timeout"] = 300 // a check command, then the judge
 			} else {
 				h["timeout"] = 10
 			}

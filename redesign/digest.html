@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digest — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" data-active="digest"></aside>
+  <div class="main">
+    <header id="topbar" data-crumbs='[{"label":"Supervise"},{"label":"Digest"}]'></header>
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <div class="page-title"><h1>Daily digest</h1></div>
+          <div class="facts" id="facts"></div>
+        </div>
+        <div class="actions"><button class="btn" id="now"><i data-icon="refresh-cw"></i>Last 24 hours, as of now</button></div>
+      </div>
+      <div class="toolbar" style="margin-top:18px"><div class="row wrap" id="days"></div></div>
+      <div id="digest"></div>
+    </main>
+  </div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/shell.js"></script>
+<script>
+(function () {
+  const { $, esc, icon, rel, clock } = UI;
+  let pick = null, preview = null;
+  const hm = (min) => { if (min < 60) return min + " min"; const h = Math.floor(min / 60), m = min % 60; return m ? `${h} h ${m} min` : `${h} h`; };
+  const dayName = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+
+  function render(d, isPreview) {
+    const t = d.totals;
+    const line = (tone, ic, s, head, text, sub) => `<div class="dg ${tone}"><span class="ic ${tone}">${icon(ic)}</span><div class="grow"><div class="hd"><a class="tag" href="session.html?id=${s.session_id}">${esc(s.name)}</a><b>${head}</b></div><div class="tx">${esc(text)}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div></div>`;
+    const rows = d.sessions.map((s) => {
+      let out = "";
+      s.blocked.forEach((g) => { out += line("warn", "hand", s, "needs you", g.note || g.text, esc(g.text)); });
+      s.stalled.forEach((g) => { out += line("bad", "triangle-alert", s, "stalled", g.text, esc(g.note)); });
+      s.done.forEach((g) => { out += line("good", "circle-check", s, "finished", g.text, esc(g.note)); });
+      if (s.active) {
+        const bits = [];
+        if (s.working_min) bits.push(hm(s.working_min) + " working");
+        if (s.nudges) bits.push(`${s.nudges} nudge${s.nudges > 1 ? "s" : ""}`);
+        if (s.progress.length) bits.push("latest: " + esc(s.progress[0]));
+        out += line("run", "play", s, "still going", s.active.text, bits.join(" · "));
+      } else if (!s.blocked.length && !s.stalled.length && !s.done.length) {
+        out += line("", "circle-dot", s, "no goal", `${hm(s.working_min)} of work without a goal`, "");
+      }
+      return out;
+    }).join("");
+    $("#digest").innerHTML = `<div class="card">
+      <div class="card-head"><div><h2>${isPreview ? "The last 24 hours" : esc(dayName(d.day))}</h2><p>${esc(clock(d.since))} to ${esc(clock(d.until))}${isPreview ? " · a preview, not stored or sent" : ""}</p></div></div>
+      <div class="stats" style="border-width:1px 0;border-radius:0">
+        <div class="stat"><div class="k">Goals done</div><div class="v">${t.done}</div></div>
+        <div class="stat"><div class="k">Waiting on you</div><div class="v">${t.blocked}</div></div>
+        <div class="stat"><div class="k">Stalled</div><div class="v">${t.stalled}</div></div>
+        <div class="stat"><div class="k">Still going</div><div class="v">${t.active}</div></div>
+        <div class="stat"><div class="k">Nudges</div><div class="v">${t.nudges}</div></div>
+        <div class="stat"><div class="k">Agent work</div><div class="v">${t.working_min ? hm(t.working_min) : "—"}</div></div>
+      </div>
+      <div class="dgs">${rows || '<div class="card-empty" style="border:0">Nothing happened in this window.</div>'}</div>
+    </div>`;
+    UI.hydrate($("#digest"));
+  }
+
+  UI.page((st) => {
+    const D = st.digests || [], at = st.settings.AA_DIGEST_AT, tg = st.telegram || {};
+    $("#facts").innerHTML = at
+      ? `<span>Written every day at <b>${esc(at)}</b></span><span>${tg.paired ? "sent to Telegram" : 'shown here <a class="link" href="settings.html#telegram">(add Telegram to get it on your phone)</a>'}</span>`
+      : `<span>Turned off. <a class="link" href="settings.html#digest">Turn it on</a></span>`;
+    if (!pick && !preview && D.length) pick = D[0].day;
+    $("#days").innerHTML = D.map((d) => `<button class="fchip" data-day="${d.day}" aria-pressed="${!preview && pick === d.day}">${esc(dayName(d.day))}</button>`).join("");
+    if (preview) return render(preview, true);
+    const cur = D.find((d) => d.day === pick);
+    if (cur) return render(cur.body, false);
+    $("#digest").innerHTML = `<div class="empty"><div class="ic">${icon("scroll-text")}</div><h3>No digest yet</h3><p>${at ? `The first one is written at ${esc(at)}.` : "The daily digest is turned off."} Use the button above to see the last 24 hours now.</p></div>`;
+    UI.hydrate($("#digest"));
+  });
+  $("#days").addEventListener("click", (e) => { const b = e.target.closest("[data-day]"); if (!b) return; pick = b.dataset.day; preview = null; document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#now").addEventListener("click", async () => {
+    let res; try { res = await AA.op("digest", { format: "json" }); } catch (e) { res = { ok: false, text: e.message }; }
+    if (!res.ok) return UI.toast("Could not build it: " + res.text, "triangle-alert");
+    preview = JSON.parse(res.text);
+    document.dispatchEvent(new CustomEvent("aa-changed"));
+  });
+})();
+</script>
+</body>
+</html>

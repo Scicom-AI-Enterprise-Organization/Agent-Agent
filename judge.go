@@ -17,6 +17,7 @@ type Verdict struct {
 	Verdict string `json:"verdict"` // done | continue | needs_user | waiting
 	Reason  string `json:"reason"`
 	Next    string `json:"next"`
+	Stuck   bool   `json:"stuck"` // failing the same way as in the earlier checks
 }
 
 const judgePrompt = `You supervise a Claude Code coding agent. It just stopped. Decide if it should keep working.
@@ -27,23 +28,32 @@ GOAL:
 PROGRESS NOTES FROM THE AGENT:
 %s
 
+WHAT EARLIER CHECKS OF THIS GOAL CONCLUDED (oldest first):
+%s
+%s
 THE AGENT'S LAST MESSAGE (when it stopped):
 """
 %s
 """
 
 Reply with ONLY one JSON object, no prose:
-{"verdict":"done|continue|needs_user|waiting","reason":"<one short sentence>","next":"<the concrete next step, if continue>"}
+{"verdict":"done|continue|needs_user|waiting","reason":"<one short sentence>","next":"<the concrete next step, if continue>","stuck":true|false}
 
 - done: the whole goal is achieved AND verified (tests/commands actually run, not merely planned or partly done).
 - needs_user: it genuinely needs something only the human can give: a decision between real options, a credential, access, a payment, or approval for something risky/irreversible.
 - waiting: it started a long external job (training, CI, deploy, download, a remote run) and there is nothing useful to do until it finishes.
-- continue: anything else. Work remains that it can do itself. This includes stopping to ask "should I continue?", "want me to…?", summarising partial progress, listing next steps instead of doing them, or giving up after one failed attempt.`
+- continue: anything else. Work remains that it can do itself. This includes stopping to ask "should I continue?", "want me to…?", summarising partial progress, listing next steps instead of doing them, or giving up after one failed attempt.
+- stuck: true only when the earlier checks show it failing the SAME way again, or reporting the same state with no real progress. A first failure, or a new and different problem, is not stuck. When stuck, make "next" a different approach from what it has been trying.`
 
 // judge asks a small model (through the local claude CLI, so it uses the user's own login)
 // whether the goal is done. Hooks and MCP are disabled for that call so it doesn't recurse.
-func judge(ctx context.Context, cfg Config, g *Goal, last string) (Verdict, error) {
-	prompt := fmt.Sprintf(judgePrompt, g.Text, orNone(tail(g.Note, 2000)), tail(last, 6000))
+// checkOut is the output of the goal's check command when it has one and it failed.
+func judge(ctx context.Context, cfg Config, g *Goal, last, earlier, checkOut string) (Verdict, error) {
+	check := ""
+	if g.CheckCmd != "" {
+		check = fmt.Sprintf("\nTHE GOAL HAS A CHECK COMMAND, AND IT JUST FAILED, so the goal is NOT done (never answer done):\n$ %s\n%s\n", g.CheckCmd, orNone(tail(checkOut, 1500)))
+	}
+	prompt := fmt.Sprintf(judgePrompt, g.Text, orNone(tail(g.Note, 2000)), orNone(earlier), check, tail(last, 6000))
 	var v Verdict
 	if err := askClaude(ctx, cfg.JudgeModel, prompt, 90*time.Second, &v); err != nil {
 		return Verdict{}, fmt.Errorf("judge: %w", err)

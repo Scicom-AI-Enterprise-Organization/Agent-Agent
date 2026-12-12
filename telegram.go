@@ -1,0 +1,390 @@
+package main
+
+// Telegram: the supervisor tells you when a session needs you, and your reply goes back
+// into that session. Off until a bot token is set; talks to one paired chat only.
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type tgUpdate struct {
+	UpdateID int64 `json:"update_id"`
+	Message  *struct {
+		MessageID int64  `json:"message_id"`
+		Text      string `json:"text"`
+		Chat      struct {
+			ID int64 `json:"id"`
+		} `json:"chat"`
+		From struct {
+			FirstName string `json:"first_name"`
+		} `json:"from"`
+		ReplyTo *struct {
+			MessageID int64 `json:"message_id"`
+		} `json:"reply_to_message"`
+	} `json:"message"`
+}
+
+// tgCall makes one Bot API call. The token is part of the URL, so errors never echo it.
+func tgCall(ctx context.Context, cfg Config, method string, params map[string]any, timeout time.Duration, out any) error {
+	body, _ := json.Marshal(params)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		strings.TrimRight(cfg.TGAPI, "/")+"/bot"+cfg.TGToken+"/"+method, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("telegram %s: bad request", method)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("telegram %s: cannot reach the API", method)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	var env struct {
+		OK          bool            `json:"ok"`
+		Description string          `json:"description"`
+		Result      json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return fmt.Errorf("telegram %s: unexpected answer (HTTP %d)", method, resp.StatusCode)
+	}
+	if !env.OK {
+		return fmt.Errorf("telegram %s: %s", method, env.Description)
+	}
+	if out != nil {
+		return json.Unmarshal(env.Result, out)
+	}
+	return nil
+}
+
+// tgSend sends plain text (no markup, so nothing in a session's words can break it).
+func tgSend(ctx context.Context, cfg Config, chat, text string, replyTo int64) (int64, error) {
+	if len([]rune(text)) > 3900 { // Telegram's limit is 4096
+		text = string([]rune(text)[:3900]) + "…"
+	}
+	p := map[string]any{"chat_id": chat, "text": text, "disable_web_page_preview": true}
+	if replyTo > 0 {
+		p["reply_to_message_id"] = replyTo
+		p["allow_sending_without_reply"] = true
+	}
+	var msg struct {
+		MessageID int64 `json:"message_id"`
+	}
+	err := tgCall(ctx, cfg, "sendMessage", p, 15*time.Second, &msg)
+	return msg.MessageID, err
+}
+
+func pairCode() string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	n := (uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])) % 900000
+	return strconv.Itoa(int(n) + 100000)
+}
+
+// tgStatus is what the settings page shows.
+func (s *Server) tgStatus() map[string]any {
+	cfg := s.c()
+	out := map[string]any{"configured": cfg.TGToken != "", "paired": cfg.TGChat != "", "bot": s.tgBot, "error": s.tgErr}
+	if cfg.TGToken != "" && cfg.TGChat == "" {
+		out["pair_code"] = s.tgPair
+	}
+	return out
+}
+
+// telegram runs for the life of the daemon: it waits for a token, then polls for messages.
+func (s *Server) telegram(ctx context.Context) {
+	s.tgPair = pairCode()
+	go s.tgOutbox(ctx)
+	var offset int64
+	token := ""
+	for ctx.Err() == nil {
+		cfg := s.c()
+		if cfg.TGToken == "" {
+			token, s.tgBot, s.tgErr = "", "", ""
+			sleepCtx(ctx, 5*time.Second)
+			continue
+		}
+		if cfg.TGToken != token { // new token: who are we?
+			var me struct {
+				Username string `json:"username"`
+			}
+			if err := tgCall(ctx, cfg, "getMe", nil, 15*time.Second, &me); err != nil {
+				s.tgErr = strings.TrimPrefix(err.Error(), "telegram getMe: ")
+				sleepCtx(ctx, 15*time.Second)
+				continue
+			}
+			token, s.tgBot, s.tgErr, offset = cfg.TGToken, me.Username, "", 0
+			log.Printf("telegram: connected as @%s", me.Username)
+		}
+		var updates []tgUpdate
+		err := tgCall(ctx, cfg, "getUpdates", map[string]any{"offset": offset, "timeout": 25,
+			"allowed_updates": []string{"message"}}, 40*time.Second, &updates)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.tgErr = strings.TrimPrefix(err.Error(), "telegram getUpdates: ")
+				sleepCtx(ctx, 10*time.Second)
+			}
+			continue
+		}
+		s.tgErr = ""
+		for _, u := range updates {
+			offset = u.UpdateID + 1
+			if u.Message != nil && strings.TrimSpace(u.Message.Text) != "" {
+				s.tgHandle(ctx, u)
+			}
+		}
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+const tgHelp = `Agent-Agent
+
+Reply to any of my messages and your reply goes to that session.
+Or start a message with a session's name:  budgie: use the tokens, not raw hex
+
+/ls                      sessions and what they are doing
+/goal <session> <text>   give a session a goal (add " | check: <command>" to verify it)
+/send <session|all> <text>
+/wake <session>          nudge it now
+/done <session>          mark its goal done
+/drop <session>          drop its goal
+/board                   shared facts and claimed resources
+/digest                  what happened in the last 24 hours`
+
+func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
+	cfg := s.c()
+	m := u.Message
+	chat := strconv.FormatInt(m.Chat.ID, 10)
+	text := strings.TrimSpace(m.Text)
+	say := func(t string) { _, _ = tgSend(ctx, cfg, chat, t, 0) }
+
+	// pairing: the first chat that sends the code from the settings page becomes the chat
+	if cfg.TGChat == "" {
+		if strings.Contains(text, s.tgPair) {
+			if err := saveSettings(cfg.Home, map[string]string{"AA_TELEGRAM_CHAT": chat}); err != nil {
+				say("Could not save the pairing: " + err.Error())
+				return
+			}
+			s.reload()
+			s.tgPair = pairCode()
+			s.st.Event(ctx, "", "telegram", "paired with a chat")
+			say("Paired with " + s.st.Machine + ". I will tell you when a session needs you.\n\n" + tgHelp)
+		} else {
+			say("Send me the pairing code shown on the Agent-Agent settings page.")
+		}
+		return
+	}
+	if chat != cfg.TGChat {
+		return // not our chat: say nothing
+	}
+	human := func(op string, args map[string]string) string {
+		out, err := s.op(ctx, opReq{Op: op, Args: args})
+		if err != nil {
+			return "✗ " + err.Error()
+		}
+		return out
+	}
+
+	// a reply to one of our messages goes to the session that message was about
+	if m.ReplyTo != nil && !strings.HasPrefix(text, "/") {
+		var sid string
+		_ = s.st.db.QueryRow(ctx, `SELECT COALESCE(session_id,'') FROM notifications WHERE tg_message_id=$1
+			ORDER BY id DESC LIMIT 1`, m.ReplyTo.MessageID).Scan(&sid)
+		if sid != "" {
+			say(human("send", map[string]string{"to": sid, "message": text}))
+			return
+		}
+	}
+
+	if strings.HasPrefix(text, "/") {
+		cmd, rest, _ := strings.Cut(text, " ")
+		cmd = strings.ToLower(strings.SplitN(cmd, "@", 2)[0]) // "/ls@my_bot"
+		rest = strings.TrimSpace(rest)
+		first, more, _ := strings.Cut(rest, " ")
+		more = strings.TrimSpace(more)
+		need := func(usage string, ok bool) bool {
+			if !ok {
+				say("Usage: " + usage)
+			}
+			return ok
+		}
+		switch cmd {
+		case "/start", "/help":
+			say(tgHelp)
+		case "/ls":
+			say(s.tgSessions(ctx))
+		case "/goal":
+			if need("/goal <session> <text>", first != "" && more != "") {
+				goal, check := splitCheck(more)
+				say(human("goal_set", map[string]string{"session": first, "goal": goal, "check": check}))
+			}
+		case "/send":
+			if need("/send <session|all> <text>", first != "" && more != "") {
+				say(human("send", map[string]string{"to": first, "message": more}))
+			}
+		case "/wake":
+			if need("/wake <session>", first != "") {
+				say(human("wake", map[string]string{"to": first, "text": more}))
+			}
+		case "/done":
+			if need("/done <session>", first != "") {
+				say(human("goal_done", map[string]string{"session": first, "evidence": "marked done from Telegram"}))
+			}
+		case "/drop":
+			if need("/drop <session>", first != "") {
+				say(human("goal_cancel", map[string]string{"session": first, "reason": "dropped from Telegram"}))
+			}
+		case "/board":
+			say(human("board_get", nil))
+		case "/digest":
+			d, err := s.buildDigest(ctx, time.Now().Add(-24*time.Hour), time.Now())
+			if err != nil {
+				say("✗ " + err.Error())
+			} else {
+				say(d.Text)
+			}
+		default:
+			say("I don't know " + cmd + ".\n\n" + tgHelp)
+		}
+		return
+	}
+
+	// "name: text" or "@name text"
+	live, _ := s.st.Sessions(ctx, false)
+	names := map[string]bool{"all": true}
+	for _, x := range live {
+		names[x.Name] = true
+	}
+	if name, body, ok := strings.Cut(text, ":"); ok && names[strings.ToLower(strings.TrimSpace(name))] && strings.TrimSpace(body) != "" {
+		say(human("send", map[string]string{"to": strings.ToLower(strings.TrimSpace(name)), "message": strings.TrimSpace(body)}))
+		return
+	}
+	if strings.HasPrefix(text, "@") {
+		name, body, _ := strings.Cut(text[1:], " ")
+		if names[strings.ToLower(name)] && strings.TrimSpace(body) != "" {
+			say(human("send", map[string]string{"to": strings.ToLower(name), "message": strings.TrimSpace(body)}))
+			return
+		}
+	}
+	// no address: fine when exactly one session is waiting on you
+	var waiting []*Session
+	for _, x := range live {
+		if g, _ := s.st.LastGoal(ctx, x.ID); g != nil && g.Status == "blocked" {
+			waiting = append(waiting, x)
+		}
+	}
+	if len(waiting) == 1 {
+		say(human("send", map[string]string{"to": waiting[0].ID, "message": text}))
+		return
+	}
+	say("Who is that for? Reply to one of my messages, or start with the session's name and a colon.\n\n" + s.tgSessions(ctx))
+}
+
+// tgSessions is /ls: one line per live session.
+func (s *Server) tgSessions(ctx context.Context) string {
+	live, err := s.st.Sessions(ctx, false)
+	if err != nil {
+		return "✗ " + err.Error()
+	}
+	if len(live) == 0 {
+		return "No Claude Code sessions are running."
+	}
+	var b strings.Builder
+	for _, x := range live {
+		dot := map[string]string{"busy": "🟢", "idle": "🔵", "waiting": "🟠", "restoring": "🟣"}[x.Status]
+		line := dot + " " + x.Name
+		if g, _ := s.st.ActiveGoal(ctx, x.ID); g != nil {
+			state := fmt.Sprintf("goal %d/%d", g.Nudges, g.MaxNudges)
+			if g.RecheckAt != nil {
+				state = "waiting on a job"
+			}
+			line += " · " + state + ": " + head(g.Text, 70)
+		} else if g, _ := s.st.LastGoal(ctx, x.ID); g != nil && g.Status == "blocked" {
+			line = "✋ " + x.Name + " · waiting on you: " + head(g.Note, 90)
+		} else if x.Status == "waiting" {
+			line += " · at a permission prompt"
+		}
+		if x.LimitedUntil != nil {
+			line += " · usage limit until " + x.LimitedUntil.Local().Format("15:04")
+		}
+		if n := s.st.UnreadCount(ctx, x.ID); n > 0 {
+			line += fmt.Sprintf(" · %d unread", n)
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
+var tgIcon = map[string]string{"blocked": "✋", "stalled": "⚠️", "done": "✅", "permission": "🟠", "limited": "⏳", "dead": "💀", "digest": "📋"}
+
+// tgOutbox delivers notifications, wherever they were raised. Only the supervisor that has
+// the token does this, so with several machines there is still one voice.
+func (s *Server) tgOutbox(ctx context.Context) {
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		cfg := s.c()
+		if cfg.TGToken == "" || cfg.TGChat == "" {
+			continue
+		}
+		rows, err := s.st.db.Query(ctx, `SELECT id, kind, title, body FROM notifications
+			WHERE tg_sent_at IS NULL AND created_at > now() - interval '6 hours' ORDER BY id LIMIT 10`)
+		if err != nil {
+			continue
+		}
+		type note struct {
+			id                int64
+			kind, title, body string
+		}
+		var list []note
+		for rows.Next() {
+			var n note
+			if rows.Scan(&n.id, &n.kind, &n.title, &n.body) == nil {
+				list = append(list, n)
+			}
+		}
+		rows.Close()
+		wanted := "," + strings.ReplaceAll(cfg.TGNotify, " ", "") + ","
+		for _, n := range list {
+			if !strings.Contains(wanted, ","+n.kind+",") {
+				_ = s.st.Exec(ctx, `UPDATE notifications SET tg_sent_at=now() WHERE id=$1`, n.id)
+				continue
+			}
+			text := n.body
+			if n.kind != "digest" {
+				text = strings.TrimSpace(tgIcon[n.kind] + " " + n.title + "\n\n" + n.body)
+				if n.kind == "blocked" {
+					text += "\n\nReply to this message to answer it."
+				}
+			}
+			id, err := tgSend(ctx, cfg, cfg.TGChat, text, 0)
+			if err != nil {
+				s.tgErr = err.Error()
+				break // try again on the next tick
+			}
+			_ = s.st.Exec(ctx, `UPDATE notifications SET tg_sent_at=now(), tg_message_id=$2 WHERE id=$1`, n.id, id)
+		}
+	}
+}

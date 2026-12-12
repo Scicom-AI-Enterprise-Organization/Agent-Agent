@@ -30,6 +30,9 @@ var bootRe = regexp.MustCompile(`sec = (\d+)`)
 
 // bootTime is kern.boottime's seconds: a stable id for "this boot".
 func bootTime() int64 {
+	if isLinux() {
+		return linuxBootTime()
+	}
 	out, err := exec.Command("sysctl", "-n", "kern.boottime").Output()
 	if err != nil {
 		return 0
@@ -94,6 +97,10 @@ func (s *Server) lifecycle(ctx context.Context, list []*Session) []*Session {
 		case now.Sub(*sess.GoneSince) > goneGrace:
 			_ = st.SetStatus(ctx, sess.ID, "dead")
 			st.Event(ctx, sess.ID, "dead", fmt.Sprintf("pid %d gone", sess.PID))
+			if g, _ := st.ActiveGoal(ctx, sess.ID); g != nil {
+				st.Notify(ctx, sess.ID, "dead", sess.Name+" exited with its goal unfinished",
+					"Goal: "+head(g.Text, 300)+"\nReopen it from the dashboard and it picks the goal up again.")
+			}
 		}
 	}
 	if len(restore) > 0 && s.busy.TryLock() {
@@ -114,7 +121,7 @@ func (s *Server) restoreAll(ctx context.Context, list []*Session) {
 	for i := 0; i < 24 && !apiUp(); i++ { // wait up to ~2 min for the network
 		time.Sleep(5 * time.Second)
 	}
-	if cfg.Target != "vscode" {
+	if cfg.Target == "terminal" {
 		_ = exec.Command("open", "-a", "Terminal").Run()
 		time.Sleep(2 * time.Second)
 	}
@@ -173,7 +180,12 @@ func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why st
 	}
 	_ = s.st.Exec(ctx, `UPDATE sessions SET status='restoring', boot=$2, gone_since=now() WHERE id=$1`, sess.ID, bootTime())
 	where := "Terminal"
-	if cfg.Target == "vscode" {
+	if cfg.Target == "tmux" {
+		where = "tmux"
+		if err := tmuxOpen(sess, launcher); err != nil {
+			return err
+		}
+	} else if cfg.Target == "vscode" {
 		where = "VS Code"
 		dir := filepath.Join(cfg.Home, "pending")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -228,13 +240,7 @@ func (s *Server) scan(ctx context.Context) {
 		if strings.Contains(args, " -p") || strings.Contains(args, "--print") || strings.Contains(args, " mcp") {
 			continue // headless helpers (our own judge included), not sessions
 		}
-		cwdOut, _ := exec.Command("lsof", "-a", "-p", f, "-d", "cwd", "-Fn").Output()
-		cwd := ""
-		for _, l := range strings.Split(string(cwdOut), "\n") {
-			if strings.HasPrefix(l, "n") {
-				cwd = l[1:]
-			}
-		}
+		cwd := procCwd(pid)
 		if cwd == "" {
 			continue
 		}

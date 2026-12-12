@@ -120,13 +120,21 @@ func asQuote(s string) string {
 // Agent-Agent VS Code extension's send queue (~/.agent-agent/send).
 func inject(s *Session, text string) error {
 	text = strings.ReplaceAll(text, "\n", " ")
-	if s.Pane != "" {
-		if err := exec.Command("tmux", "send-keys", "-t", s.Pane, "-l", text).Run(); err == nil {
+	host := hostApp(s.PID)
+	pane := s.Pane
+	if pane == "" && (host == "tmux" || isLinux()) {
+		pane = tmuxPaneOf(s.PID) // found by the scan: it never told us its pane
+	}
+	if pane != "" {
+		if err := exec.Command("tmux", "send-keys", "-t", pane, "-l", text).Run(); err == nil {
 			time.Sleep(150 * time.Millisecond)
-			return exec.Command("tmux", "send-keys", "-t", s.Pane, "Enter").Run()
+			return exec.Command("tmux", "send-keys", "-t", pane, "Enter").Run()
 		}
 	}
-	switch hostApp(s.PID) {
+	if isLinux() {
+		return errors.New("this session is not in tmux, so it cannot be typed into (run claude inside tmux)")
+	}
+	switch host {
 	case "terminal":
 		tty := ttyOf(s.PID)
 		if tty == "" {
@@ -201,6 +209,12 @@ end tell`, asQuote(tty), asQuote(text))
 func notify(title, msg string) {
 	if len(msg) > 200 {
 		msg = msg[:200] + "…"
+	}
+	if isLinux() {
+		if p, err := exec.LookPath("notify-send"); err == nil {
+			go exec.Command(p, title, msg).Run()
+		}
+		return
 	}
 	go exec.Command("osascript", "-e",
 		fmt.Sprintf("display notification %s with title %s", asQuote(msg), asQuote(title))).Run()

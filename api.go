@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -28,6 +29,7 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
     state: () => fetch("/api/state", { cache: "no-store" }).then(json),
     op: (op, args) => fetch("/op", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op, args: args || {} }) }).then(json),
     saveSettings: (kv) => fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(kv) }).then(json),
+    metrics: (range) => fetch("/api/metrics?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),
   };
 })();
 `
@@ -35,6 +37,7 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
 func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("POST /api/settings", s.handleSettings)
+	mux.HandleFunc("GET /api/metrics", s.handleMetrics)
 	mux.HandleFunc("GET /assets/data.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -84,6 +87,11 @@ type goalJSON struct {
 	RecheckAt *time.Time `json:"recheck_at"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
+	Check     string     `json:"check"`
+	CheckOK   *bool      `json:"check_ok"`
+	CheckOut  string     `json:"check_out"`
+	CheckAt   *time.Time `json:"check_at"`
+	Stuck     int        `json:"stuck"`
 }
 
 func toGoalJSON(g *Goal) *goalJSON {
@@ -94,20 +102,31 @@ func toGoalJSON(g *Goal) *goalJSON {
 		MaxNudges: g.MaxNudges, Note: g.Note, RecheckAt: g.RecheckAt, CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt}
 }
 
+// latestJSON is the newest thing known about a session's progress: what the last check of
+// its goal concluded, or the last note it recorded itself.
+type latestJSON struct {
+	Kind   string    `json:"kind"`
+	Detail string    `json:"detail"`
+	At     time.Time `json:"at"`
+}
+
 type sessionJSON struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Cwd       string     `json:"cwd"`
-	PID       int        `json:"pid"`
-	Status    string     `json:"status"`
-	Mode      string     `json:"mode"`
-	Host      string     `json:"host"`
-	LastSeen  time.Time  `json:"last_seen"`
-	IdleSince *time.Time `json:"idle_since"`
-	Unread    int        `json:"unread"`
-	Wakes     int        `json:"wakes"`
-	Goal      *goalJSON  `json:"goal"`
-	LastGoal  *goalJSON  `json:"last_goal,omitempty"`
+	ID        string      `json:"id"`
+	Name      string      `json:"name"`
+	Cwd       string      `json:"cwd"`
+	PID       int         `json:"pid"`
+	Status    string      `json:"status"`
+	Mode      string      `json:"mode"`
+	Host      string      `json:"host"`
+	LastSeen  time.Time   `json:"last_seen"`
+	IdleSince *time.Time  `json:"idle_since"`
+	Unread    int         `json:"unread"`
+	Wakes     int         `json:"wakes"`
+	Machine   string      `json:"machine"`
+	Limited   *time.Time  `json:"limited_until"`
+	Latest    *latestJSON `json:"latest"`
+	Goal      *goalJSON   `json:"goal"`
+	LastGoal  *goalJSON   `json:"last_goal,omitempty"`
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +147,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	goals := []*goalJSON{}
 	active, last := map[string]*goalJSON{}, map[string]*goalJSON{}
 	rows, err := db.Query(ctx, `SELECT g.id, g.session_id, s.name, g.text, g.status, g.nudges, g.max_nudges,
-		g.note, g.recheck_at, g.created_at, g.updated_at
+		g.note, g.recheck_at, g.created_at, g.updated_at, g.check_cmd, g.check_ok, g.check_out, g.check_at, g.stuck
 		FROM goals g JOIN sessions s ON s.id=g.session_id ORDER BY g.id DESC LIMIT 300`)
 	if err != nil {
 		return nil, err
@@ -136,7 +155,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	for rows.Next() {
 		g := &goalJSON{}
 		if err := rows.Scan(&g.ID, &g.SessionID, &g.Session, &g.Text, &g.Status, &g.Nudges, &g.MaxNudges,
-			&g.Note, &g.RecheckAt, &g.CreatedAt, &g.UpdatedAt); err != nil {
+			&g.Note, &g.RecheckAt, &g.CreatedAt, &g.UpdatedAt, &g.Check, &g.CheckOK, &g.CheckOut, &g.CheckAt, &g.Stuck); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -163,6 +182,24 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	}
 	rows.Close()
 
+	latest := map[string]*latestJSON{}
+	rows, err = db.Query(ctx, `SELECT DISTINCT ON (session_id) session_id, kind, detail, created_at FROM events
+		WHERE session_id IS NOT NULL AND kind IN ('verdict','progress','goal_blocked','goal_stalled','goal_done','limited')
+		AND created_at > now() - interval '14 days' ORDER BY session_id, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		l := &latestJSON{}
+		if err := rows.Scan(&id, &l.Kind, &l.Detail, &l.At); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		latest[id] = l
+	}
+	rows.Close()
+
 	// live sessions, plus exited ones from the last 7 days
 	sessions := []sessionJSON{}
 	srows, err := db.Query(ctx, `SELECT `+sessionCols+` FROM sessions
@@ -178,7 +215,8 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 			return nil, err
 		}
 		j := sessionJSON{ID: x.ID, Name: x.Name, Cwd: x.Cwd, PID: x.PID, Status: x.Status, Mode: x.Mode, Host: x.Host,
-			LastSeen: x.LastSeen, IdleSince: x.IdleSince, Unread: unread[x.ID], Wakes: x.Wakes, Goal: active[x.ID]}
+			LastSeen: x.LastSeen, IdleSince: x.IdleSince, Unread: unread[x.ID], Wakes: x.Wakes, Goal: active[x.ID],
+			Machine: x.Machine, Limited: x.LimitedUntil, Latest: latest[x.ID]}
 		if j.Goal == nil {
 			j.LastGoal = last[x.ID]
 		}
@@ -247,6 +285,61 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		(SELECT count(*) FROM goals WHERE status='done' AND updated_at > now() - interval '7 days')`).
 		Scan(&nudges, &wakes, &msgs24, &done7)
 
+	facts, err := st.Facts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	locks, err := st.Locks(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	type machineJSON struct {
+		Name    string    `json:"name"`
+		OS      string    `json:"os"`
+		Version string    `json:"version"`
+		SeenAt  time.Time `json:"seen_at"`
+		Up      bool      `json:"up"`
+		Self    bool      `json:"self"`
+	}
+	machines := []machineJSON{}
+	rows, err = db.Query(ctx, `SELECT name, os, version, seen_at FROM machines
+		WHERE seen_at > now() - interval '14 days' ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var m machineJSON
+		if err := rows.Scan(&m.Name, &m.OS, &m.Version, &m.SeenAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		m.Up, m.Self = time.Since(m.SeenAt) < 2*time.Minute, m.Name == st.Machine
+		machines = append(machines, m)
+	}
+	rows.Close()
+
+	type digestJSON struct {
+		Day  string          `json:"day"`
+		At   time.Time       `json:"created_at"`
+		Body json.RawMessage `json:"body"`
+	}
+	digests := []digestJSON{}
+	rows, err = db.Query(ctx, `SELECT to_char(day, 'YYYY-MM-DD'), created_at, body FROM digests
+		WHERE body IS NOT NULL ORDER BY day DESC LIMIT 14`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var d digestJSON
+		if err := rows.Scan(&d.Day, &d.At, &d.Body); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		digests = append(digests, d)
+	}
+	rows.Close()
+
 	hooks, mcp, ext := installState()
 	name := os.Getenv("USER")
 	if u, err := user.Current(); err == nil {
@@ -259,10 +352,13 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		"AA_IDLE_WAKE": shortDur(cfg.IdleWake), "AA_RECHECK": shortDur(cfg.Recheck), "AA_MSG_WAKE": shortDur(cfg.MsgWake),
 		"AA_RESTORE": bool01(cfg.Restore), "AA_TARGET": cfg.Target, "AA_VSCODE_WORKSPACE": cfg.Workspace,
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
+		"AA_CHECK_TIMEOUT": shortDur(cfg.CheckTime), "AA_DIGEST_AT": cfg.DigestAt,
+		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_INFER_MODEL": cfg.InferModel,
 	}
 	return map[string]any{
 		"daemon": map[string]any{"version": version, "addr": cfg.Addr, "postgres": true, "dsn": maskDSN(cfg.DSN),
-			"started": s.started, "hooks": hooks, "mcp": mcp, "extension": ext},
+			"started": s.started, "hooks": hooks, "mcp": mcp, "extension": ext, "machine": st.Machine},
+		"machines": machines, "board": facts, "locks": locks, "digests": digests, "telegram": s.tgStatus(),
 		"user":     map[string]string{"name": name, "host": strings.TrimSuffix(host, ".local")},
 		"settings": settings,
 		"sessions": sessions, "goals": goals, "messages": messages, "events": events,
@@ -295,14 +391,36 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case "AA_TARGET":
-			if v != "vscode" && v != "terminal" {
-				writeJSON(w, opResp{OK: false, Text: "target must be vscode or terminal"})
+			if v != "vscode" && v != "terminal" && v != "tmux" {
+				writeJSON(w, opResp{OK: false, Text: "target must be vscode, terminal or tmux"})
 				return
 			}
 		case "AA_JUDGE":
 			if v != "claude" && v != "none" {
 				writeJSON(w, opResp{OK: false, Text: "judge must be claude or none"})
 				return
+			}
+		case "AA_CHECK_TIMEOUT":
+			if d, err := time.ParseDuration(v); err != nil || d < 5*time.Second || d > 4*time.Minute {
+				writeJSON(w, opResp{OK: false, Text: "check timeout: between 5s and 4m (a session waits for it each time it stops)"})
+				return
+			}
+		case "AA_DIGEST_AT":
+			if v != "" {
+				if _, err := time.Parse("15:04", v); err != nil {
+					writeJSON(w, opResp{OK: false, Text: "digest time: use 24-hour HH:MM, like 08:00"})
+					return
+				}
+			}
+		case "AA_TELEGRAM_TOKEN":
+			if v != "" && !tgTokenRe.MatchString(v) {
+				writeJSON(w, opResp{OK: false, Text: "that does not look like a bot token (123456789:AA…). Copy it from @BotFather."})
+				return
+			}
+			kv["AA_TELEGRAM_CHAT"] = "" // a new bot, or none: pair again
+		case "AA_TELEGRAM_CHAT":
+			if v != "" { // the chat is only ever set by pairing
+				continue
 			}
 		}
 		kv[k] = v
@@ -314,6 +432,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s.reload()
 	writeJSON(w, opResp{OK: true, Text: "Saved"})
 }
+
+var tgTokenRe = regexp.MustCompile(`^\d{6,}:[A-Za-z0-9_-]{30,}$`)
 
 // installState reports whether the hooks, the MCP server and the VS Code extension are in place.
 func installState() (hooks, mcp, ext bool) {

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metrics — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" data-active="metrics"></aside>
+  <div class="main">
+    <header id="topbar" data-crumbs='[{"label":"Supervise"},{"label":"Metrics"}]'></header>
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <div class="page-title"><h1>Metrics</h1></div>
+          <div class="facts" id="facts"></div>
+        </div>
+      </div>
+      <div class="toolbar" style="margin-top:18px">
+        <div class="seg" id="range" role="group" aria-label="Time range">
+          <button data-r="24h" aria-pressed="true">Last 24 hours</button><button data-r="7d" aria-pressed="false">7 days</button><button data-r="30d" aria-pressed="false">30 days</button>
+        </div>
+        <span class="totals" id="asof"></span>
+      </div>
+      <div id="body">
+        <div class="stats" id="tiles"></div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><div><h2>What sessions were doing</h2><p id="act-sub"></p></div></div>
+          <div class="card-body"><div id="act"></div></div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><div><h2>How much pushing it took</h2><p id="push-sub"></p></div></div>
+          <div class="card-body"><div id="push"></div></div>
+        </div>
+
+        <div class="mgrid">
+          <div class="card">
+            <div class="card-head"><div><h2>What the checks concluded</h2><p>Each time a session with a goal stops, the supervisor decides what happens next.</p></div></div>
+            <div class="card-body"><div id="verdicts"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>How goals ended</h2><p>Goals closed in this window, and the ones still open now.</p></div></div>
+            <div class="card-body"><div id="outcomes"></div></div>
+          </div>
+        </div>
+
+        <div class="sub-head"><div><h3>By session</h3><p>Where the agent work went. A session appears once it has worked, been pushed, or finished a goal in this window.</p></div></div>
+        <div class="tbl-card">
+          <table class="tbl">
+            <thead><tr><th>Session</th><th style="width:30%">Working</th><th class="r" title="Minutes it sat idle while it had an open goal">Idle with a goal</th><th class="r">Nudges</th><th class="r">Wake-ups</th><th class="r">Goals done</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/shell.js"></script>
+<script src="assets/charts.js"></script>
+<script>
+(function () {
+  const { $, $$, esc, icon, rel } = UI;
+  let range = "24h", M = null;
+  const hm = (min) => { min = Math.round(min); if (min < 60) return min + " min"; const h = Math.floor(min / 60), m = min % 60; return m ? `${h} h ${m} min` : `${h} h`; };
+  const day = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const hour = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const css = (v) => `var(${v})`;
+
+  function draw() {
+    if (!M) return;
+    const t = M.totals, goalMin = t.working_min + t.idle_goal_min;
+    const short = range === "24h";
+    $("#facts").innerHTML = M.first_sample
+      ? `<span>Activity is sampled once a minute</span><span>recording since <b>${esc(rel(M.first_sample))}</b></span>`
+      : `<span>Activity is sampled once a minute. Nothing recorded in this window yet.</span>`;
+    $("#asof").textContent = "Updated " + hour(M.until);
+
+    const T = [
+      ["Agent work", "activity", t.working_min ? hm(t.working_min) : "—", t.working_min ? "sessions actually working, added up" : "no working time recorded yet"],
+      ["Kept working", "target", goalMin ? Math.round((t.working_min / goalMin) * 100) + "%" : "—", goalMin ? `of the time a goal was open (${hm(t.idle_goal_min)} idle)` : "no goal was open in this window"],
+      ["Nudges", "zap", t.nudges, "stops that were sent back to work"],
+      ["Wake-ups", "alarm", t.wakes, "idle sessions that were woken"],
+      ["Goals done", "circle-check", t.goals_done, t.checks ? `${t.checks_pass} of ${t.checks} check runs passed` : "no check commands ran"],
+      ["Median time to done", "timer", t.median_done_min >= 0 ? hm(t.median_done_min) : "—", t.median_done_min >= 0 ? "from goal set to goal done" : "no goal finished in this window"],
+    ];
+    $("#tiles").innerHTML = T.map(([k, ic, v, s]) => `<div class="stat"><div class="k">${icon(ic === "alarm" ? "clock" : ic, "sm")}${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+
+    const stepMin = M.activity_step_min;
+    $("#act-sub").textContent = `Average number of sessions in each state, per ${stepMin >= 60 ? stepMin / 60 + " hours" : stepMin + " minutes"}. Idle with a goal is time the supervisor is trying to shrink.`;
+    Charts.columns($("#act"), {
+      label: "Average sessions working, idle with a goal, and held up, over time",
+      series: [
+        { key: "working", name: "Working", color: css("--s-work") },
+        { key: "idle_goal", name: "Idle with a goal", color: css("--s-idle") },
+        { key: "held", name: "Held up (permission prompt or usage limit)", color: css("--s-held") },
+      ],
+      buckets: M.activity.map((b) => ({ t: b.t, gap: !b.minutes, v: { working: b.working, idle_goal: b.idle_goal, held: b.waiting + b.limited } })),
+      fmtX: (x) => (short ? hour(x) : day(x)),
+      fmtTip: (x) => `${day(x)}, ${hour(x)}`,
+      fmtV: (v) => (v >= 10 ? v.toFixed(0) : (+v.toFixed(1)).toString()),
+      gapText: "No samples: the supervisor was not running",
+      emptyText: "No samples in this window yet. One is recorded every minute from now on.",
+    });
+
+    $("#push-sub").textContent = short ? "Nudges and wake-ups per hour. Fewer for the same amount of work is better." : "Nudges and wake-ups per day. Fewer for the same amount of work is better.";
+    Charts.columns($("#push"), {
+      label: "Nudges and wake-ups over time",
+      series: [
+        { key: "nudges", name: "Nudges (a stop sent back to work)", color: css("--s-nudge") },
+        { key: "wakes", name: "Wake-ups (an idle session typed into)", color: css("--s-wake") },
+      ],
+      buckets: M.pushes.map((b) => ({ t: b.t, gap: false, v: { nudges: b.nudges, wakes: b.wakes } })),
+      fmtX: (x) => (short ? hour(x) : day(x)),
+      fmtTip: (x) => (short ? `${day(x)}, ${hour(x)}` : day(x)),
+      fmtV: (v) => String(Math.round(v)),
+    });
+
+    const V = M.verdicts;
+    Charts.hbars($("#verdicts"), {
+      color: css("--s-work"),
+      rows: [
+        { name: "Keep going", value: V.continue, note: "sent back to work" },
+        { name: "Done", value: V.done, note: "goal closed" },
+        { name: "Waiting on a job", value: V.waiting, note: "left idle, checked later" },
+        { name: "Needs you", value: V.needs_user, note: "goal paused" },
+      ],
+      emptyText: "No session with a goal stopped in this window.",
+    });
+    const O = M.outcomes;
+    Charts.split($("#outcomes"), {
+      parts: [
+        { name: "Done", value: O.done, color: css("--good") },
+        { name: "Waiting on you", value: O.blocked, color: css("--warn") },
+        { name: "Stalled", value: O.stalled, color: css("--bad") },
+        { name: "Dropped", value: O.cancelled, color: css("--idle") },
+        { name: "Still open", value: O.active, color: css("--run") },
+      ],
+      emptyText: "No goals in this window.",
+    });
+
+    const max = Math.max(1, ...M.sessions.map((s) => s.working_min));
+    $("#rows").innerHTML = M.sessions.map((s) => `<tr data-href="session.html?id=${s.session_id}">
+        <td><a class="t link-plain" href="session.html?id=${s.session_id}">${esc(s.name)}</a>${s.machine && UI.state() && UI.state().machines.length > 1 ? `<span class="s">${esc(s.machine)}</span>` : ""}</td>
+        <td><div class="cellbar"><span class="meter"><i style="width:${(s.working_min / max) * 100}%;background:var(--s-work)"></i></span><span>${s.working_min ? hm(s.working_min) : "—"}</span></div></td>
+        <td class="r num">${s.idle_goal_min ? hm(s.idle_goal_min) : '<span class="muted">—</span>'}</td>
+        <td class="r num">${s.nudges}</td><td class="r num">${s.wakes}</td><td class="r num">${s.done}</td>
+      </tr>`).join("") || `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("activity")}</div><h3>Nothing to show yet</h3><p>Sessions appear here once they have worked, been pushed, or finished a goal in this window.</p></div></td></tr>`;
+    UI.hydrate();
+  }
+
+  async function load() {
+    $("#body").style.opacity = M ? ".55" : "1"; // hold the previous render while it reloads
+    try { M = await AA.metrics(range); } catch (e) { if (!M) $("#body").innerHTML = `<div class="notice bad">${icon("triangle-alert")}<div><strong>Metrics are not available.</strong> ${esc(e.message)}</div></div>`; }
+    $("#body").style.opacity = "1";
+    draw();
+  }
+  UI.page(() => {});
+  $("#range").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-r]"); if (!b) return;
+    range = b.dataset.r;
+    $$("#range button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    load();
+  });
+  $("#rows").addEventListener("click", (e) => { if (e.target.closest("a")) return; const tr = e.target.closest("tr[data-href]"); if (tr) location.href = tr.dataset.href; });
+  load();
+  if (AA.live) setInterval(() => { if (!document.hidden) load(); }, 60000);
+})();
+</script>
+</body>
+</html>
