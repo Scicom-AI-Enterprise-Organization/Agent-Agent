@@ -27,7 +27,8 @@ GOAL:
 %s
 
 NOTES ON THIS GOAL, oldest first. "[an earlier check paused the goal]" lines are what an earlier check
-concluded, not something the agent said. "the user answered" lines are the human's replies since:
+concluded, not something the agent said. "the user answered" lines are the human's replies since. A reply
+is an instruction along the way. It does not replace the GOAL above, and the GOAL stays the finish line:
 %s
 
 WHAT EARLIER CHECKS OF THIS GOAL CONCLUDED (oldest first):
@@ -41,7 +42,8 @@ THE AGENT'S LAST MESSAGE (when it stopped):
 Reply with ONLY one JSON object, no prose:
 {"verdict":"done|continue|needs_user|waiting","reason":"<one short sentence>","next":"<the concrete next step, if continue>","stuck":true|false}
 
-- done: the whole goal is achieved AND verified (tests/commands actually run, not merely planned or partly done).
+- done: the whole GOAL, as written above, is achieved AND verified (tests/commands actually run, not merely planned or partly done). Judge this against the GOAL text, never against a reply: finishing what "the user answered" asked for (a commit, a push, an upload, a write-up) settles that reply and leaves the GOAL where it was.
+- An open-ended GOAL has no finish line that can be checked: "make it better", "make it 100x", "state of the art", "keep improving" and the like. It is NOT done because a round of work ended, a result was reported, or the user's latest instruction was carried out. For such a goal answer continue, and make "next" the most promising further improvement the agent can start by itself. Answer done for it only when the newest "the user answered" line says to stop or that it is good enough.
 - needs_user: it genuinely needs something only the human can give: a decision between real options, a credential, access, a payment, or approval for something risky/irreversible. Decide this from THE AGENT'S LAST MESSAGE alone: answer needs_user only when that message itself stops to ask the human, or says it cannot go on without them. A question from an earlier check or an earlier pause is not a reason. If the user has answered since, it is settled; if the last message does not raise it again, the agent has moved on and so do you.
 - waiting: it started a long external job (training, CI, deploy, download, a remote run) and there is nothing useful to do until it finishes.
 - continue: anything else. Work remains that it can do itself. This includes stopping to ask "should I continue?", "want me to…?", summarising partial progress, listing next steps instead of doing them, or giving up after one failed attempt.
