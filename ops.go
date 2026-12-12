@@ -1,0 +1,349 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os/exec"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+)
+
+// opReq is one call from the MCP server (inside a session) or the CLI (the human).
+type opReq struct {
+	Op      string            `json:"op"`
+	PID     int               `json:"pid"`     // claude pid of the calling session (MCP)
+	Session string            `json:"session"` // explicit session id (optional)
+	Args    map[string]string `json:"args"`
+}
+
+type opResp struct {
+	OK   bool   `json:"ok"`
+	Text string `json:"text"`
+}
+
+func (s *Server) handleOp(w http.ResponseWriter, r *http.Request) {
+	var req opReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	text, err := s.op(r.Context(), req)
+	if err != nil {
+		writeJSON(w, opResp{OK: false, Text: err.Error()})
+		return
+	}
+	writeJSON(w, opResp{OK: true, Text: text})
+}
+
+// caller finds the session making an MCP call.
+func (s *Server) caller(ctx context.Context, req opReq) (*Session, error) {
+	if req.Session != "" {
+		if ss, err := s.st.Resolve(ctx, req.Session); err == nil {
+			return ss[0], nil
+		}
+	}
+	if req.PID > 0 {
+		sess, err := s.st.SessionByPID(ctx, req.PID)
+		if err != nil {
+			return nil, err
+		}
+		if sess != nil {
+			return sess, nil
+		}
+	}
+	return nil, fmt.Errorf("agent-agent doesn't know this session yet (its hooks haven't reported in). " +
+		"Run `agent-agent install`, then send any prompt in this session")
+}
+
+func (s *Server) op(ctx context.Context, req opReq) (string, error) {
+	st, a := s.st, req.Args
+	if a == nil {
+		a = map[string]string{}
+	}
+	switch req.Op {
+
+	// ---- tools for sessions (MCP) ----
+	case "whoami":
+		me, err := s.caller(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		return s.describe(ctx, me), nil
+
+	case "sessions":
+		var me *Session
+		if req.PID > 0 || req.Session != "" {
+			me, _ = s.caller(ctx, req)
+		}
+		return s.table(ctx, a["all"] == "true", me)
+
+	case "send":
+		from, fromName := "user", "user"
+		if req.PID > 0 || req.Session != "" {
+			me, err := s.caller(ctx, req)
+			if err != nil {
+				return "", err
+			}
+			from, fromName = me.ID, me.Name
+		}
+		body := strings.TrimSpace(a["message"])
+		if body == "" {
+			return "", fmt.Errorf("message is empty")
+		}
+		targets, err := st.Resolve(ctx, a["to"])
+		if err != nil {
+			return "", err
+		}
+		var to []*Session
+		var names []string
+		for _, t := range targets {
+			if t.ID != from {
+				to = append(to, t)
+				names = append(names, t.Name)
+			}
+		}
+		if len(to) == 0 {
+			return "", fmt.Errorf("no recipients (you can't message yourself)")
+		}
+		if err := st.Send(ctx, from, fromName, to, body); err != nil {
+			return "", err
+		}
+		for _, t := range to {
+			st.Event(ctx, t.ID, "message", "from "+fromName+": "+head(body, 120))
+		}
+		return fmt.Sprintf("Queued for %s. Busy sessions get it after their next tool call; idle ones are woken up.",
+			strings.Join(names, ", ")), nil
+
+	case "inbox":
+		me, err := s.caller(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		if t := s.inbox(ctx, me); t != "" {
+			return t, nil
+		}
+		return "No unread messages.", nil
+
+	case "goal_set":
+		me, err := s.target(ctx, req, a)
+		if err != nil {
+			return "", err
+		}
+		text := strings.TrimSpace(a["goal"])
+		if text == "" {
+			return "", fmt.Errorf("goal is empty")
+		}
+		max := s.c().MaxNudges
+		if n, err := strconv.Atoi(a["max_nudges"]); err == nil && n > 0 {
+			max = n
+		}
+		g, err := st.SetGoal(ctx, me.ID, text, max)
+		if err != nil {
+			return "", err
+		}
+		st.Event(ctx, me.ID, "goal_set", head(text, 200))
+		if req.PID == 0 && me.Status == "idle" && claudeAlive(me.PID) { // set by the human from the CLI
+			if err := inject(me, fromAA+" New goal from the user: "+head(text, 400)); err == nil {
+				_ = st.Exec(ctx, `UPDATE sessions SET last_wake=now() WHERE id=$1`, me.ID)
+			}
+		}
+		return fmt.Sprintf("Goal #%d set for %s (up to %d nudges): %s", g.ID, me.Name, g.MaxNudges, g.Text), nil
+
+	case "goal_progress":
+		me, err := s.caller(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		g, err := st.ActiveGoal(ctx, me.ID)
+		if err != nil || g == nil {
+			return "", fmt.Errorf("no active goal")
+		}
+		note := time.Now().Format("01-02 15:04") + " " + strings.TrimSpace(a["note"])
+		if err := st.AddNote(ctx, g.ID, note); err != nil {
+			return "", err
+		}
+		st.Event(ctx, me.ID, "progress", head(a["note"], 200))
+		return "Noted. Keep going.", nil
+
+	case "goal_done", "goal_blocked", "goal_cancel":
+		me, err := s.target(ctx, req, a)
+		if err != nil {
+			return "", err
+		}
+		status := map[string]string{"goal_done": "done", "goal_blocked": "blocked", "goal_cancel": "cancelled"}[req.Op]
+		why := strings.TrimSpace(a["evidence"] + a["reason"])
+		g, _ := st.ActiveGoal(ctx, me.ID)
+		if g == nil {
+			return "No active goal.", nil
+		}
+		s.finish(ctx, me, status, orNone(why))
+		switch status {
+		case "done":
+			return "Goal marked done. Nice work.", nil
+		case "blocked":
+			return "Goal paused and the human has been notified. Ask your question clearly in your reply, then stop. " +
+				"The goal resumes when the human answers.", nil
+		}
+		return "Goal cancelled.", nil
+
+	case "rename":
+		me, err := s.caller(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		name := strings.TrimSpace(a["name"])
+		if name == "" || strings.ContainsAny(name, " \t\n") || name == "all" || name == "user" {
+			return "", fmt.Errorf("name must be one word, not 'all' or 'user'")
+		}
+		if err := st.Rename(ctx, me.ID, name); err != nil {
+			return "", err
+		}
+		st.Event(ctx, me.ID, "renamed", me.Name+" -> "+name)
+		return "You are now `" + name + "`.", nil
+
+	// ---- human-only (CLI, dashboard, menu bar) ----
+	case "ping":
+		return "pong", nil
+
+	case "live": // is this session running right now?
+		ss, err := st.Resolve(ctx, a["session"])
+		if err != nil {
+			return "", err
+		}
+		if ss[0].PID > 0 && claudeAlive(ss[0].PID) && ss[0].Status != "restoring" {
+			return "running", nil
+		}
+		return "", fmt.Errorf("not running")
+
+	case "resume":
+		ss, err := st.Resolve(ctx, a["session"])
+		if err != nil {
+			return "", err
+		}
+		if err := s.reopen(ctx, ss[0], false, "reopened by you"); err != nil {
+			return "", err
+		}
+		where := "a Terminal window"
+		if s.c().Target == "vscode" {
+			where = "a VS Code terminal"
+			_ = exec.Command("open", "-a", "Visual Studio Code").Run()
+		}
+		return "Reopening " + ss[0].Name + " in " + where + ".", nil
+
+	case "wake":
+		ss, err := st.Resolve(ctx, a["to"])
+		if err != nil {
+			return "", err
+		}
+		text := a["text"]
+		if text == "" {
+			text = fromAA + " Check on your goal / messages and continue."
+		}
+		if err := inject(ss[0], text); err != nil {
+			return "", err
+		}
+		st.Event(ctx, ss[0].ID, "wake", "manual: "+head(text, 120))
+		return "Typed into " + ss[0].Name + ".", nil
+
+	case "log":
+		sid := ""
+		if a["session"] != "" {
+			ss, err := st.Resolve(ctx, a["session"])
+			if err != nil {
+				return "", err
+			}
+			sid = ss[0].ID
+		}
+		n, _ := strconv.Atoi(a["n"])
+		if n <= 0 {
+			n = 40
+		}
+		evs, err := st.Events(ctx, sid, n)
+		if err != nil {
+			return "", err
+		}
+		var b strings.Builder
+		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+		for _, e := range evs {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.At.Local().Format("01-02 15:04:05"), e.Name, e.Kind, e.D)
+		}
+		tw.Flush()
+		return b.String(), nil
+	}
+	return "", fmt.Errorf("unknown op %q", req.Op)
+}
+
+// target: the session named in args["session"] (CLI), else the caller (MCP).
+func (s *Server) target(ctx context.Context, req opReq, a map[string]string) (*Session, error) {
+	if a["session"] != "" {
+		ss, err := s.st.Resolve(ctx, a["session"])
+		if err != nil {
+			return nil, err
+		}
+		return ss[0], nil
+	}
+	return s.caller(ctx, req)
+}
+
+func (s *Server) describe(ctx context.Context, me *Session) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are `%s` (session %s, %s).\n", me.Name, me.ID, me.Cwd)
+	if g, _ := s.st.ActiveGoal(ctx, me.ID); g != nil {
+		fmt.Fprintf(&b, "Active goal (nudge %d/%d): %s\n", g.Nudges, g.MaxNudges, g.Text)
+		if g.Note != "" {
+			fmt.Fprintf(&b, "Progress notes:\n%s\n", g.Note)
+		}
+	} else if g, _ := s.st.LastGoal(ctx, me.ID); g != nil {
+		fmt.Fprintf(&b, "No active goal (last one %s: %s)\n", g.Status, head(g.Text, 200))
+	} else {
+		b.WriteString("No goal.\n")
+	}
+	fmt.Fprintf(&b, "Unread messages: %d\n", s.st.UnreadCount(ctx, me.ID))
+	return b.String()
+}
+
+func (s *Server) table(ctx context.Context, all bool, me *Session) (string, error) {
+	list, err := s.st.Sessions(ctx, all)
+	if err != nil {
+		return "", err
+	}
+	if len(list) == 0 {
+		return "No sessions.", nil
+	}
+	var b strings.Builder
+	tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tSTATUS\tSINCE\tUNREAD\tGOAL\tFOLDER")
+	for _, x := range list {
+		name := x.Name
+		if me != nil && x.ID == me.ID {
+			name += " (you)"
+		}
+		since := ago(x.LastSeen)
+		if x.Status == "idle" && x.IdleSince != nil {
+			since = ago(*x.IdleSince)
+		}
+		goal := "-"
+		if g, _ := s.st.ActiveGoal(ctx, x.ID); g != nil {
+			goal = fmt.Sprintf("[%d/%d] %s", g.Nudges, g.MaxNudges, head(g.Text, 60))
+			if g.RecheckAt != nil {
+				goal = "[waiting] " + head(g.Text, 55)
+			}
+		} else if g, _ := s.st.LastGoal(ctx, x.ID); g != nil && g.Status != "replaced" {
+			goal = fmt.Sprintf("(%s) %s", g.Status, head(g.Text, 55))
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n", name, x.Status, since, s.st.UnreadCount(ctx, x.ID), goal, shortPath(x.Cwd))
+	}
+	tw.Flush()
+	return b.String(), nil
+}
+
+func shortPath(p string) string {
+	if h, err := homeDir(); err == nil && strings.HasPrefix(p, h) {
+		return "~" + p[len(h):]
+	}
+	return p
+}

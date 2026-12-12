@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" data-active="guide"></aside>
+  <div class="main">
+    <header id="topbar" data-crumbs='[{"label":"Help"},{"label":"Guide"}]'></header>
+    <main class="page narrow">
+      <div class="page-head"><div><div class="page-title"><h1>How Agent-Agent works</h1></div>
+        <div class="facts"><span>One supervisor for every Claude Code session on this Mac</span></div></div></div>
+      <div class="guide">
+        <h2>Give a session a goal</h2>
+        <p>In any Claude Code session, type a prompt that starts with <code>goal:</code></p>
+        <pre>goal: all tests in tests/api pass and the PR is open</pre>
+        <p>From then on, every time that session stops, the supervisor checks the goal. Not done: the session is sent straight back to work with the reason and the next step. It ends in one of four ways:</p>
+        <ul>
+          <li><b>Done</b>: verified finished. You get a notification.</li>
+          <li><b>Waiting on a job</b>: training, CI or a deploy is running. The session is left idle and woken later to check.</li>
+          <li><b>Waiting on you</b>: it needs a decision, a credential or approval. It resumes when you reply.</li>
+          <li><b>Stalled</b>: it ran out of nudges, or kept stopping without doing anything.</li>
+        </ul>
+        <p><code>goal: off</code> drops the goal, <code>goal: done</code> closes it, <code>goal: ?</code> shows it. You can do the same from the Sessions page or with <code>agent-agent goal &lt;session&gt; &lt;text&gt;</code>.</p>
+
+        <h2>Sessions talking to each other</h2>
+        <p>Every session has a name (its folder, by default). Ask one to tell another something and it uses these tools:</p>
+        <ul>
+          <li><code>sessions</code>: who else is running, what they are working on</li>
+          <li><code>send</code>: a message to one session by name, or to <code>all</code></li>
+          <li><code>inbox</code>, <code>whoami</code>, <code>rename</code></li>
+          <li><code>goal_set</code>, <code>goal_progress</code>, <code>goal_done</code>, <code>goal_blocked</code></li>
+        </ul>
+        <p>A working session reads a message after its next tool call. An idle one is woken up. You can send one too: the <b>Message</b> button up top, or <code>agent-agent send &lt;session|all&gt; &lt;text&gt;</code>.</p>
+
+        <h2>After a restart or a network drop</h2>
+        <p>Sessions that were open when the Mac restarted are reopened in the same folder and permission mode, and the ones that were mid-task are told to continue. A session that stopped on a network error is resumed once the API is reachable again. Goals and unread messages survive both, because they live in Postgres.</p>
+
+        <h2>What it will not do</h2>
+        <ul>
+          <li>It never answers a permission prompt for you.</li>
+          <li>It only types into a session that is idle at its prompt.</li>
+          <li>It listens on this Mac only (<span class="mono">127.0.0.1</span>).</li>
+        </ul>
+
+        <h2>Command line</h2>
+        <pre>agent-agent ls                       sessions, status, goals, unread
+agent-agent goal &lt;session&gt; &lt;text&gt;    set a goal   (--done, --cancel)
+agent-agent send &lt;session|all&gt; &lt;text&gt;
+agent-agent wake &lt;session&gt; [text]    type into its terminal now
+agent-agent log [session] [-n N]     recent events
+agent-agent status                   is the supervisor up?</pre>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/shell.js"></script>
+<script>
+UI.page(() => {});
+</script>
+</body>
+</html>

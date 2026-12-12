@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sessions — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" data-active="sessions"></aside>
+  <div class="main">
+    <header id="topbar" data-crumbs='[{"label":"Supervise"},{"label":"Sessions"}]'></header>
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <div class="page-title"><h1>Claude Code sessions</h1></div>
+          <div class="facts" id="facts"></div>
+        </div>
+        <div class="actions"><button class="btn" id="bc"><i data-icon="send"></i>Message all</button></div>
+      </div>
+
+      <div id="attn" style="margin-top:18px"></div>
+      <div class="stats" id="stats" style="margin-top:18px"></div>
+
+      <div class="toolbar" style="margin-top:22px">
+        <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search name, folder or goal"></label>
+        <div class="row wrap" id="chips"></div>
+        <span class="totals" id="totals"></span>
+      </div>
+      <div class="tbl-card">
+        <table class="tbl stbl">
+          <thead><tr><th>Session</th><th>Status</th><th>Goal</th><th class="r" title="Messages waiting to be read by this session">Unread</th><th>Last activity</th><th class="acts"></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="hint" style="margin-top:12px">A session appears here the first time one of its hooks fires. Type <code class="kbd-code">goal: …</code> in any session to give it a goal, or set one from the ⋯ menu.</p>
+    </main>
+  </div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/shell.js"></script>
+<script>
+(function () {
+  const { $, $$, esc, icon, rel, home, sessionPill, goalPill, hostChip, sessionMenu, sendDialog, live, needsYou } = UI;
+  let filter = (location.hash || "").slice(1) || "live", q = "";
+  const FILTERS = [
+    ["live", "Live", "", (s) => s.status !== "dead" && s.status !== "ended"],
+    ["working", "Working", "run", (s) => s.status === "busy"],
+    ["idle", "Idle", "", (s) => s.status === "idle"],
+    ["needs-you", "Need you", "warn", null],
+    ["exited", "Exited", "bad", (s) => s.status === "dead" || s.status === "ended"],
+  ];
+
+  function goalCell(s) {
+    const g = s.goal;
+    if (g) {
+      const pct = Math.min(100, Math.round((g.nudges / Math.max(1, g.max_nudges)) * 100));
+      return `<div class="gcell"><span class="gt truncate" title="${esc(g.text)}">${esc(g.text)}</span>
+        <span class="gm">${goalPill(g)}<span class="meter" style="width:70px" title="${g.nudges} of ${g.max_nudges} nudges used"><i style="width:${pct}%;background:var(--${pct > 80 ? "bad" : pct > 50 ? "warn" : "run"})"></i></span><span class="num muted">${g.nudges}/${g.max_nudges} nudges</span></span></div>`;
+    }
+    const lg = s.last_goal;
+    if (lg && lg.status !== "replaced") return `<div class="gcell"><span class="gt truncate muted" title="${esc(lg.text)}">${esc(lg.text)}</span><span class="gm">${goalPill(lg)}<span class="muted truncate" title="${esc(lg.note || "")}">${esc((lg.note || "").split("\n").pop())}</span></span></div>`;
+    return `<button class="btn sm ghost" data-act="goal" data-id="${s.id}">${icon("plus")}Set a goal</button>`;
+  }
+
+  UI.page((st) => {
+    const L = live(st), ny = needsYou(st);
+    const working = L.filter((s) => s.status === "busy").length, idle = L.filter((s) => s.status === "idle").length;
+    const activeGoals = st.goals.filter((g) => g.status === "active");
+    $("#facts").innerHTML = `<span><b>${L.length}</b> live</span><span><span class="eq" style="height:10px"><i></i><i></i><i></i></span> <b>${working}</b> working</span><span><b>${idle}</b> idle</span><span><b>${activeGoals.length}</b> with a goal</span>`;
+
+    // What needs a human, said once at the top, with the way out beside it.
+    $("#attn").innerHTML = ny.map((s) => {
+      const perm = s.status === "waiting";
+      const why = perm ? "is waiting for you to approve a permission prompt in its terminal." : `paused its goal and needs you: ${esc((s.last_goal.note || "").split("\n").pop())}`;
+      return `<div class="notice warn" style="margin-bottom:8px">${icon("hand")}<div class="grow"><strong>${esc(s.name)}</strong> ${why}<div class="notice-actions"><a class="btn sm" href="session.html?id=${s.id}">Open session</a>${perm ? "" : `<button class="btn sm" data-act="send" data-id="${s.id}">${icon("send")}Answer it</button>`}</div></div></div>`;
+    }).join("");
+
+    const waitingJob = activeGoals.filter((g) => g.recheck_at).length;
+    const S = [
+      ["Working now", "activity", working, `of ${L.length} live`],
+      ["Idle with a goal", "hourglass", L.filter((s) => s.status === "idle" && s.goal).length, waitingJob ? `${waitingJob} waiting on a job` : "the supervisor wakes these"],
+      ["Need you", "hand", ny.length, ny.length ? "blocked or at a permission prompt" : "nothing is waiting on you"],
+      ["Nudges · 24 h", "zap", st.stats.nudges_24h, `${st.stats.wakes_24h} wake-ups from idle`],
+      ["Messages · 24 h", "messages-square", st.stats.messages_24h, `${st.messages.filter((m) => !m.delivered_at).length} not delivered yet`],
+      ["Goals done · 7 d", "circle-check", st.stats.goals_done_7d, `${activeGoals.length} active`],
+    ];
+    $("#stats").innerHTML = S.map(([k, ic, v, s]) => `<div class="stat"><div class="k">${icon(ic, "sm")}${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+
+    const pass = (f, s) => (f[0] === "needs-you" ? ny.includes(s) : f[3](s));
+    $("#chips").innerHTML = FILTERS.map((f) => `<button class="fchip" data-f="${f[0]}" aria-pressed="${filter === f[0]}">${f[2] ? `<span class="d ${f[2]}"></span>` : ""}${f[1]}<span class="n">${st.sessions.filter((s) => pass(f, s)).length}</span></button>`).join("");
+    const F = FILTERS.find((f) => f[0] === filter) || FILTERS[0];
+    const rows = st.sessions.filter((s) => pass(F, s)).filter((s) => !q || (s.name + " " + s.cwd + " " + ((s.goal || s.last_goal || {}).text || "")).toLowerCase().includes(q));
+    $("#totals").innerHTML = `<b>${rows.length}</b> of ${st.sessions.length} sessions`;
+    $("#rows").innerHTML = rows.map((s) => `
+      <tr data-href="session.html?id=${s.id}">
+        <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><a class="t link-plain" href="session.html?id=${s.id}">${esc(s.name)}</a><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>
+        <td>${sessionPill(s)}<span class="when">${hostChip(s.host)}</span></td>
+        <td>${goalCell(s)}</td>
+        <td class="r num">${s.unread ? `<span class="pill run no-dot" title="Delivered at its next tool call, or by waking it">${s.unread}</span>` : '<span class="muted">0</span>'}</td>
+        <td><span title="${esc(s.last_seen)}">${rel(s.status === "idle" && s.idle_since ? s.idle_since : s.last_seen)}</span>${s.status === "idle" ? '<span class="s">idle since</span>' : ""}</td>
+        <td class="acts"><div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Actions">${icon("ellipsis")}</button>${sessionMenu(s)}</div></td>
+      </tr>`).join("") || `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("bot")}</div><h3>${st.sessions.length ? "No session matches" : "No sessions yet"}</h3><p>${st.sessions.length ? "Clear the search or pick another filter." : "Start <code>claude</code> in any folder. It shows up here as soon as its first hook fires."}</p></div></td></tr>`;
+  });
+
+  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; history.replaceState(null, "", "#" + filter); document.dispatchEvent(new CustomEvent("aa-changed")); });
+  window.addEventListener("hashchange", () => { filter = (location.hash || "").slice(1) || "live"; document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#rows").addEventListener("click", (e) => { if (e.target.closest("button, a, .menu")) return; const tr = e.target.closest("tr[data-href]"); if (tr) location.href = tr.dataset.href; });
+  $("#bc").addEventListener("click", () => sendDialog());
+})();
+</script>
+</body>
+</html>

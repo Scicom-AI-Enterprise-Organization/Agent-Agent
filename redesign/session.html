@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" data-active="sessions"></aside>
+  <div class="main">
+    <header id="topbar" data-crumbs='[{"label":"Sessions"},{"label":"…"}]'></header>
+    <main class="page" id="root"></main>
+  </div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/shell.js"></script>
+<script>
+(function () {
+  const { $, esc, icon, rel, clock, home, short, sessionPill, goalPill, hostChip, sessionMenu, resumeCmd, EVENT } = UI;
+  const want = new URLSearchParams(location.search).get("id");
+
+  function goalCard(s, history) {
+    const g = s.goal || s.last_goal;
+    if (!g || g.status === "replaced") {
+      return `<div class="card"><div class="card-head"><div><h2>${icon("target")}Goal</h2><p>Without a goal the supervisor leaves this session alone when it stops.</p></div></div>
+        <div class="card-body"><div class="empty"><div class="ic">${icon("target")}</div><h3>No goal</h3><p>Give it a finish line and it is kept working until it gets there. You can also type <code>goal: …</code> in the session itself.</p><button class="btn primary" data-act="goal" data-id="${s.id}" style="margin-top:8px">${icon("plus")}Set a goal</button></div></div></div>`;
+    }
+    const active = !!s.goal;
+    const pct = Math.min(100, Math.round((g.nudges / Math.max(1, g.max_nudges)) * 100));
+    const notes = (g.note || "").split("\n").filter(Boolean);
+    const state = {
+      done: ["good", "circle-check", "Finished."], blocked: ["warn", "hand", "Paused: it needs you. Reply in the session (or send a message) and the goal picks up again."],
+      stalled: ["bad", "triangle-alert", "Stopped pushing. Type in the session to re-arm it, or set the goal again."], cancelled: ["", "x", "Dropped."],
+    }[g.status];
+    return `<div class="card">
+      <div class="card-head"><div><h2>${icon("target")}Goal ${goalPill(g)}</h2><p>${active ? "Each time the session stops, a small model reads its last message against this goal and decides: done, keep going, waiting on a job, or needs you." : `Last goal · ${rel(g.updated_at)}`}</p></div>
+        <div class="row">${active ? `<button class="btn sm" data-act="done" data-id="${s.id}">${icon("circle-check")}Mark done</button>` : ""}<button class="btn sm" data-act="goal" data-id="${s.id}">${icon(active ? "pencil" : "plus")}${active ? "Change" : "New goal"}</button></div></div>
+      <div class="card-body">
+        <div class="goal-text">${esc(g.text)}</div>
+        ${!active && state ? `<div class="notice ${state[0]}" style="margin-top:14px">${icon(state[1])}<div>${state[2]}</div></div>` : ""}
+        ${active ? `<div class="goal-meter"><span class="meter"><i style="width:${pct}%;background:var(--${pct > 80 ? "bad" : pct > 50 ? "warn" : "run"})"></i></span><span><b class="num" style="color:var(--text)">${g.nudges}</b> of ${g.max_nudges} nudges used</span>${g.recheck_at ? `<span class="chip">${icon("hourglass")}next check ${rel(g.recheck_at)}</span>` : ""}</div>` : ""}
+        ${notes.length ? `<div class="notes">${notes.map((n) => { const m = n.match(/^(\d\d-\d\d \d\d:\d\d) (.*)$/); return `<div class="n"><time>${m ? m[1] : ""}</time><span>${esc(m ? m[2] : n)}</span></div>`; }).join("")}</div>` : ""}
+      </div>
+      ${history.length ? `<div class="card-foot">${icon("history", "sm")}<span>${history.length} earlier goal${history.length > 1 ? "s" : ""}: ${history.slice(0, 3).map((h) => `${esc(h.text.slice(0, 46))}${h.text.length > 46 ? "…" : ""} <b style="color:var(--text-2)">${h.status}</b>`).join(" · ")}</span><a class="link" href="goals.html?q=${encodeURIComponent(s.name)}" style="margin-left:auto">All goals</a></div>` : ""}
+    </div>`;
+  }
+
+  UI.page((st) => {
+    const s = st.sessions.find((x) => x.id === want) || st.sessions.find((x) => x.name === want);
+    const root = $("#root");
+    if (!s) {
+      root.innerHTML = `<div class="empty"><div class="ic">${icon("bot")}</div><h3>Session not found</h3><p>It may have been cleaned up. <a class="link" href="index.html">Back to sessions</a></p></div>`;
+      return;
+    }
+    document.title = `${s.name} — Agent-Agent`;
+    const tb = $("#topbar"); const crumbs = JSON.stringify([{ label: "Sessions" }, { label: s.name }]);
+    if (tb.dataset.crumbs !== crumbs) { tb.dataset.crumbs = crumbs; $(".crumbs .here", tb).textContent = s.name; }
+
+    const alive = s.status !== "dead" && s.status !== "ended";
+    const cur = s.goal || s.last_goal;
+    const history = st.goals.filter((g) => g.session_id === s.id && (!cur || g.id !== cur.id));
+    const events = st.events.filter((e) => e.session_id === s.id).slice(0, 60);
+    const msgs = st.messages.filter((m) => m.to_id === s.id || m.from_id === s.id);
+
+    root.innerHTML = `
+      <div class="page-head">
+        <div class="who">
+          <span class="glyph lg ${s.status}">${icon("bot")}</span>
+          <div>
+            <div class="page-title"><h1>${esc(s.name)}</h1>${sessionPill(s)}${s.unread ? `<span class="pill run no-dot">${s.unread} unread</span>` : ""}</div>
+            <div class="facts"><span class="mono" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span>${s.host ? `<span>${hostChip(s.host)}</span>` : ""}<span>${s.status === "idle" && s.idle_since ? `idle since <b>${rel(s.idle_since)}</b>` : `last activity <b>${rel(s.last_seen)}</b>`}</span></div>
+          </div>
+        </div>
+        <div class="actions row">
+          <button class="btn" data-act="send" data-id="${s.id}">${icon("send")}Send a message</button>
+          ${alive ? `<button class="btn" data-act="wake" data-id="${s.id}" title="Type a continue prompt into its terminal now">${icon("zap")}Nudge now</button>` : `<button class="btn primary" data-act="resume" data-id="${s.id}">${icon("play")}Reopen</button>`}
+          <div class="pop-anchor" style="position:relative"><button class="btn icon-only" data-menu-toggle aria-label="More">${icon("ellipsis")}</button>${sessionMenu(s)}</div>
+        </div>
+      </div>
+      ${s.status === "waiting" ? `<div class="notice warn" style="margin-top:16px">${icon("hand")}<div><strong>Waiting at a permission prompt.</strong> The supervisor never answers these for you. Approve or deny it in the session's terminal.</div></div>` : ""}
+      ${s.status === "dead" ? `<div class="notice bad" style="margin-top:16px">${icon("power")}<div><strong>The Claude process is gone.</strong> Its goal and unread messages are kept. Reopen it and it picks both up.</div></div>` : ""}
+
+      <div class="cols">
+        <div class="stack">
+          ${goalCard(s, history)}
+          <div class="card">
+            <div class="card-head"><div><h2>${icon("activity")}Timeline</h2><p>What the supervisor saw and did for this session, newest first.</p></div><a class="btn sm ghost" href="activity.html?q=${encodeURIComponent(s.name)}">All activity</a></div>
+            <div class="tl">${events.map((e) => { const [ic, tone] = EVENT[e.kind] || ["circle-dot", ""]; return `<div class="ev"><span class="ic ${tone}">${icon(ic)}</span><div><span class="k">${esc(e.kind.replace(/_/g, " "))}</span> <span class="d">${esc(e.detail)}</span></div><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`; }).join("") || '<div class="card-empty">Nothing yet.</div>'}</div>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="card">
+            <div class="card-head"><div><h2>${icon("messages-square")}Messages</h2><p>Relayed to and from this session.</p></div><button class="btn sm" data-act="send" data-id="${s.id}">${icon("plus")}New</button></div>
+            <div class="thread">${msgs.map((m) => { const out = m.from_id === s.id; const other = out ? m.to : m.from; return `<div class="msg ${out ? "out" : "in"}"><div class="hd">${out ? `to <span class="tag">${esc(other)}</span>` : `from <span class="tag ${other === "user" ? "you" : ""}">${other === "user" ? "you" : esc(other)}</span>`}<span class="sp"></span>${out ? "" : m.delivered_at ? `<span title="Read ${esc(clock(m.delivered_at))}">${icon("check", "sm")}</span>` : '<span class="pill warn">not read yet</span>'}<span>${rel(m.created_at)}</span></div><div class="bd">${esc(m.body)}</div></div>`; }).join("") || '<div class="card-empty">No messages. Other sessions reach this one with the <code>send</code> tool, by its name.</div>'}</div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>${icon("info")}Details</h2></div></div>
+            <div class="card-body"><dl class="kv one">
+              <div><dt>Session ID</dt><dd><button class="link mono" data-copy="${esc(s.id)}" data-copy-label="Session ID copied" style="border:0;background:none;padding:0;font-size:12.5px">${esc(short(s.id))}…</button></dd></div>
+              <div><dt>Folder</dt><dd>${esc(home(s.cwd))}</dd></div>
+              <div><dt>Permission mode</dt><dd>${esc(s.mode || "default")}</dd></div>
+              <div><dt>Process</dt><dd>${s.pid ? "pid " + s.pid : "—"}</dd></div>
+              <div><dt>Runs in</dt><dd>${esc(({ vscode: "VS Code terminal", terminal: "Terminal.app", iterm: "iTerm", tmux: "tmux" })[s.host] || "—")}</dd></div>
+              <div><dt>Wake-ups in a row</dt><dd>${s.wakes} of ${esc(st.settings.AA_MAX_WAKES || "12")}</dd></div>
+              <div><dt>After a restart</dt><dd>${st.settings.AA_RESTORE === "0" ? "not reopened" : "reopened in " + (st.settings.AA_TARGET === "terminal" ? "Terminal" : "VS Code")}</dd></div>
+            </dl>
+            <button class="btn sm" data-copy="${esc(resumeCmd(s))}" data-copy-label="Resume command copied" style="margin-top:12px">${icon("terminal")}Copy resume command</button></div>
+          </div>
+        </div>
+      </div>`;
+  });
+})();
+</script>
+</body>
+</html>

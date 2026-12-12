@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" data-active="activity"></aside>
+  <div class="main">
+    <header id="topbar" data-crumbs='[{"label":"Supervise"},{"label":"Activity"}]'></header>
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <div class="page-title"><h1>Activity</h1></div>
+          <div class="facts" id="facts"></div>
+        </div>
+      </div>
+      <div class="toolbar" style="margin-top:20px">
+        <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search session, event or detail"></label>
+        <div class="row wrap" id="chips"></div>
+        <span class="totals" id="totals"></span>
+      </div>
+      <div class="card"><div class="tl" id="tl"></div></div>
+    </main>
+  </div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/shell.js"></script>
+<script>
+(function () {
+  const { $, esc, icon, rel, clock, EVENT } = UI;
+  let filter = "all", q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
+  $("#q").value = q;
+  const GROUPS = { all: null, nudges: ["nudge", "wake", "wake_failed", "verdict"], goals: ["goal_set", "goal_done", "goal_blocked", "goal_stalled", "goal_cancelled", "goal_reopened", "progress"], messages: ["message", "delivered"], lifecycle: ["start", "end", "dead", "restored", "revived", "resumed", "renamed", "stop_failure", "judge_error"] };
+  const LABEL = { all: "All", nudges: "Nudges & verdicts", goals: "Goals", messages: "Messages", lifecycle: "Restarts & lifecycle" };
+  UI.page((st) => {
+    const E = st.events;
+    const inG = (k, e) => !GROUPS[k] || GROUPS[k].includes(e.kind);
+    $("#facts").innerHTML = `<span><b>${st.stats.nudges_24h}</b> nudges · 24 h</span><span><b>${st.stats.wakes_24h}</b> wake-ups · 24 h</span><span>showing the latest <b>${E.length}</b> events</span>`;
+    $("#chips").innerHTML = Object.keys(GROUPS).map((k) => `<button class="fchip" data-f="${k}" aria-pressed="${filter === k}">${LABEL[k]}<span class="n">${E.filter((e) => inG(k, e)).length}</span></button>`).join("");
+    const rows = E.filter((e) => inG(filter, e)).filter((e) => !q || (e.session + " " + e.kind + " " + e.detail).toLowerCase().includes(q));
+    $("#totals").innerHTML = `<b>${rows.length}</b> events`;
+    $("#tl").innerHTML = rows.map((e) => { const [ic, tone] = EVENT[e.kind] || ["circle-dot", ""]; return `<div class="ev"><span class="ic ${tone}">${icon(ic)}</span><div><a class="tag" href="session.html?id=${e.session_id}">${esc(e.session || "—")}</a> <span class="k">${esc(e.kind.replace(/_/g, " "))}</span> <span class="d">${esc(e.detail)}</span></div><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`; }).join("")
+      || `<div class="empty" style="border:0"><div class="ic">${icon("activity")}</div><h3>Nothing here</h3><p>Events appear as sessions start, stop, get nudged and exchange messages.</p></div>`;
+  });
+  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; document.dispatchEvent(new CustomEvent("aa-changed")); });
+})();
+</script>
+</body>
+</html>

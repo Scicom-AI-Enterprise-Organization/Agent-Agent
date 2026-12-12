@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Messages — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" data-active="messages"></aside>
+  <div class="main">
+    <header id="topbar" data-crumbs='[{"label":"Supervise"},{"label":"Messages"}]'></header>
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <div class="page-title"><h1>Messages between sessions</h1></div>
+          <div class="facts" id="facts"></div>
+        </div>
+        <div class="actions"><button class="btn primary" id="new"><i data-icon="send"></i>Send a message</button></div>
+      </div>
+      <div class="toolbar" style="margin-top:20px">
+        <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search text or session"></label>
+        <div class="row wrap" id="chips"></div>
+        <span class="totals" id="totals"></span>
+      </div>
+      <div class="card"><div class="thread" id="feed"></div></div>
+      <p class="hint" style="margin-top:12px">Sessions talk through the supervisor with the <code>send</code> tool. A message is injected into the recipient after its next tool call, when it stops, or by waking it if it is idle.</p>
+    </main>
+  </div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/shell.js"></script>
+<script>
+(function () {
+  const { $, esc, icon, rel, clock, sendDialog } = UI;
+  let filter = "all", q = "";
+  const FILTERS = [["all", "All"], ["pending", "Not read yet"], ["you", "From you"], ["agents", "Between sessions"]];
+  const pass = { all: () => true, pending: (m) => !m.delivered_at, you: (m) => m.from === "user", agents: (m) => m.from !== "user" };
+  const who = (name, id) => name === "user" ? '<span class="tag you">you</span>' : `<a class="tag" href="session.html?id=${id}">${esc(name)}</a>`;
+  UI.page((st) => {
+    const M = st.messages;
+    $("#facts").innerHTML = `<span><b>${st.stats.messages_24h}</b> in the last 24 h</span><span><b>${M.filter(pass.pending).length}</b> not read yet</span>`;
+    $("#chips").innerHTML = FILTERS.map((f) => `<button class="fchip" data-f="${f[0]}" aria-pressed="${filter === f[0]}">${f[1]}<span class="n">${M.filter(pass[f[0]]).length}</span></button>`).join("");
+    const rows = M.filter(pass[filter]).filter((m) => !q || (m.body + " " + m.from + " " + m.to).toLowerCase().includes(q));
+    $("#totals").innerHTML = `<b>${rows.length}</b> of ${M.length} messages`;
+    $("#feed").innerHTML = rows.map((m) => `<div class="msg"><div class="hd">${who(m.from, m.from_id)}<span class="arrow">${icon("arrow-right", "sm")}</span>${who(m.to, m.to_id)}<span class="sp"></span>${m.delivered_at ? `<span class="row" style="gap:5px" title="Read ${esc(clock(m.delivered_at))}">${icon("check", "sm")}read</span>` : '<span class="pill warn">not read yet</span>'}<span title="${esc(clock(m.created_at))}">${rel(m.created_at)}</span></div><div class="bd">${esc(m.body)}</div></div>`).join("")
+      || `<div class="empty" style="border:0"><div class="ic">${icon("messages-square")}</div><h3>${M.length ? "No message matches" : "No messages yet"}</h3><p>${M.length ? "Clear the search or pick another filter." : "Ask one session to tell another something, or send one yourself."}</p></div>`;
+  });
+  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#new").addEventListener("click", () => sendDialog());
+})();
+</script>
+</body>
+</html>

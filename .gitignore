@@ -1,2 +1,4 @@
-__pycache__
+/agent-agent
+/dist/
 *.log
+.DS_Store

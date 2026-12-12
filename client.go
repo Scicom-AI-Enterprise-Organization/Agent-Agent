@@ -1,0 +1,256 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func homeDir() (string, error) { return os.UserHomeDir() }
+
+func post(cfg Config, path string, body any, timeout time.Duration, out any) error {
+	b, _ := json.Marshal(body)
+	c := &http.Client{Timeout: timeout}
+	resp, err := c.Post("http://"+cfg.Addr+path, "application/json", bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		msg, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// ---------------- hook ----------------
+
+// runHook forwards a Claude Code hook event to the daemon and prints its answer.
+// It fails open: if the daemon is down, Claude carries on as if agent-agent wasn't there.
+func runHook(cfg Config) {
+	raw, _ := io.ReadAll(os.Stdin)
+	if os.Getenv("AA_DISABLE") != "" || len(raw) == 0 {
+		return
+	}
+	var probe struct {
+		Event string `json:"hook_event_name"`
+	}
+	_ = json.Unmarshal(raw, &probe)
+	timeout := 5 * time.Second
+	if probe.Event == "Stop" {
+		timeout = 110 * time.Second // the judge may take a while
+	}
+	pid := claudeAncestor(os.Getppid())
+	req := hookReq{Input: raw, PID: pid, Pane: os.Getenv("TMUX_PANE")}
+	if probe.Event == "SessionStart" && pid > 0 {
+		req.Host = hostApp(pid) // once per session is enough
+	}
+	var out map[string]any
+	if err := post(cfg, "/hook", req, timeout, &out); err != nil || len(out) == 0 {
+		return
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(out)
+}
+
+// ---------------- CLI ----------------
+
+func callOp(cfg Config, op string, args map[string]string) (string, error) {
+	var resp opResp
+	if err := post(cfg, "/op", opReq{Op: op, Args: args}, 30*time.Second, &resp); err != nil {
+		return "", fmt.Errorf("daemon not reachable at %s (%v). Is it running? `agent-agent status`", cfg.Addr, err)
+	}
+	if !resp.OK {
+		return "", errors.New(resp.Text)
+	}
+	return resp.Text, nil
+}
+
+func runCLI(cfg Config, cmd string, args []string) error {
+	var out string
+	var err error
+	switch cmd {
+	case "status":
+		c := &http.Client{Timeout: 3 * time.Second}
+		resp, err := c.Get("http://" + cfg.Addr + "/health")
+		if err != nil {
+			return fmt.Errorf("daemon is down (%v). Start it with `agent-agent install` or `agent-agent serve`", err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		fmt.Printf("%s (%s) %s", cfg.Addr, resp.Status, b)
+		return nil
+	case "ls":
+		all := len(args) > 0 && (args[0] == "-a" || args[0] == "--all")
+		out, err = callOp(cfg, "sessions", map[string]string{"all": strconv.FormatBool(all)})
+	case "goal":
+		if len(args) < 2 {
+			return errors.New("usage: agent-agent goal <session> <text> | --done | --cancel")
+		}
+		switch args[1] {
+		case "--done":
+			out, err = callOp(cfg, "goal_done", map[string]string{"session": args[0], "evidence": "marked done by user"})
+		case "--cancel":
+			out, err = callOp(cfg, "goal_cancel", map[string]string{"session": args[0], "reason": "cancelled by user"})
+		default:
+			out, err = callOp(cfg, "goal_set", map[string]string{"session": args[0], "goal": strings.Join(args[1:], " ")})
+		}
+	case "send":
+		if len(args) < 2 {
+			return errors.New("usage: agent-agent send <session|all> <text>")
+		}
+		out, err = callOp(cfg, "send", map[string]string{"to": args[0], "message": strings.Join(args[1:], " ")})
+	case "wake":
+		if len(args) < 1 {
+			return errors.New("usage: agent-agent wake <session> [text]")
+		}
+		out, err = callOp(cfg, "wake", map[string]string{"to": args[0], "text": strings.Join(args[1:], " ")})
+	case "resume":
+		if len(args) < 1 {
+			return errors.New("usage: agent-agent resume <session>")
+		}
+		out, err = callOp(cfg, "resume", map[string]string{"session": args[0]})
+	case "log":
+		fs := flag.NewFlagSet("log", flag.ContinueOnError)
+		n := fs.Int("n", 40, "number of events")
+		var sess string
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			sess, args = args[0], args[1:]
+		}
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		out, err = callOp(cfg, "log", map[string]string{"session": sess, "n": strconv.Itoa(*n)})
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Println(strings.TrimRight(out, "\n"))
+	return nil
+}
+
+// ---------------- MCP (stdio) ----------------
+
+type tool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+func schemaOf(required []string, props map[string]string) map[string]any {
+	p := map[string]any{}
+	for k, d := range props {
+		p[k] = map[string]any{"type": "string", "description": d}
+	}
+	if required == nil {
+		required = []string{}
+	}
+	return map[string]any{"type": "object", "properties": p, "required": required}
+}
+
+var mcpTools = []tool{
+	{"whoami", "Show this session's agent-agent name, its active goal with progress notes, and unread message count.",
+		schemaOf(nil, nil)},
+	{"sessions", "List the Claude Code sessions agent-agent knows about: name, status (busy/idle/waiting), goal, folder. Use the names with send.",
+		schemaOf(nil, map[string]string{"all": "\"true\" to include ended sessions"})},
+	{"send", "Send a message to another Claude Code session (by name from `sessions`, or \"all\" to broadcast). agent-agent delivers it into that session's context; if it's idle it is woken up. Use it to hand off work, share findings, ask another session a question, or report back.",
+		schemaOf([]string{"to", "message"}, map[string]string{"to": "recipient session name, id prefix, or \"all\"", "message": "the message: make it self-contained"})},
+	{"inbox", "Fetch unread messages sent to this session (they're also delivered automatically).",
+		schemaOf(nil, nil)},
+	{"goal_set", "Set this session's goal. agent-agent then keeps this session working until the goal is done: when you stop early it sends you back to work. Write a goal with a clear, checkable finish line.",
+		schemaOf([]string{"goal"}, map[string]string{"goal": "what done looks like, checkable", "max_nudges": "optional cap on how many times agent-agent pushes you to continue"})},
+	{"goal_progress", "Record a milestone or progress note on the active goal (kept across restarts and context compaction).",
+		schemaOf([]string{"note"}, map[string]string{"note": "what was done / what's next"})},
+	{"goal_done", "Mark the active goal complete. Only when it is fully done and verified.",
+		schemaOf([]string{"evidence"}, map[string]string{"evidence": "how you verified it (tests run, output, links)"})},
+	{"goal_blocked", "Pause the goal because you need something only the human can give (a decision, credential, access, approval for something risky). The human is notified; the goal resumes when they reply.",
+		schemaOf([]string{"reason"}, map[string]string{"reason": "the exact question or what you need from the human"})},
+	{"rename", "Rename this session (one word) so other sessions can address it by a meaningful name.",
+		schemaOf([]string{"name"}, map[string]string{"name": "new name, one word"})},
+}
+
+type rpcMsg struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+func runMCP(cfg Config) error {
+	pid := claudeAncestor(os.Getppid())
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 1<<20), 32<<20)
+	enc := json.NewEncoder(os.Stdout)
+	reply := func(id json.RawMessage, result any) {
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	}
+	fail := func(id json.RawMessage, code int, msg string) {
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": msg}})
+	}
+	for in.Scan() {
+		var m rpcMsg
+		if err := json.Unmarshal(in.Bytes(), &m); err != nil {
+			continue
+		}
+		if len(m.ID) == 0 { // notification
+			continue
+		}
+		switch m.Method {
+		case "initialize":
+			var p struct {
+				ProtocolVersion string `json:"protocolVersion"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			if p.ProtocolVersion == "" {
+				p.ProtocolVersion = "2025-06-18"
+			}
+			reply(m.ID, map[string]any{
+				"protocolVersion": p.ProtocolVersion,
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]any{"name": "agent-agent", "version": version},
+				"instructions": "agent-agent supervises Claude Code sessions: it relays messages between sessions " +
+					"(send/inbox/sessions) and keeps a session working until its goal is done (goal_* tools).",
+			})
+		case "ping":
+			reply(m.ID, map[string]any{})
+		case "tools/list":
+			reply(m.ID, map[string]any{"tools": mcpTools})
+		case "tools/call":
+			var p struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			args := map[string]string{}
+			for k, v := range p.Arguments {
+				switch t := v.(type) {
+				case string:
+					args[k] = t
+				default:
+					b, _ := json.Marshal(t)
+					args[k] = string(b)
+				}
+			}
+			var resp opResp
+			err := post(cfg, "/op", opReq{Op: p.Name, PID: pid, Args: args}, 30*time.Second, &resp)
+			if err != nil {
+				resp = opResp{OK: false, Text: "agent-agent daemon unreachable: " + err.Error()}
+			}
+			reply(m.ID, map[string]any{
+				"content": []map[string]any{{"type": "text", "text": resp.Text}},
+				"isError": !resp.OK,
+			})
+		default:
+			fail(m.ID, -32601, "method not found: "+m.Method)
+		}
+	}
+	return in.Err()
+}

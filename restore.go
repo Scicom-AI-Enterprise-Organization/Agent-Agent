@@ -1,0 +1,413 @@
+package main
+
+// What used to be continue-claude-code (csr): reopen sessions after a reboot, pick up
+// claude processes the hooks never reported, and resume sessions that died on a network error.
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	goneGrace    = 5 * time.Minute  // process missing this long (same boot) -> exited
+	restoreGrace = 15 * time.Minute // a restore that never reported back -> exited
+	maxResumes   = 5
+)
+
+var bootRe = regexp.MustCompile(`sec = (\d+)`)
+
+// bootTime is kern.boottime's seconds: a stable id for "this boot".
+func bootTime() int64 {
+	out, err := exec.Command("sysctl", "-n", "kern.boottime").Output()
+	if err != nil {
+		return 0
+	}
+	if m := bootRe.FindSubmatch(out); m != nil {
+		n, _ := strconv.ParseInt(string(m[1]), 10, 64)
+		return n
+	}
+	return 0
+}
+
+func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// sessionRunning: is some claude process already running this session id?
+func sessionRunning(id string) bool {
+	return exec.Command("pgrep", "-f", "--", "--resume "+id).Run() == nil
+}
+
+func apiUp() bool {
+	c := &http.Client{Timeout: 4 * time.Second}
+	resp, err := c.Get("https://api.anthropic.com")
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return true
+}
+
+// lifecycle is the part of the sweep that decides alive / gone / restore. It returns the
+// sessions that are alive right now (the only ones the rest of the sweep may type into).
+func (s *Server) lifecycle(ctx context.Context, list []*Session) []*Session {
+	st, cfg, now, boot := s.st, s.c(), time.Now(), bootTime()
+	var alive, restore []*Session
+	for _, sess := range list {
+		if sess.PID > 0 && claudeAlive(sess.PID) {
+			if sess.Boot != boot || sess.GoneSince != nil || sess.Status == "restoring" {
+				expr := "status"
+				if sess.Status == "restoring" {
+					expr = "'idle'"
+				}
+				_ = st.Exec(ctx, `UPDATE sessions SET boot=$2, gone_since=NULL, status=`+expr+` WHERE id=$1`, sess.ID, boot)
+			}
+			alive = append(alive, sess)
+			continue
+		}
+		switch {
+		case sess.Status == "restoring":
+			if sess.GoneSince != nil && now.Sub(*sess.GoneSince) > restoreGrace {
+				_ = st.SetStatus(ctx, sess.ID, "dead")
+				st.Event(ctx, sess.ID, "dead", "restore never reported back")
+			}
+		case sess.Boot != 0 && boot != 0 && sess.Boot != boot:
+			// it was open when the machine went down
+			if cfg.Restore && !sessionRunning(sess.ID) {
+				restore = append(restore, sess)
+			} else {
+				_ = st.SetStatus(ctx, sess.ID, "dead")
+				st.Event(ctx, sess.ID, "dead", "not reopened after restart")
+			}
+		case sess.GoneSince == nil:
+			_ = st.Exec(ctx, `UPDATE sessions SET gone_since=now() WHERE id=$1`, sess.ID)
+		case now.Sub(*sess.GoneSince) > goneGrace:
+			_ = st.SetStatus(ctx, sess.ID, "dead")
+			st.Event(ctx, sess.ID, "dead", fmt.Sprintf("pid %d gone", sess.PID))
+		}
+	}
+	if len(restore) > 0 && s.busy.TryLock() {
+		// mark first so the next sweep doesn't queue them again
+		for _, sess := range restore {
+			_ = st.Exec(ctx, `UPDATE sessions SET status='restoring', boot=$2, gone_since=now() WHERE id=$1`, sess.ID, boot)
+		}
+		go func() {
+			defer s.busy.Unlock()
+			s.restoreAll(context.Background(), restore)
+		}()
+	}
+	return alive
+}
+
+func (s *Server) restoreAll(ctx context.Context, list []*Session) {
+	cfg := s.c()
+	for i := 0; i < 24 && !apiUp(); i++ { // wait up to ~2 min for the network
+		time.Sleep(5 * time.Second)
+	}
+	if cfg.Target != "vscode" {
+		_ = exec.Command("open", "-a", "Terminal").Run()
+		time.Sleep(2 * time.Second)
+	}
+	for _, sess := range list {
+		if err := s.reopen(ctx, sess, sess.Status == "busy", "after restart"); err != nil {
+			log.Printf("restore %s: %v", sess.Name, err)
+			s.st.Event(ctx, sess.ID, "restore_failed", err.Error())
+		}
+		time.Sleep(time.Second)
+	}
+	if cfg.Target == "vscode" {
+		args := []string{"-a", "Visual Studio Code"}
+		if cfg.Workspace != "" {
+			args = append(args, cfg.Workspace)
+		}
+		_ = exec.Command("open", args...).Run()
+	}
+}
+
+// reopen starts `claude --resume` for a session in the configured place (VS Code or Terminal).
+func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why string) error {
+	cfg := s.c()
+	if sessionRunning(sess.ID) || (sess.PID > 0 && claudeAlive(sess.PID)) {
+		return fmt.Errorf("already running")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		self = "agent-agent"
+	}
+	args := []string{"--resume", sess.ID}
+	switch sess.Mode {
+	case "acceptEdits", "auto", "bypassPermissions", "dontAsk", "plan":
+		args = append(args, "--permission-mode", sess.Mode)
+	}
+	if wasBusy {
+		args = append(args, "The laptop restarted while you were working on this. Continue where you left off.")
+	}
+	runDir := filepath.Join(cfg.Home, "run")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return err
+	}
+	launcher := filepath.Join(runDir, sess.ID+".sh")
+	var b strings.Builder
+	b.WriteString("#!/bin/bash -l\n")
+	fmt.Fprintf(&b, "cd %s || cd ~\n", shq(sess.Cwd))
+	fmt.Fprintf(&b, "rm -f %s\n", shq(launcher))
+	// last check at launch time: never open a second copy of a running session
+	fmt.Fprintf(&b, "if %s live %s; then echo 'session %s is already running, not reopening'; exit 0; fi\n", shq(self), shq(sess.ID), sess.ID)
+	b.WriteString("exec claude")
+	for _, a := range args {
+		b.WriteString(" " + shq(a))
+	}
+	b.WriteString("\n")
+	if err := os.WriteFile(launcher, []byte(b.String()), 0o755); err != nil {
+		return err
+	}
+	_ = s.st.Exec(ctx, `UPDATE sessions SET status='restoring', boot=$2, gone_since=now() WHERE id=$1`, sess.ID, bootTime())
+	where := "Terminal"
+	if cfg.Target == "vscode" {
+		where = "VS Code"
+		dir := filepath.Join(cfg.Home, "pending")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		job, _ := json.Marshal(map[string]any{"sid": sess.ID, "cwd": sess.Cwd, "launcher": launcher,
+			"busy": wasBusy, "name": "claude: " + filepath.Base(sess.Cwd)})
+		tmp := filepath.Join(dir, "."+sess.ID+".tmp")
+		if err := os.WriteFile(tmp, job, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, filepath.Join(dir, sess.ID+".json")); err != nil {
+			return err
+		}
+	} else {
+		script := fmt.Sprintf(`tell application "Terminal" to do script %s`, asQuote(shq(launcher)))
+		if out, err := exec.Command("osascript", "-e", script).CombinedOutput(); err != nil {
+			return fmt.Errorf("Terminal: %v %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	detail := why + ", in " + where
+	if wasBusy {
+		detail += " (was busy)"
+	}
+	s.st.Event(ctx, sess.ID, "restored", detail)
+	return nil
+}
+
+// ---- scan: claude processes the hooks never reported (started before install) ----
+
+var (
+	resumeRe = regexp.MustCompile(`--resume[= ]([0-9a-f]{8}-[0-9a-f-]{27})`)
+	modeRe   = regexp.MustCompile(`--permission-mode[= ]([A-Za-z]+)`)
+	nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
+)
+
+func (s *Server) scan(ctx context.Context) {
+	out, err := exec.Command("pgrep", "-x", "claude").Output()
+	if err != nil {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	for _, f := range strings.Fields(string(out)) {
+		pid, _ := strconv.Atoi(f)
+		if pid <= 1 {
+			continue
+		}
+		if known, _ := s.st.SessionByPID(ctx, pid); known != nil {
+			continue
+		}
+		args := psArgs(pid)
+		if strings.Contains(args, " -p") || strings.Contains(args, "--print") || strings.Contains(args, " mcp") {
+			continue // headless helpers (our own judge included), not sessions
+		}
+		cwdOut, _ := exec.Command("lsof", "-a", "-p", f, "-d", "cwd", "-Fn").Output()
+		cwd := ""
+		for _, l := range strings.Split(string(cwdOut), "\n") {
+			if strings.HasPrefix(l, "n") {
+				cwd = l[1:]
+			}
+		}
+		if cwd == "" {
+			continue
+		}
+		pdir := filepath.Join(home, ".claude", "projects", nonAlnum.ReplaceAllString(cwd, "-"))
+		id := ""
+		if m := resumeRe.FindStringSubmatch(args); m != nil {
+			id = m[1]
+		} else {
+			id = s.newestTranscript(ctx, pdir, procStart(pid))
+		}
+		if id == "" {
+			continue
+		}
+		if old, _ := s.st.Session(ctx, id); old != nil && old.PID > 0 && old.PID != pid && claudeAlive(old.PID) {
+			continue // that session already belongs to another live process
+		}
+		mode := ""
+		if strings.Contains(args, "--dangerously-skip-permissions") {
+			mode = "bypassPermissions"
+		}
+		if m := modeRe.FindStringSubmatch(args); m != nil {
+			mode = m[1]
+		}
+		sess, _, err := s.st.Touch(ctx, touch{ID: id, Cwd: cwd, Transcript: filepath.Join(pdir, id+".jsonl"),
+			Event: "scan", PID: pid, Mode: mode, Host: hostApp(pid), Boot: bootTime()})
+		if err == nil {
+			// no hook told us what it is doing: a transcript written in the last 2 minutes means mid-turn
+			if info, e := os.Stat(sess.Transcript); e == nil && time.Since(info.ModTime()) < 2*time.Minute {
+				_ = s.st.SetStatus(ctx, sess.ID, "busy")
+			}
+			s.st.Event(ctx, sess.ID, "start", fmt.Sprintf("found running (pid %d)", pid))
+		}
+	}
+}
+
+func procStart(pid int) time.Time {
+	out, _ := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	t, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(strings.Fields(string(out)), " "), time.Local)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// newestTranscript: the newest transcript in a project folder written since the process
+// started and not already tracked.
+func (s *Server) newestTranscript(ctx context.Context, pdir string, since time.Time) string {
+	entries, err := os.ReadDir(pdir)
+	if err != nil || since.IsZero() {
+		return ""
+	}
+	best, bestT := "", since
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.ModTime().Before(bestT) {
+			continue
+		}
+		id := strings.TrimSuffix(e.Name(), ".jsonl")
+		if known, _ := s.st.Session(ctx, id); known != nil && known.Status != "dead" && known.Status != "ended" {
+			continue
+		}
+		best, bestT = id, info.ModTime()
+	}
+	return best
+}
+
+// ---- auto-resume after a network error ----
+
+type lastEntry struct {
+	Type     string `json:"type"`
+	IsAPIErr bool   `json:"isApiErrorMessage"`
+	Error    string `json:"error"`
+	APIError string `json:"apiError"`
+	Message  struct {
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+// lastTurn returns the newest user/assistant entry of a transcript.
+func lastTurn(path string) (lastEntry, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return lastEntry{}, false
+	}
+	defer f.Close()
+	const window = 512 << 10
+	if st, err := f.Stat(); err == nil && st.Size() > window {
+		_, _ = f.Seek(st.Size()-window, io.SeekStart)
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	var last lastEntry
+	found := false
+	for sc.Scan() {
+		var e lastEntry
+		if json.Unmarshal(sc.Bytes(), &e) == nil && (e.Type == "user" || e.Type == "assistant") {
+			last, found = e, true
+		}
+	}
+	return last, found
+}
+
+var netErrRe = regexp.MustCompile(`(?i)reach the API|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|socket|network|connection|timed out|fetch failed|overloaded|internal server`)
+
+// retryable: network / transient failures only. Auth, billing, rate limits and bad requests
+// are not worth typing "update" at.
+func retryable(e lastEntry) bool {
+	switch e.Error {
+	case "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required",
+		"billing_error", "rate_limit", "invalid_request", "model_not_found", "max_output_tokens", "cloud_credential_error":
+		return false
+	}
+	a := e.APIError
+	if a == "connection_failed" || strings.Contains(a, "timeout") || strings.Contains(a, "network") || strings.Contains(a, "connection") {
+		return true
+	}
+	if e.Error == "server_error" || e.Error == "overloaded" {
+		return true
+	}
+	return netErrRe.Match(e.Message.Content)
+}
+
+// autoResume types ResumeText into live sessions whose last transcript entry is a network
+// error, once the API is reachable again. Read from the transcript, because no Stop hook
+// fires for these errors.
+func (s *Server) autoResume(ctx context.Context, alive []*Session) {
+	cfg := s.c()
+	if !cfg.AutoResume {
+		return
+	}
+	now := time.Now()
+	up := 0 // 0 unknown, 1 up, 2 down
+	for _, sess := range alive {
+		if sess.Transcript == "" {
+			continue
+		}
+		last, ok := lastTurn(sess.Transcript)
+		if !ok || !last.IsAPIErr || !retryable(last) {
+			if sess.ResumeTries > 0 {
+				_ = s.st.Exec(ctx, `UPDATE sessions SET resume_tries=0, resume_at=NULL WHERE id=$1`, sess.ID)
+			}
+			continue
+		}
+		if info, err := os.Stat(sess.Transcript); err != nil || now.Sub(info.ModTime()) < 20*time.Second {
+			continue // let a blip settle
+		}
+		if sess.ResumeAt != nil && now.Sub(*sess.ResumeAt) < 90*time.Second {
+			continue // give the last attempt time to land
+		}
+		if sess.ResumeTries >= maxResumes {
+			if sess.ResumeTries == maxResumes {
+				_ = s.st.Exec(ctx, `UPDATE sessions SET resume_tries=resume_tries+1 WHERE id=$1`, sess.ID)
+				s.st.Event(ctx, sess.ID, "stop_failure", fmt.Sprintf("gave up resuming after %d attempts", maxResumes))
+			}
+			continue
+		}
+		if up == 0 {
+			up = 2
+			if apiUp() {
+				up = 1
+			}
+		}
+		if up != 1 {
+			return // still offline, try next sweep
+		}
+		_ = s.st.Exec(ctx, `UPDATE sessions SET resume_tries=resume_tries+1, resume_at=now(), last_wake=now() WHERE id=$1`, sess.ID)
+		if err := inject(sess, cfg.ResumeText); err != nil {
+			s.st.Event(ctx, sess.ID, "wake_failed", "resume: "+err.Error())
+			continue
+		}
+		s.st.Event(ctx, sess.ID, "resumed", fmt.Sprintf("API reachable again, typed %q (attempt %d)", cfg.ResumeText, sess.ResumeTries+1))
+	}
+}

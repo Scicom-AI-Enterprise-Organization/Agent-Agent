@@ -1,0 +1,191 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type procInfo struct {
+	PPID int
+	Comm string
+	Args string
+}
+
+func psInfo(pid int) (procInfo, bool) {
+	out, err := exec.Command("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return procInfo{}, false
+	}
+	f := strings.Fields(strings.TrimSpace(string(out)))
+	if len(f) < 2 {
+		return procInfo{}, false
+	}
+	ppid, _ := strconv.Atoi(f[0])
+	info := procInfo{PPID: ppid, Comm: strings.Join(f[1:], " ")}
+	return info, true
+}
+
+func psArgs(pid int) string {
+	out, _ := exec.Command("ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
+	return strings.TrimSpace(string(out))
+}
+
+func isClaudeProc(pid int, p procInfo) bool {
+	base := filepath.Base(p.Comm)
+	if base == "claude" {
+		return true
+	}
+	if base == "node" || base == "bun" {
+		a := psArgs(pid)
+		return strings.Contains(a, "claude-code") || strings.Contains(a, "/claude ")
+	}
+	return false
+}
+
+// claudeAncestor walks up from pid to the first claude process (the session's CLI).
+func claudeAncestor(pid int) int {
+	for i := 0; pid > 1 && i < 12; i++ {
+		p, ok := psInfo(pid)
+		if !ok {
+			return 0
+		}
+		if isClaudeProc(pid, p) {
+			return pid
+		}
+		pid = p.PPID
+	}
+	return 0
+}
+
+// claudeAlive: the pid exists and is still a claude process (guards against pid reuse).
+func claudeAlive(pid int) bool {
+	if pid <= 1 {
+		return false
+	}
+	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		return false
+	}
+	p, ok := psInfo(pid)
+	return ok && isClaudeProc(pid, p)
+}
+
+// hostApp finds what the claude process runs in: tmux, terminal (Terminal.app), iterm, vscode.
+func hostApp(pid int) string {
+	for i := 0; pid > 1 && i < 20; i++ {
+		p, ok := psInfo(pid)
+		if !ok {
+			return ""
+		}
+		c := p.Comm
+		switch {
+		case strings.Contains(c, "tmux"):
+			return "tmux"
+		case strings.Contains(c, "Terminal.app"):
+			return "terminal"
+		case strings.Contains(c, "iTerm"):
+			return "iterm"
+		case strings.Contains(c, "Visual Studio Code"), strings.Contains(c, "Code Helper"),
+			strings.Contains(c, "Cursor"):
+			return "vscode"
+		}
+		pid = p.PPID
+	}
+	return ""
+}
+
+func ttyOf(pid int) string {
+	out, _ := exec.Command("ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output()
+	t := strings.TrimSpace(string(out))
+	if t == "" || t == "??" {
+		return ""
+	}
+	return "/dev/" + t
+}
+
+func asQuote(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+}
+
+// inject types text + Return into the terminal that runs the session.
+// tmux and Terminal.app/iTerm are driven directly; VS Code goes through the
+// Agent-Agent VS Code extension's send queue (~/.agent-agent/send).
+func inject(s *Session, text string) error {
+	text = strings.ReplaceAll(text, "\n", " ")
+	if s.Pane != "" {
+		if err := exec.Command("tmux", "send-keys", "-t", s.Pane, "-l", text).Run(); err == nil {
+			time.Sleep(150 * time.Millisecond)
+			return exec.Command("tmux", "send-keys", "-t", s.Pane, "Enter").Run()
+		}
+	}
+	switch hostApp(s.PID) {
+	case "terminal":
+		tty := ttyOf(s.PID)
+		if tty == "" {
+			return errors.New("no tty")
+		}
+		script := fmt.Sprintf(`tell application "Terminal"
+  repeat with w in windows
+    repeat with t in tabs of w
+      if tty of t is %s then
+        do script %s in t
+        return "ok"
+      end if
+    end repeat
+  end repeat
+end tell`, asQuote(tty), asQuote(text))
+		out, err := exec.Command("osascript", "-e", script).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "ok") {
+			return fmt.Errorf("Terminal.app tab not found: %s %v", strings.TrimSpace(string(out)), err)
+		}
+		return nil
+	case "iterm":
+		tty := ttyOf(s.PID)
+		script := fmt.Sprintf(`tell application "iTerm2"
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with ss in sessions of t
+        if tty of ss is %s then
+          tell ss to write text %s
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end repeat
+end tell`, asQuote(tty), asQuote(text))
+		out, err := exec.Command("osascript", "-e", script).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "ok") {
+			return fmt.Errorf("iTerm session not found: %v", err)
+		}
+		return nil
+	case "vscode":
+		home, _ := os.UserHomeDir()
+		dir := filepath.Join(home, ".agent-agent", "send")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		b, _ := json.Marshal(map[string]any{"pid": s.PID, "text": text, "ts": time.Now().Unix()})
+		tmp := filepath.Join(dir, fmt.Sprintf(".%d.tmp", s.PID))
+		if err := os.WriteFile(tmp, b, 0o644); err != nil {
+			return err
+		}
+		return os.Rename(tmp, filepath.Join(dir, fmt.Sprintf("%d-%d.json", s.PID, time.Now().UnixNano())))
+	}
+	return errors.New("don't know how to type into this terminal (run claude in tmux, Terminal.app, iTerm or VS Code)")
+}
+
+func notify(title, msg string) {
+	if len(msg) > 200 {
+		msg = msg[:200] + "…"
+	}
+	go exec.Command("osascript", "-e",
+		fmt.Sprintf("display notification %s with title %s", asQuote(msg), asQuote(title))).Run()
+}

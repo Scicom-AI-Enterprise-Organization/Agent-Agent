@@ -1,0 +1,87 @@
+// agent-agent: an always-on supervisor for Claude Code sessions.
+//
+// It keeps sessions working until their goal is done (Stop hook + idle watchdog),
+// relays messages between sessions, and keeps all state in Postgres.
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+const version = "0.1.0"
+
+const usage = `agent-agent — keeps Claude Code sessions working until their goal is done,
+relays messages between them, and reopens them after a restart. State lives in Postgres.
+
+Daemon / plumbing:
+  agent-agent serve                    run the daemon (launchd runs this for you)
+  agent-agent hook                     Claude Code hook entrypoint (reads JSON on stdin)
+  agent-agent mcp                      MCP stdio server used inside each Claude session
+  agent-agent install [--vscode|--terminal] [--workspace x.code-workspace]
+                      [--dsn DSN] [--judge claude|none] [--caffeinate] [--no-menubar]
+  agent-agent uninstall
+
+Everyday:
+  agent-agent open                     open the dashboard in your browser
+  agent-agent ls [-a]                  sessions, status, goals, unread messages
+  agent-agent goal <session> <text>    give a session a goal (it is kept working until done)
+  agent-agent goal <session> --done|--cancel
+  agent-agent send <session|all> <text>  send a message to session(s) as "user"
+  agent-agent wake <session> [text]    type text into a session's terminal now
+  agent-agent resume <session>         reopen an exited session
+  agent-agent log [session] [-n N]     recent events
+  agent-agent status                   is the daemon up?
+
+<session> is a session name (see ls), an id prefix, or "all" for send.
+In a session you can also type "goal: <text>" to set its goal, "goal: off" to drop it.
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	cfg := loadConfig()
+	cmd, args := os.Args[1], os.Args[2:]
+	var err error
+	switch cmd {
+	case "serve":
+		err = runServe(cfg)
+	case "hook":
+		runHook(cfg) // never fails: hooks must not break Claude
+		return
+	case "mcp":
+		err = runMCP(cfg)
+	case "install":
+		err = runInstall(cfg, args)
+	case "uninstall":
+		err = runUninstall(cfg)
+	case "open":
+		err = openDashboard(cfg)
+	case "live": // used by restore launchers: exit 0 if the session is already running
+		if len(args) < 1 {
+			os.Exit(2)
+		}
+		if sessionRunning(args[0]) {
+			return
+		}
+		if _, e := callOp(cfg, "live", map[string]string{"session": args[0]}); e != nil {
+			os.Exit(1)
+		}
+		return
+	case "ls", "goal", "send", "wake", "resume", "log", "status":
+		err = runCLI(cfg, cmd, args)
+	case "version", "--version", "-v":
+		fmt.Println("agent-agent", version)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "agent-agent:", err)
+		os.Exit(1)
+	}
+}

@@ -1,0 +1,16 @@
+{
+  "name": "agent-agent",
+  "displayName": "Agent-Agent",
+  "description": "Lets the Agent-Agent supervisor reopen Claude Code sessions in integrated terminals and type into them.",
+  "version": "2.0.0",
+  "publisher": "scicom",
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "agentAgent.check", "title": "Agent-Agent: Open queued sessions now" },
+      { "command": "agentAgent.dashboard", "title": "Agent-Agent: Open dashboard" }
+    ]
+  }
+}

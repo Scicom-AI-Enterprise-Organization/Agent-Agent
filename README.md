@@ -1,49 +1,189 @@
 # Agent-Agent
 
-A web control panel + auto-babysitter for a fleet of **Claude Code** sessions running in **tmux**.
+One supervisor for every Claude Code session on your Mac. It is a single Go binary that runs in the background and does three things:
 
-> ⚠️ This server can launch shells and type into your agents. It binds to `127.0.0.1` only — keep it there.
+1. **Keeps a session working until its goal is done.** When a session with a goal stops early ("want me to continue?"), it is sent straight back to work with the reason and the next step.
+2. **Passes messages between sessions.** Any session can message another by name, or all of them. You can too.
+3. **Brings sessions back.** After a restart, every session that was open is reopened in the same folder and permission mode. A session that died on a network error is resumed once the API answers again.
 
-## What it does
+Everything it knows (sessions, goals, messages, history) is in **Postgres**, so the supervisor can be restarted at any time and carries on. launchd keeps it running.
 
-- **Discovers** every Claude Code session via `claude agents --json` (interactive + background) and joins each to its tmux pane (by TTY, cwd fallback).
-- **Shows** per-agent status, model, context/usage, git branch, permission mode, uptime, idle time, and a live view of the terminal.
-- **Type into any agent** from the web (tmux `send-keys`), **Nudge** (`update`), or **Esc** (interrupt).
-- **AI suggest / auto-babysit**: when an agent sits idle/stuck past a threshold, an AI responder (`claude -p`) reads its screen and types the right thing to move it forward — or `NOOP` and leaves it alone. Toggle per-agent.
-- **Launch** a new `claude --dangerously-skip-permissions` in *any directory*.
-- **Live terminal**: an SSE stream mirrors the pane (ANSI colours) into xterm.js in the browser.
+This repo replaces two earlier tools: the Python/tmux babysitter that used to live here, and [continue-claude-code](https://github.com/huseinzol05/continue-claude-code) (`csr`), whose restart-restore, network-resume, VS Code extension and menu bar app are now part of this one.
 
-## Setup (first time)
+## Install
 
-```bash
-./setup.sh     # installs uv, tmux, Claude Code CLI (if missing) + a local .venv
-```
-Idempotent — skips anything already installed. Verifies `claude` auth at the end.
-
-## Run
+Needs macOS, [Homebrew](https://brew.sh), and a Postgres it can reach. `install.sh` installs Go, Claude Code and a local `postgresql@16` if they are missing.
 
 ```bash
-./run.sh       # uses local .venv if present, else the GPUPlatform venv
-# open http://127.0.0.1:8899
+git clone https://github.com/Scicom-AI-Enterprise-Organization/Agent-Agent ~/Documents/Agent-Agent
+cd ~/Documents/Agent-Agent
+
+# reopen sessions in VS Code integrated terminals (workspace optional)
+./install.sh --vscode --workspace ~/Documents/husein.code-workspace
+
+# or: reopen sessions in Terminal.app windows
+./install.sh --terminal
+
+# your own Postgres instead of the local one
+./install.sh --vscode --dsn 'postgres://user:pass@host:5432/agent_agent'
 ```
-Edits to `babysitter.py` hot-reload (uvicorn `--reload`); edits to `static/index.html` just need a browser refresh.
 
-## Why tmux (and not a clean API)?
+`install.sh` is safe to re-run. It builds the binary and runs `agent-agent install`, which:
 
-Verified against the CLI: there is **no** official way for an external process to inject input into a *running interactive* Claude Code session (no daemon API/socket/HTTP). The supported reads are `claude agents --json` (state), the transcript JSONL under `~/.claude/projects/`, and `tmux capture-pane`; the only write path for an interactive session is `tmux send-keys`. Background agents launched here also live in tmux, so one code path covers both.
+1. copies the binary to `~/.agent-agent/bin/agent-agent` (and links it into `~/.local/bin`)
+2. creates the database and tables if they are not there
+3. adds its hooks to `~/.claude/settings.json` (backup: `settings.json.bak-agent-agent`)
+4. registers the `agent-agent` MCP server for every project (`claude mcp add --scope user`)
+5. loads the supervisor as a launchd agent, `com.scicom.agent-agent` (starts at login, restarted if it dies)
+6. with `--vscode`: installs the **Agent-Agent** VS Code extension
+7. builds the menu bar app into `~/Applications/Agent-Agent.app` and starts it at login
 
-For a **fully interactive** embedded terminal (mouse + raw keys) instead of the read-only mirror, install `ttyd` (`brew install ttyd`) and attach it to a session:
+If continue-claude-code is installed, the installer takes over from it: its tracked sessions and settings are imported, its hooks, launchd agents, menu bar app and extension are removed. Its folder `~/.claude/session-restore` is left alone.
+
+Sessions that were already running keep the hooks they started with. They are listed, but only sessions started after the install are supervised fully. Restart a session to bring it in.
+
+**Terminal target only:** approve Terminal automation once, or the macOS prompt blocks the first restore:
 
 ```bash
-ttyd -p 7681 tmux attach -t <session>   # then embed http://127.0.0.1:7681 in an iframe
+osascript -e 'tell application "Terminal" to do script "echo ok"'
 ```
 
-## Config (env vars)
+## Use it
 
-| var | default | meaning |
-|---|---|---|
-| `BABYSIT_PORT` | `8899` | web port |
-| `BABYSIT_IDLE` | `90` | seconds idle before an agent counts as "stuck" |
-| `BABYSIT_MODEL` | `sonnet` | model the AI responder uses |
-| `BABYSIT_POLL` | `4` | seconds between fleet polls |
-| `BABYSIT_CAPTURE` | `120` | lines of scrollback captured per pane |
+### Give a session a goal
+
+In any Claude Code session, type a prompt that starts with `goal:`
+
+```
+goal: all tests in tests/api pass and the PR is open
+```
+
+From then on, each time that session stops, a small model (through your own `claude` login) reads the goal and the session's last message and decides:
+
+| Verdict | What happens |
+| --- | --- |
+| **continue** | The stop is blocked. The session gets the reason and the next step, and keeps working. |
+| **done** | The goal is closed. You get a notification. |
+| **waiting on a job** | Training, CI or a deploy is running. The session is left idle, then woken after 10 minutes to check. |
+| **needs you** | It needs a decision, a credential or approval. The goal pauses and resumes when you reply in that session. |
+
+It gives up (the goal is marked **stalled** and you are notified) after 25 nudges, after 3 stops in a row with no tool use, or after 12 wake-ups with no prompt from you. A prompt you type yourself resets the counts.
+
+`goal: off` drops the goal, `goal: done` closes it, `goal: ?` shows it. A session can also set its own goal when you ask it to ("set a goal to…").
+
+### Sessions talking to each other
+
+Each session gets a name: its folder name, with `-2`, `-3` added when two sessions share a folder. Ask one session to tell another something and it uses the MCP tools:
+
+| Tool | What it does |
+| --- | --- |
+| `sessions` | who else is running, their status and goal |
+| `send` | message one session by name, or `all` |
+| `inbox`, `whoami`, `rename` | read messages, see own name and goal, take a better name |
+| `goal_set`, `goal_progress`, `goal_done`, `goal_blocked` | manage its own goal |
+
+A working session reads a message after its next tool call. One that is about to stop reads it before stopping. An idle one is woken up: the supervisor types a short prompt into its terminal.
+
+### Dashboard
+
+```bash
+agent-agent open        # http://127.0.0.1:7717/
+```
+
+or **Open dashboard** in the menu bar. Sessions, goals, messages, the activity log and settings, in light and dark. The pages are the ones in [`redesign/`](redesign): opened from disk they show mock data, served by the supervisor they show live data.
+
+### Menu bar
+
+The icon shows `working/live` (orange while any session works, yellow when one needs you). Click it for **Open dashboard**, every session with its status and goal, and per session: send a message, set or change the goal, mark it done, nudge it, reopen it, copy the resume command. **Settings** has the restore target, the workspace and the on/off switches.
+
+### Command line
+
+```bash
+agent-agent ls                        # sessions, status, goals, unread
+agent-agent goal <session> <text>     # set a goal   (--done, --cancel)
+agent-agent send <session|all> <text> # message a session as yourself
+agent-agent wake <session> [text]     # type into its terminal now
+agent-agent resume <session>          # reopen an exited session
+agent-agent log [session] [-n N]      # recent events
+agent-agent status                    # is the supervisor up?
+```
+
+`<session>` is a name from `ls` or the start of a session ID.
+
+## How it works
+
+```
+ Claude Code session ──hooks──▶ agent-agent hook ──HTTP──▶ ┌────────────────────┐
+        ▲      │                                           │  agent-agent serve │──▶ Postgres
+        │      └──MCP tools──▶ agent-agent mcp ───HTTP───▶ │  (launchd)         │
+        │                                                  └─────────┬──────────┘
+        └────── types into the terminal (VS Code extension, ─────────┘
+                Terminal.app, iTerm, tmux)                    dashboard · menu bar · CLI
+```
+
+- **Hooks** (`SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`) report every session to the supervisor. The `Stop` hook is where a goal is enforced: its answer can block the stop. `PostToolUse` and `UserPromptSubmit` are where messages are injected. If the supervisor is down, the hooks do nothing and Claude carries on.
+- **The watchdog** runs every 15 seconds. It reopens sessions from before a reboot, marks dead ones, finds `claude` processes the hooks never reported, resumes sessions stuck on a network error, and wakes idle sessions that have unread messages or an unfinished goal.
+- **Typing into a session** is only done when it is idle at its prompt. In VS Code this goes through the extension (job files in `~/.agent-agent/send` and `~/.agent-agent/pending`); Terminal.app and iTerm are driven with AppleScript, tmux with `send-keys`.
+- **Postgres** holds four tables: `sessions`, `goals`, `messages`, `events`.
+
+### After a restart
+
+Sessions recorded during a previous boot are reopened once the network is up: `claude --resume <id> [--permission-mode <mode>]` in the original folder, with a prompt to continue if the session was mid-turn. Sessions you closed yourself (`/exit`, Ctrl+D, `/clear`) are never reopened. A session is never opened twice. Goals and unread messages are still there, because they never lived in the session.
+
+## Settings
+
+Stored in `~/.agent-agent/env`, editable from the dashboard, the menu bar or by hand. Changes apply within 15 seconds, no restart.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `AA_DSN` | local socket, db `agent_agent` | Postgres connection string |
+| `AA_ADDR` | `127.0.0.1:7717` | where the supervisor listens (restart needed) |
+| `AA_JUDGE` | `claude` | `none` = no model check; a session is pushed until it calls `goal_done` |
+| `AA_JUDGE_MODEL` | `haiku` | model alias for the check |
+| `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
+| `AA_MAX_WAKES` | `12` | wake-ups in a row with no prompt from you |
+| `AA_IDLE_WAKE` | `15m` | idle this long with a goal, then woken |
+| `AA_RECHECK` | `10m` | how long a "waiting on a job" session is left alone |
+| `AA_RESTORE` | `1` | reopen sessions after a restart |
+| `AA_TARGET` | `terminal` | `vscode` or `terminal` |
+| `AA_VSCODE_WORKSPACE` | | workspace to open before restoring |
+| `AA_AUTO_RESUME` | `1` | resume sessions that stopped on a network error |
+| `AA_RESUME_TEXT` | `update` | what is typed to resume them |
+
+## Limits
+
+- macOS only.
+- It never answers a permission prompt. A session waiting on one is shown as **needs permission**.
+- The supervisor listens on `127.0.0.1` only and rejects requests from other origins. It can type into your terminals, so keep it there.
+- The goal check costs one small model call per stop of a session that has a goal.
+- With FileVault on you still have to log in after a reboot. Restore runs at login.
+- Restored sessions open as separate terminals or windows. Old tabs, splits and positions are not kept.
+
+## Uninstall
+
+```bash
+./uninstall.sh
+```
+
+Removes the launchd agents, the hooks, the MCP server, the VS Code extension and the menu bar app. Keeps `~/.agent-agent` and the database.
+
+## Development
+
+```bash
+make build    # ./agent-agent
+make test     # go vet + go test
+AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-agent serve
+```
+
+| File | What is in it |
+| --- | --- |
+| `server.go` | hook handling: registering sessions, goal enforcement on `Stop`, message injection |
+| `judge.go` | the done / continue / waiting / needs-you check |
+| `watchdog.go` | the 15-second sweep and waking idle sessions |
+| `restore.go` | reboot restore, process scan, network-error resume |
+| `ops.go`, `client.go` | the operations behind the MCP tools, CLI, dashboard and menu bar |
+| `api.go` | dashboard API and the embedded pages |
+| `store.go` | Postgres schema and queries |
+| `install.go` | installer, launchd, extension packaging, menu bar build |
+| `redesign/` | the dashboard: mockups from disk, the real thing when served |
+| `vscode-extension/`, `menubar/` | embedded into the binary and installed by it |

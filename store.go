@@ -1,0 +1,499 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS sessions (
+  id               text PRIMARY KEY,
+  name             text NOT NULL,
+  cwd              text NOT NULL DEFAULT '',
+  transcript       text NOT NULL DEFAULT '',
+  pid              int  NOT NULL DEFAULT 0,
+  tmux_pane        text NOT NULL DEFAULT '',
+  status           text NOT NULL DEFAULT 'idle',   -- busy | idle | waiting | restoring | ended | dead
+  last_event       text NOT NULL DEFAULT '',
+  last_seen        timestamptz NOT NULL DEFAULT now(),
+  idle_since       timestamptz,
+  tools_since_stop int  NOT NULL DEFAULT 0,
+  empty_stops      int  NOT NULL DEFAULT 0,
+  wakes            int  NOT NULL DEFAULT 0,
+  last_wake        timestamptz,
+  mode             text NOT NULL DEFAULT '',       -- permission mode, kept for restores
+  host             text NOT NULL DEFAULT '',       -- vscode | terminal | iterm | tmux
+  boot             bigint NOT NULL DEFAULT 0,      -- kern.boottime when last seen alive
+  gone_since       timestamptz,                    -- process missing since (grace before 'dead')
+  resume_tries     int  NOT NULL DEFAULT 0,        -- auto-resume attempts after a network error
+  resume_at        timestamptz,
+  created_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS sessions_pid ON sessions(pid);
+
+CREATE TABLE IF NOT EXISTS goals (
+  id          bigserial PRIMARY KEY,
+  session_id  text NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  text        text NOT NULL,
+  status      text NOT NULL DEFAULT 'active',  -- active | done | blocked | stalled | cancelled | replaced
+  nudges      int  NOT NULL DEFAULT 0,
+  max_nudges  int  NOT NULL,
+  note        text NOT NULL DEFAULT '',
+  recheck_at  timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS goals_one_active ON goals(session_id) WHERE status = 'active';
+
+CREATE TABLE IF NOT EXISTS messages (
+  id            bigserial PRIMARY KEY,
+  from_session  text NOT NULL,             -- session id, or 'user'
+  from_name     text NOT NULL,
+  to_session    text NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  body          text NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  delivered_at  timestamptz
+);
+CREATE INDEX IF NOT EXISTS messages_unread ON messages(to_session) WHERE delivered_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS events (
+  id          bigserial PRIMARY KEY,
+  session_id  text,
+  kind        text NOT NULL,
+  detail      text NOT NULL DEFAULT '',
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS events_session ON events(session_id, id);
+`
+
+type Store struct{ db *pgxpool.Pool }
+
+type Session struct {
+	ID, Name, Cwd, Transcript string
+	PID                       int
+	Pane, Status, LastEvent   string
+	LastSeen                  time.Time
+	IdleSince                 *time.Time
+	ToolsSinceStop            int
+	EmptyStops                int
+	Wakes                     int
+	LastWake                  *time.Time
+	Mode, Host                string
+	Boot                      int64
+	GoneSince                 *time.Time
+	ResumeTries               int
+	ResumeAt                  *time.Time
+	CreatedAt                 time.Time
+}
+
+type Goal struct {
+	ID                int64
+	SessionID, Text   string
+	Status            string
+	Nudges, MaxNudges int
+	Note              string
+	RecheckAt         *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type Message struct {
+	ID        int64
+	FromName  string
+	Body      string
+	CreatedAt time.Time
+}
+
+const sessionCols = `id, name, cwd, transcript, pid, tmux_pane, status, last_event, last_seen,
+  idle_since, tools_since_stop, empty_stops, wakes, last_wake, mode, host, boot, gone_since,
+  resume_tries, resume_at, created_at`
+
+func scanSession(r pgx.Row) (*Session, error) {
+	var s Session
+	err := r.Scan(&s.ID, &s.Name, &s.Cwd, &s.Transcript, &s.PID, &s.Pane, &s.Status, &s.LastEvent,
+		&s.LastSeen, &s.IdleSince, &s.ToolsSinceStop, &s.EmptyStops, &s.Wakes, &s.LastWake,
+		&s.Mode, &s.Host, &s.Boot, &s.GoneSince, &s.ResumeTries, &s.ResumeAt, &s.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+const goalCols = `id, session_id, text, status, nudges, max_nudges, note, recheck_at, created_at, updated_at`
+
+func scanGoal(r pgx.Row) (*Goal, error) {
+	var g Goal
+	err := r.Scan(&g.ID, &g.SessionID, &g.Text, &g.Status, &g.Nudges, &g.MaxNudges, &g.Note,
+		&g.RecheckAt, &g.CreatedAt, &g.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &g, nil
+}
+
+func openStore(ctx context.Context, dsn string) (*Store, error) {
+	db, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Ping(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(ctx, schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
+func (st *Store) Close() { st.db.Close() }
+
+// ---- sessions ----
+
+func (st *Store) Session(ctx context.Context, id string) (*Session, error) {
+	s, err := scanSession(st.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id=$1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return s, err
+}
+
+// SessionByPID returns the newest non-ended session run by that claude process
+// (after /clear the same process gets a new session id; the newest one wins).
+func (st *Store) SessionByPID(ctx context.Context, pid int) (*Session, error) {
+	s, err := scanSession(st.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions
+		WHERE pid=$1 AND status NOT IN ('ended','dead') ORDER BY last_seen DESC LIMIT 1`, pid))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return s, err
+}
+
+func (st *Store) Sessions(ctx context.Context, all bool) ([]*Session, error) {
+	q := `SELECT ` + sessionCols + ` FROM sessions`
+	if !all {
+		q += ` WHERE status NOT IN ('ended','dead')`
+	}
+	q += ` ORDER BY last_seen DESC`
+	if all {
+		q += ` LIMIT 200`
+	}
+	rows, err := st.db.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Session
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// uniqueName picks a name for a new session: the folder name, suffixed if a live session has it.
+func (st *Store) uniqueName(ctx context.Context, cwd string) string {
+	base := strings.ToLower(filepath.Base(cwd))
+	if base == "" || base == "." || base == "/" {
+		base = "session"
+	}
+	taken := map[string]bool{}
+	rows, err := st.db.Query(ctx, `SELECT name FROM sessions WHERE status NOT IN ('ended','dead')
+		AND (name=$1::text OR name LIKE $1::text || '-%')`, base)
+	if err == nil {
+		for rows.Next() {
+			var n string
+			if rows.Scan(&n) == nil {
+				taken[n] = true
+			}
+		}
+		rows.Close()
+	}
+	if !taken[base] {
+		return base
+	}
+	for i := 2; ; i++ {
+		if n := fmt.Sprintf("%s-%d", base, i); !taken[n] {
+			return n
+		}
+	}
+}
+
+type touch struct {
+	ID, Cwd, Transcript, Pane, Event string
+	Mode, Host                       string
+	PID                              int
+	Boot                             int64
+}
+
+// Touch creates or refreshes a session from a hook call. New sessions get a unique name;
+// a session coming back (resume) keeps its name unless a live session took it meanwhile.
+func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
+	old, err := st.Session(ctx, t.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if old == nil {
+		name := st.uniqueName(ctx, t.Cwd)
+		s, err := scanSession(st.db.QueryRow(ctx, `INSERT INTO sessions
+			(id, name, cwd, transcript, pid, tmux_pane, last_event, status, idle_since, mode, host, boot)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,'idle',now(),$8,$9,$10)
+			ON CONFLICT (id) DO UPDATE SET last_seen=now()
+			RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot))
+		return s, false, err
+	}
+	revived := old.Status == "ended" || old.Status == "dead"
+	name := old.Name
+	if revived {
+		var clash bool
+		_ = st.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE name=$1 AND id<>$2
+			AND status NOT IN ('ended','dead'))`, name, t.ID).Scan(&clash)
+		if clash {
+			name = st.uniqueName(ctx, t.Cwd)
+		}
+	}
+	s, err := scanSession(st.db.QueryRow(ctx, `UPDATE sessions SET
+		name=$2,
+		cwd=COALESCE(NULLIF($3::text,''), cwd),
+		transcript=COALESCE(NULLIF($4::text,''), transcript),
+		pid=CASE WHEN $5::int > 0 THEN $5::int ELSE pid END,
+		tmux_pane=$6,
+		last_event=$7,
+		last_seen=now(),
+		mode=COALESCE(NULLIF($8::text,''), mode),
+		host=COALESCE(NULLIF($9::text,''), host),
+		boot=CASE WHEN $10::bigint > 0 THEN $10::bigint ELSE boot END,
+		gone_since=NULL,
+		status=CASE WHEN status IN ('ended','dead','restoring') THEN 'idle' ELSE status END
+		WHERE id=$1 RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot))
+	return s, revived, err
+}
+
+func (st *Store) SetStatus(ctx context.Context, id, status string) error {
+	_, err := st.db.Exec(ctx, `UPDATE sessions SET status=$2::text,
+		idle_since = CASE WHEN $2::text='idle' THEN COALESCE(CASE WHEN status='idle' THEN idle_since END, now()) ELSE NULL END
+		WHERE id=$1`, id, status)
+	return err
+}
+
+func (st *Store) Rename(ctx context.Context, id, name string) error {
+	var clash bool
+	if err := st.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE name=$1 AND id<>$2
+		AND status NOT IN ('ended','dead'))`, name, id).Scan(&clash); err != nil {
+		return err
+	}
+	if clash {
+		return fmt.Errorf("name %q is taken by another live session", name)
+	}
+	_, err := st.db.Exec(ctx, `UPDATE sessions SET name=$2 WHERE id=$1`, id, name)
+	return err
+}
+
+func (st *Store) Exec(ctx context.Context, q string, args ...any) error {
+	_, err := st.db.Exec(ctx, q, args...)
+	return err
+}
+
+// Resolve finds sessions by name (live first), then by id prefix. "all"/"*" = every live session.
+func (st *Store) Resolve(ctx context.Context, spec string) ([]*Session, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil, errors.New("no session given")
+	}
+	live, err := st.Sessions(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	if spec == "all" || spec == "*" {
+		return live, nil
+	}
+	for _, s := range live {
+		if s.Name == spec || s.ID == spec {
+			return []*Session{s}, nil
+		}
+	}
+	rows, err := st.db.Query(ctx, `SELECT `+sessionCols+` FROM sessions WHERE name=$1::text OR id LIKE $1::text || '%'
+		ORDER BY (status NOT IN ('ended','dead')) DESC, last_seen DESC`, spec)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Session
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no session matches %q", spec)
+	}
+	if len(out) > 1 && out[0].Name != spec && len(spec) < 36 {
+		return nil, fmt.Errorf("%q matches %d sessions; use a longer id prefix", spec, len(out))
+	}
+	return out[:1], nil
+}
+
+// ---- goals ----
+
+func (st *Store) ActiveGoal(ctx context.Context, sessionID string) (*Goal, error) {
+	g, err := scanGoal(st.db.QueryRow(ctx, `SELECT `+goalCols+` FROM goals
+		WHERE session_id=$1 AND status='active'`, sessionID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return g, err
+}
+
+func (st *Store) LastGoal(ctx context.Context, sessionID string) (*Goal, error) {
+	g, err := scanGoal(st.db.QueryRow(ctx, `SELECT `+goalCols+` FROM goals
+		WHERE session_id=$1 ORDER BY id DESC LIMIT 1`, sessionID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return g, err
+}
+
+func (st *Store) SetGoal(ctx context.Context, sessionID, text string, maxNudges int) (*Goal, error) {
+	tx, err := st.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE goals SET status='replaced', updated_at=now()
+		WHERE session_id=$1 AND status='active'`, sessionID); err != nil {
+		return nil, err
+	}
+	g, err := scanGoal(tx.QueryRow(ctx, `INSERT INTO goals (session_id, text, max_nudges)
+		VALUES ($1,$2,$3) RETURNING `+goalCols, sessionID, text, maxNudges))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET empty_stops=0, wakes=0 WHERE id=$1`, sessionID); err != nil {
+		return nil, err
+	}
+	return g, tx.Commit(ctx)
+}
+
+// FinishGoal moves the active goal to a final status (done, blocked, stalled, cancelled).
+func (st *Store) FinishGoal(ctx context.Context, sessionID, status, note string) (*Goal, error) {
+	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status=$2,
+		note = CASE WHEN $3::text='' THEN note ELSE trim(note || E'\n' || $3::text) END, updated_at=now()
+		WHERE session_id=$1 AND status='active' RETURNING `+goalCols, sessionID, status, note))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return g, err
+}
+
+// ReopenGoal re-activates the latest blocked/stalled goal (e.g. after the human replies).
+func (st *Store) ReopenGoal(ctx context.Context, sessionID string) (*Goal, error) {
+	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status='active', nudges=0, recheck_at=NULL,
+		updated_at=now() WHERE id = (SELECT id FROM goals WHERE session_id=$1 ORDER BY id DESC LIMIT 1)
+		AND status IN ('blocked','stalled')
+		AND NOT EXISTS (SELECT 1 FROM goals WHERE session_id=$1 AND status='active')
+		RETURNING `+goalCols, sessionID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return g, err
+}
+
+func (st *Store) AddNote(ctx context.Context, goalID int64, note string) error {
+	return st.Exec(ctx, `UPDATE goals SET note=trim(note || E'\n' || $2), updated_at=now() WHERE id=$1`,
+		goalID, note)
+}
+
+// ---- messages ----
+
+func (st *Store) Send(ctx context.Context, fromID, fromName string, to []*Session, body string) error {
+	for _, s := range to {
+		if err := st.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body)
+			VALUES ($1,$2,$3,$4)`, fromID, fromName, s.ID, body); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TakeUnread returns unread messages and marks them delivered.
+func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, error) {
+	rows, err := st.db.Query(ctx, `UPDATE messages SET delivered_at=now()
+		WHERE to_session=$1 AND delivered_at IS NULL
+		RETURNING id, from_name, body, created_at`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.ID, &m.FromName, &m.Body, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	// RETURNING order is not guaranteed
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].ID < out[j-1].ID; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out, rows.Err()
+}
+
+func (st *Store) UnreadCount(ctx context.Context, sessionID string) int {
+	var n int
+	_ = st.db.QueryRow(ctx, `SELECT count(*) FROM messages WHERE to_session=$1 AND delivered_at IS NULL`,
+		sessionID).Scan(&n)
+	return n
+}
+
+// ---- events ----
+
+func (st *Store) Event(ctx context.Context, sessionID, kind, detail string) {
+	var sid any
+	if sessionID != "" {
+		sid = sessionID
+	}
+	_, _ = st.db.Exec(ctx, `INSERT INTO events (session_id, kind, detail) VALUES ($1,$2,$3)`, sid, kind, detail)
+}
+
+type EventRow struct {
+	At            time.Time
+	Name, Kind, D string
+}
+
+func (st *Store) Events(ctx context.Context, sessionID string, n int) ([]EventRow, error) {
+	rows, err := st.db.Query(ctx, `SELECT e.created_at, COALESCE(s.name,'-'), e.kind, e.detail
+		FROM events e LEFT JOIN sessions s ON s.id=e.session_id
+		WHERE ($1::text='' OR e.session_id=$1::text) ORDER BY e.id DESC LIMIT $2`, sessionID, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EventRow
+	for rows.Next() {
+		var e EventRow
+		if err := rows.Scan(&e.At, &e.Name, &e.Kind, &e.D); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, rows.Err()
+}

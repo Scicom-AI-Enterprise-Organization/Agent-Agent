@@ -1,0 +1,83 @@
+/* Agent-Agent's own layer on top of the Scicom console standard (app.css, copied verbatim from
+   budgie/redesign). Only what the shared sheet has no word for: the session glyph, the goal cell,
+   the event timeline and the message thread. Tokens only, no raw colour. */
+
+.link-plain { color: var(--text); }
+.link-plain:hover { color: var(--accent-text); }
+.kbd-code, .page code { padding: 1px 5px; border-radius: 4px; background: var(--surface-3); color: var(--text-2); font: 500 12px/1.5 var(--font-mono); }
+.tbl tr[data-href] { cursor: pointer; }
+.tbl tr[data-href]:hover td { background: var(--surface-2); }
+.tbl .when { display: block; margin-top: 4px; }
+.tbl td.acts { width: 44px; text-align: right; }
+.tbl td.acts .pop-anchor { display: inline-block; position: relative; }
+
+/* session identity */
+.who { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.who .s { max-width: 300px; }
+.glyph { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--idle-soft); color: var(--idle); }
+.glyph.busy { background: var(--run-soft); color: var(--run); }
+.glyph.waiting { background: var(--warn-soft); color: var(--warn); }
+.glyph.dead { background: var(--bad-soft); color: var(--bad); }
+.glyph.lg { width: 44px; height: 44px; border-radius: 11px; }
+.glyph.lg .icon { width: 22px; height: 22px; }
+
+/* goal in a table cell */
+.gcell { display: grid; gap: 5px; min-width: 0; max-width: 520px; }
+.gcell .gt { font-weight: 500; color: var(--text); }
+.gcell .gt.muted { color: var(--text-3); font-weight: 450; }
+.gcell .gm { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
+.stbl th:nth-child(3) { width: 42%; }
+
+/* two-column detail */
+.cols { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr); gap: 16px; align-items: start; margin-top: 18px; }
+.stack { display: grid; gap: 16px; min-width: 0; }
+@media (max-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* the goal card */
+.goal-text { font-size: 15px; line-height: 1.55; font-weight: 500; color: var(--text); }
+.goal-meter { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 12.5px; color: var(--text-3); }
+.goal-meter .meter { flex: 1; max-width: 260px; }
+.notes { margin-top: 14px; border-top: 1px solid var(--border); }
+.notes .n { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.notes .n:last-child { border-bottom: 0; }
+.notes .n time { font: 500 11.5px/1.7 var(--font-mono); color: var(--text-3); }
+
+/* event timeline */
+.tl { display: grid; }
+.tl .ev { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; padding: 9px 20px; border-top: 1px solid var(--border); font-size: 13px; align-items: start; }
+.tl .ev:first-child { border-top: 0; }
+.tl .ev .ic { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: var(--surface-3); color: var(--text-3); }
+.tl .ev .ic .icon { width: 13px; height: 13px; }
+.tl .ev .ic.run { background: var(--run-soft); color: var(--run); }
+.tl .ev .ic.good { background: var(--good-soft); color: var(--good); }
+.tl .ev .ic.warn { background: var(--warn-soft); color: var(--warn); }
+.tl .ev .ic.bad { background: var(--bad-soft); color: var(--bad); }
+.tl .ev .ic.violet { background: var(--violet-soft); color: var(--violet); }
+.tl .ev .k { font-weight: 600; color: var(--text); }
+.tl .ev .d { color: var(--text-2); overflow-wrap: anywhere; }
+.tl .ev .who-s { color: var(--text-3); }
+.tl .ev time { font: 500 11.5px/1.9 var(--font-mono); color: var(--text-3); white-space: nowrap; }
+
+/* message thread */
+.thread { display: grid; gap: 0; }
+.msg { padding: 12px 20px; border-top: 1px solid var(--border); }
+.msg:first-child { border-top: 0; }
+.msg .hd { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-3); flex-wrap: wrap; }
+.msg .hd b { color: var(--text); font-weight: 600; }
+.msg .hd .arrow { color: var(--text-3); }
+.msg .hd .sp { flex: 1; }
+.msg .bd { margin-top: 5px; font-size: 13.5px; line-height: 1.55; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.out .bd { color: var(--text-2); }
+.tag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 5px; background: var(--surface-3); font: 600 11.5px/1 var(--font-mono); color: var(--text-2); }
+.tag.you { background: var(--accent-soft); color: var(--accent-text); }
+
+.card-body.flush { padding: 0; }
+.card-empty { padding: 22px 20px; font-size: 13px; color: var(--text-3); border-top: 1px solid var(--border); }
+.kv.one { grid-template-columns: minmax(0, 1fr); }
+
+/* guide */
+.guide { max-width: 78ch; }
+.guide h2 { margin: 30px 0 8px; font-size: 18px; font-weight: 650; }
+.guide p, .guide li { font-size: 14px; line-height: 1.65; color: var(--text-2); }
+.guide ul, .guide ol { padding-left: 20px; margin: 8px 0; }
+.guide pre { margin: 10px 0; padding: 12px 14px; border-radius: 8px; background: var(--term-bg); color: var(--term-fg); font: 12.5px/1.6 var(--font-mono); overflow: auto; }

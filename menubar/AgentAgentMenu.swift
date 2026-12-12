@@ -1,0 +1,284 @@
+// Agent-Agent menu bar app: a glance at every Claude Code session, and the door to the dashboard.
+// It holds no state of its own: everything comes from the supervisor daemon (GET /api/state)
+// and every action goes back to it (POST /op, POST /api/settings).
+import AppKit
+import UniformTypeIdentifiers
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    var item: NSStatusItem!
+    let menu = NSMenu()
+    var timer: Timer?
+    var state: [String: Any]?
+
+    lazy var addr: String = {
+        if let env = try? String(contentsOfFile: home + "/.agent-agent/env", encoding: .utf8) {
+            for line in env.split(separator: "\n") where line.hasPrefix("AA_ADDR=") {
+                return String(line.dropFirst("AA_ADDR=".count)).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return "127.0.0.1:7717"
+    }()
+    var base: String { "http://" + addr }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        menu.delegate = self
+        item.menu = menu
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in self?.refresh() }
+    }
+
+    // MARK: daemon
+
+    func request(_ path: String, body: [String: Any]? = nil) -> [String: Any]? {
+        guard let url = URL(string: base + path) else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 4)
+        if let body = body {
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        var out: [String: Any]?
+        let sem = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            if let data = data { out = try? JSONSerialization.jsonObject(with: data) as? [String: Any] }
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 5)
+        return out
+    }
+
+    @discardableResult
+    func op(_ name: String, _ args: [String: String]) -> Bool {
+        let res = request("/op", body: ["op": name, "args": args])
+        let ok = res?["ok"] as? Bool ?? false
+        if !ok { alert("That did not work", res?["text"] as? String ?? "The supervisor is not answering.") }
+        refresh()
+        return ok
+    }
+
+    func setting(_ key: String, _ value: String) {
+        _ = request("/api/settings", body: [key: value])
+        refresh()
+    }
+
+    var sessions: [[String: Any]] { state?["sessions"] as? [[String: Any]] ?? [] }
+    var settings: [String: String] { state?["settings"] as? [String: String] ?? [:] }
+    func live(_ s: [String: Any]) -> Bool { let st = s["status"] as? String ?? ""; return st != "dead" && st != "ended" }
+
+    // MARK: icon
+
+    func refresh() {
+        DispatchQueue.global().async {
+            let st = self.request("/api/state")
+            DispatchQueue.main.async { self.state = st; self.drawIcon() }
+        }
+    }
+
+    func drawIcon() {
+        guard let button = item.button else { return }
+        let liveS = sessions.filter(live)
+        let working = liveS.filter { ($0["status"] as? String) == "busy" }.count
+        let needsYou = liveS.filter { s in
+            (s["status"] as? String) == "waiting" || ((s["last_goal"] as? [String: Any])?["status"] as? String) == "blocked"
+        }.count
+        let name = state == nil ? "bolt.horizontal.circle" : "point.3.filled.connected.trianglepath.dotted"
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: "Agent-Agent")
+        if working > 0 || needsYou > 0, let img = img {
+            let tint: NSColor = needsYou > 0 ? .systemYellow : .systemOrange
+            let cfg = NSImage.SymbolConfiguration(paletteColors: [tint])
+            button.image = img.withSymbolConfiguration(cfg)
+        } else {
+            img?.isTemplate = true
+            button.image = img
+        }
+        button.imagePosition = .imageLeft
+        button.title = state == nil ? " !" : (liveS.isEmpty ? "" : " \(working)/\(liveS.count)")
+        button.toolTip = state == nil ? "Agent-Agent: the supervisor is not answering"
+            : "Agent-Agent: \(working) working, \(liveS.count) live" + (needsYou > 0 ? ", \(needsYou) need you" : "")
+    }
+
+    // MARK: menu
+
+    func menuNeedsUpdate(_ m: NSMenu) {
+        state = request("/api/state") ?? state
+        drawIcon()
+        m.removeAllItems()
+        add(m, "Open dashboard", #selector(openDashboard), key: "d")
+        m.addItem(.separator())
+        guard state != nil else {
+            m.addItem(disabled("The supervisor is not answering"))
+            m.addItem(disabled("Start it: agent-agent install"))
+            m.addItem(.separator())
+            add(m, "Open log", #selector(openLog))
+            add(m, "Quit", #selector(quit), key: "q")
+            return
+        }
+        let all = sessions
+        let liveS = all.filter(live), gone = all.filter { !live($0) }
+        if liveS.isEmpty { m.addItem(disabled("No Claude Code sessions running")) }
+        for s in liveS { m.addItem(row(s)) }
+        if !gone.isEmpty {
+            let sub = NSMenuItem(title: "Exited (\(gone.count))", action: nil, keyEquivalent: "")
+            sub.submenu = NSMenu()
+            for s in gone.prefix(15) { sub.submenu!.addItem(row(s)) }
+            m.addItem(sub)
+        }
+        m.addItem(.separator())
+        add(m, "Message all sessions…", #selector(messageAll))
+        let set = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
+        set.submenu = settingsMenu()
+        m.addItem(set)
+        add(m, "Open log", #selector(openLog))
+        m.addItem(.separator())
+        add(m, "Quit", #selector(quit), key: "q")
+    }
+
+    func row(_ s: [String: Any]) -> NSMenuItem {
+        let status = s["status"] as? String ?? ""
+        let goal = s["goal"] as? [String: Any]
+        let lastGoal = s["last_goal"] as? [String: Any]
+        let blocked = goal == nil && (lastGoal?["status"] as? String) == "blocked"
+        let dot = ["busy": "🟢", "idle": "🔵", "waiting": "🟠", "restoring": "🟣"][status] ?? "⚪️"
+        var title = "\(blocked ? "🟠" : dot) \(s["name"] as? String ?? "?")"
+        if status == "waiting" { title += "  · needs permission" }
+        else if blocked { title += "  · waiting on you" }
+        else if let g = goal {
+            let waiting = !(g["recheck_at"] is NSNull) && g["recheck_at"] != nil
+            title += waiting ? "  · waiting on a job" : "  · goal \(g["nudges"] as? Int ?? 0)/\(g["max_nudges"] as? Int ?? 0)"
+        }
+        if let n = s["unread"] as? Int, n > 0 { title += "  · \(n) unread" }
+        let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        let id = s["id"] as? String ?? ""
+        if let g = goal ?? lastGoal, let text = g["text"] as? String {
+            sub.addItem(disabled("Goal (\(g["status"] as? String ?? "")): " + String(text.prefix(70)) + (text.count > 70 ? "…" : "")))
+        }
+        sub.addItem(disabled(tilde(s["cwd"] as? String ?? "")))
+        sub.addItem(.separator())
+        add(sub, "Open in dashboard", #selector(openSession(_:)), rep: id)
+        add(sub, "Send a message…", #selector(sendTo(_:)), rep: s)
+        add(sub, goal == nil ? "Set a goal…" : "Change the goal…", #selector(setGoal(_:)), rep: s)
+        if goal != nil {
+            add(sub, "Mark goal done", #selector(goalDone(_:)), rep: id)
+            add(sub, "Drop the goal", #selector(goalCancel(_:)), rep: id)
+        }
+        sub.addItem(.separator())
+        if live(s) { add(sub, "Nudge it now", #selector(wake(_:)), rep: id) }
+        else { add(sub, "Reopen the session", #selector(reopen(_:)), rep: id) }
+        add(sub, "Copy session ID", #selector(copyText(_:)), rep: id)
+        let mode = s["mode"] as? String ?? ""
+        let cmd = "cd \"\(s["cwd"] as? String ?? "")\" && claude --resume \(id)" + (mode.isEmpty || mode == "default" ? "" : " --permission-mode \(mode)")
+        add(sub, "Copy resume command", #selector(copyText(_:)), rep: cmd)
+        it.submenu = sub
+        return it
+    }
+
+    func settingsMenu() -> NSMenu {
+        let m = NSMenu(), s = settings
+        check(m, "Ask a model whether a goal is done", s["AA_JUDGE"] != "none", #selector(toggle(_:)), ["AA_JUDGE", s["AA_JUDGE"] != "none" ? "none" : "claude"])
+        check(m, "Reopen sessions after a restart", s["AA_RESTORE"] != "0", #selector(toggle(_:)), ["AA_RESTORE", s["AA_RESTORE"] != "0" ? "0" : "1"])
+        check(m, "Resume after a network error", s["AA_AUTO_RESUME"] != "0", #selector(toggle(_:)), ["AA_AUTO_RESUME", s["AA_AUTO_RESUME"] != "0" ? "0" : "1"])
+        m.addItem(.separator())
+        m.addItem(disabled("Reopen sessions in"))
+        check(m, "VS Code", s["AA_TARGET"] != "terminal", #selector(toggle(_:)), ["AA_TARGET", "vscode"])
+        check(m, "Terminal", s["AA_TARGET"] == "terminal", #selector(toggle(_:)), ["AA_TARGET", "terminal"])
+        m.addItem(.separator())
+        let ws = s["AA_VSCODE_WORKSPACE"] ?? ""
+        m.addItem(disabled("Workspace: " + (ws.isEmpty ? "none" : (ws as NSString).lastPathComponent)))
+        add(m, "Choose workspace…", #selector(chooseWorkspace))
+        if !ws.isEmpty { add(m, "Clear workspace", #selector(toggle(_:)), rep: ["AA_VSCODE_WORKSPACE", ""]) }
+        m.addItem(.separator())
+        add(m, "All settings…", #selector(openSettings))
+        return m
+    }
+
+    // MARK: actions
+
+    @objc func openDashboard() { open("/") }
+    @objc func openSettings() { open("/settings.html") }
+    @objc func openSession(_ i: NSMenuItem) { open("/session.html?id=" + (i.representedObject as? String ?? "")) }
+    func open(_ path: String) { if let u = URL(string: base + path) { NSWorkspace.shared.open(u) } }
+    @objc func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: home + "/.agent-agent/daemon.log")) }
+    @objc func quit() { NSApp.terminate(nil) }
+    @objc func copyText(_ i: NSMenuItem) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(i.representedObject as? String ?? "", forType: .string)
+    }
+    @objc func toggle(_ i: NSMenuItem) {
+        guard let kv = i.representedObject as? [String], kv.count == 2 else { return }
+        setting(kv[0], kv[1])
+    }
+    @objc func wake(_ i: NSMenuItem) { op("wake", ["to": i.representedObject as? String ?? ""]) }
+    @objc func reopen(_ i: NSMenuItem) { op("resume", ["session": i.representedObject as? String ?? ""]) }
+    @objc func goalDone(_ i: NSMenuItem) { op("goal_done", ["session": i.representedObject as? String ?? "", "evidence": "marked done from the menu bar"]) }
+    @objc func goalCancel(_ i: NSMenuItem) { op("goal_cancel", ["session": i.representedObject as? String ?? "", "reason": "dropped from the menu bar"]) }
+    @objc func sendTo(_ i: NSMenuItem) {
+        guard let s = i.representedObject as? [String: Any], let name = s["name"] as? String else { return }
+        if let text = ask("Message for \(name)", "It reads this after its next tool call, or is woken up if idle.", "") {
+            op("send", ["to": s["id"] as? String ?? name, "message": text])
+        }
+    }
+    @objc func messageAll() {
+        if let text = ask("Message for every live session", "Each session reads it after its next tool call, or is woken up if idle.", "") {
+            op("send", ["to": "all", "message": text])
+        }
+    }
+    @objc func setGoal(_ i: NSMenuItem) {
+        guard let s = i.representedObject as? [String: Any], let name = s["name"] as? String else { return }
+        let cur = (s["goal"] as? [String: Any])?["text"] as? String ?? ""
+        if let text = ask("Goal for \(name)", "The session is kept working until this is done. Describe a finish line that can be checked.", cur) {
+            op("goal_set", ["session": s["id"] as? String ?? name, "goal": text])
+        }
+    }
+    @objc func chooseWorkspace() {
+        NSApp.activate(ignoringOtherApps: true)
+        let p = NSOpenPanel()
+        if let t = UTType(filenameExtension: "code-workspace") { p.allowedContentTypes = [t] }
+        p.message = "VS Code workspace to open before sessions are restored"
+        if p.runModal() == .OK, let u = p.url { setting("AA_VSCODE_WORKSPACE", u.path) }
+    }
+
+    // MARK: helpers
+
+    func tilde(_ p: String) -> String { p.hasPrefix(home) ? "~" + p.dropFirst(home.count) : p }
+    func disabled(_ t: String) -> NSMenuItem { let i = NSMenuItem(title: t, action: nil, keyEquivalent: ""); i.isEnabled = false; return i }
+    func add(_ m: NSMenu, _ t: String, _ a: Selector, key: String = "", rep: Any? = nil) {
+        let i = NSMenuItem(title: t, action: a, keyEquivalent: key)
+        i.target = self; i.representedObject = rep
+        m.addItem(i)
+    }
+    func check(_ m: NSMenu, _ t: String, _ on: Bool, _ a: Selector, _ rep: [String]) {
+        let i = NSMenuItem(title: t, action: a, keyEquivalent: "")
+        i.target = self; i.representedObject = rep; i.state = on ? .on : .off
+        m.addItem(i)
+    }
+    func alert(_ title: String, _ text: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert(); a.messageText = title; a.informativeText = text; a.runModal()
+    }
+    func ask(_ title: String, _ info: String, _ value: String) -> String? {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = title; a.informativeText = info
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 380, height: 96))
+        scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
+        let tv = NSTextView(frame: scroll.bounds)
+        tv.isRichText = false; tv.font = .systemFont(ofSize: 13); tv.string = value
+        tv.autoresizingMask = [.width]
+        scroll.documentView = tv
+        a.accessoryView = scroll
+        a.window.initialFirstResponder = tv
+        guard a.runModal() == .alertFirstButtonReturn else { return nil }
+        let t = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()
