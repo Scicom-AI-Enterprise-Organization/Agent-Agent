@@ -179,7 +179,10 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 
 	case "UserPromptSubmit":
 		_ = st.SetStatus(ctx, sess.ID, "busy")
-		_ = st.Exec(ctx, `UPDATE sessions SET tools_since_stop=0, empty_stops=0 WHERE id=$1`, sess.ID)
+		// any prompt that lands, ours included, shows the session is answering: only wake-ups it
+		// never picks up count toward MaxWakes. A session that checks on a long job every ten
+		// minutes is waiting, not stalled.
+		_ = st.Exec(ctx, `UPDATE sessions SET tools_since_stop=0, empty_stops=0, wakes=0 WHERE id=$1`, sess.ID)
 		var extra []string
 		p := strings.TrimSpace(in.Prompt)
 		// a finished background job arrives as a prompt too: the session is working again, so a
@@ -193,9 +196,8 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		human := !job && !strings.HasPrefix(p, fromAA) && p != s.c().ResumeText &&
 			!strings.HasPrefix(p, "The laptop restarted while you were working")
 		if human {
-			// a human is engaged: reset the "in a row" counters, and re-open a goal that
-			// was waiting on them
-			_ = st.Exec(ctx, `UPDATE sessions SET wakes=0 WHERE id=$1`, sess.ID)
+			// a human is engaged: reset the nudge count, and re-open a goal that was waiting
+			// on them
 			_ = st.Exec(ctx, `UPDATE goals SET nudges=0 WHERE session_id=$1 AND status='active'`, sess.ID)
 			if m := goalPrefix.FindStringSubmatch(in.Prompt); m != nil {
 				extra = append(extra, s.goalFromPrompt(ctx, sess, m[1]))

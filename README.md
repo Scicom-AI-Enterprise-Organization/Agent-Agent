@@ -95,7 +95,7 @@ A goal is marked **stalled**, and you are told, when:
 - it has used its nudges (25 by default),
 - the session stopped 3 times in a row without using a tool,
 - the session stopped 5 times **in the same place**: the same message apart from the numbers, or the model seeing the same failure again. From the third time it is told to drop what it has been trying and take another approach,
-- it was woken 12 times in a row with no prompt from you.
+- it was woken 12 times in a row and never answered (a session that answers and is still waiting on a job is not counted).
 
 A prompt you type yourself resets the counts. A session that hit a **usage limit** is not nudged at all: it is left alone until the limit resets (the time is read from the error), then resumed.
 
@@ -258,7 +258,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_INFER_MODEL` | `sonnet` | model alias for proposing a goal from a session's history |
 | `AA_CHECK_TIMEOUT` | `2m` | how long a goal's check command may run |
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
-| `AA_MAX_WAKES` | `12` | wake-ups in a row with no prompt from you |
+| `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
 | `AA_IDLE_WAKE` | `15m` | idle this long with a goal, then woken |
 | `AA_RECHECK` | `10m` | how long a "waiting on a job" session is left alone |
 | `AA_RESTORE` | `1` | reopen sessions after a restart |

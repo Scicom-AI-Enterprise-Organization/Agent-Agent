@@ -90,7 +90,7 @@ func (s *Server) sweep(ctx context.Context) error {
 			continue
 		}
 		if sess.Wakes >= cfg.MaxWakes {
-			s.finish(ctx, sess, "stalled", fmt.Sprintf("woken %d times in a row without a prompt from you", sess.Wakes))
+			s.finish(ctx, sess, "stalled", fmt.Sprintf("woken %d times in a row and it never answered", sess.Wakes))
 			continue
 		}
 		_ = st.Exec(ctx, `UPDATE goals SET recheck_at=NULL WHERE id=$1`, g.ID)
@@ -101,7 +101,7 @@ func (s *Server) sweep(ctx context.Context) error {
 }
 
 func (s *Server) wake(ctx context.Context, sess *Session, text, why string, count bool) {
-	// goal wakes count toward MaxWakes; message wakes don't
+	// goal wakes count toward MaxWakes until the session picks one up; message wakes don't
 	inc := 0
 	if count {
 		inc = 1

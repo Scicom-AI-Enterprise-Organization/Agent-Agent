@@ -188,7 +188,7 @@
               <div><dt>Process</dt><dd>${s.pid ? "pid " + s.pid : "—"}</dd></div>
               <div><dt>Runs in</dt><dd>${esc(({ vscode: "VS Code terminal", terminal: "Terminal.app", iterm: "iTerm", tmux: "tmux" })[s.host] || "—")}</dd></div>
               <div><dt>Machine</dt><dd>${esc(s.machine || "—")}</dd></div>
-              <div><dt>Wake-ups in a row</dt><dd>${s.wakes} of ${esc(st.settings.AA_MAX_WAKES || "12")}</dd></div>
+              <div><dt>Unanswered wake-ups</dt><dd>${s.wakes} of ${esc(st.settings.AA_MAX_WAKES || "12")}</dd></div>
               <div><dt>After a restart</dt><dd>${st.settings.AA_RESTORE === "0" ? "not reopened" : "reopened in " + (st.settings.AA_TARGET === "terminal" ? "Terminal" : "VS Code")}</dd></div>
             </dl>
             <button class="btn sm" data-copy="${esc(resumeCmd(s))}" data-copy-label="Resume command copied" style="margin-top:12px">${icon("terminal")}Copy resume command</button></div>

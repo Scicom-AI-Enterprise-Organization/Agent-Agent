@@ -18,7 +18,7 @@ type Config struct {
 	JudgeModel string        // model alias for the judge
 	InferModel string        // model alias for suggesting a goal from a session's history
 	MaxNudges  int           // Stop-hook continues per goal before it is marked stalled
-	MaxWakes   int           // watchdog wakes in a row (no human prompt) before stalled
+	MaxWakes   int           // watchdog wakes in a row that the session never picked up, before stalled
 	IdleWake   time.Duration // idle this long with an active goal -> watchdog wakes it
 	Recheck    time.Duration // after a "waiting on a job" stop, check back after this long
 	MsgWake    time.Duration // idle this long with unread messages -> watchdog wakes it

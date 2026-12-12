@@ -561,6 +561,9 @@ func (st *Store) ReopenGoal(ctx context.Context, sessionID string) (*Goal, error
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
+	if err == nil { // a fresh start: the counts that stalled it do not carry over
+		_ = st.Exec(ctx, `UPDATE sessions SET wakes=0, empty_stops=0 WHERE id=$1`, sessionID)
+	}
 	return g, err
 }
 

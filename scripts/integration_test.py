@@ -173,6 +173,15 @@ try:
     hook(7799, "UserPromptSubmit", B, "/tmp/projB", prompt="<task-notification><status>completed</status></task-notification>")
     ok(sql("select status from goals where session_id='%s' order by id desc limit 1" % B) == "active" and "task-notification" not in sql("select note from goals where session_id='%s' order by id desc limit 1" % B), "a finished background job re-opens a paused goal")
 
+    # a session that answers its wake-ups is waiting, not stalled: only unanswered ones count
+    sql("update sessions set wakes=7 where id='%s'" % B)
+    hook(7799, "UserPromptSubmit", B, "/tmp/projB", prompt="[agent-agent] Continue your goal: x. Check on anything you were waiting for.")
+    ok(sql("select wakes from sessions where id='%s'" % B) == "0", "an answered wake-up clears the wake-up count")
+    sql("update sessions set wakes=12 where id='%s'" % B)
+    sql("update goals set status='stalled' where session_id='%s' and status='active'" % B)
+    hook(7799, "UserPromptSubmit", B, "/tmp/projB", prompt="<task-notification><status>completed</status></task-notification>")
+    ok(sql("select status from goals where session_id='%s' order by id desc limit 1" % B) == "active" and sql("select wakes from sessions where id='%s'" % B) == "0", "a re-opened goal starts with a clean wake-up count")
+
     print("phone access")
     import http.client
     def raw(host, method, path, body=None, headers=None):
