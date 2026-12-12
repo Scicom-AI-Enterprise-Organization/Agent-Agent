@@ -38,6 +38,7 @@ Everyday:
   agent-agent board set <key> <value> | rm <key> | release <resource>
   agent-agent digest                   what happened in the last 24 hours
   agent-agent notify                   send a test message to Telegram
+  agent-agent phone [off]              open the dashboard to your phone: prints the address and a pairing code
   agent-agent log [session] [-n N]     recent events
   agent-agent status                   is the daemon up?
 
@@ -67,6 +68,8 @@ func main() {
 		err = runUninstall(cfg)
 	case "open":
 		err = openDashboard(cfg)
+	case "phone":
+		err = runPhone(cfg, args)
 	case "live": // used by restore launchers: exit 0 if the session is already running
 		if len(args) < 1 {
 			os.Exit(2)

@@ -87,7 +87,7 @@ function activate(context) {
     let addr = '127.0.0.1:7717';
     try {
       const m = fs.readFileSync(path.join(HOME, 'env'), 'utf8').match(/^AA_ADDR=(.+)$/m);
-      if (m) addr = m[1].trim();
+      if (m) addr = m[1].trim().replace(/^(0\.0\.0\.0|\[::\])?:/, '127.0.0.1:'); // listening on every interface: still reached locally
     } catch {}
     vscode.env.openExternal(vscode.Uri.parse('http://' + addr + '/'));
   }));

@@ -52,7 +52,9 @@
       series.forEach((s) => { const it = h("span"); const sw = h("i"); sw.style.background = s.color; it.append(sw, document.createTextNode(s.name)); lg.appendChild(it); });
       host.appendChild(lg);
     }
-    const W = 920, H = 250, L = 40, R = 10, T = 12, B = 26, pw = W - L - R, ph = H - T - B;
+    // drawn at the width it is shown at, so axis text is the same size on a phone as on a desk
+    const W = Math.max(300, Math.round(host.clientWidth) || 920), narrow = W < 560;
+    const H = narrow ? 210 : 250, L = narrow ? 30 : 40, R = narrow ? 4 : 10, T = 12, B = 26, pw = W - L - R, ph = H - T - B;
     const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label, tabindex: has ? 0 : -1 });
     host.appendChild(svg);
     const tk = ticks(Math.max(0, ...buckets.map(total)));
@@ -62,13 +64,14 @@
       svg.appendChild(el("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }));
       svg.appendChild(el("text", { class: "axis", x: L - 8, y: y(v) + 4, "text-anchor": "end" }, fmtV(v)));
     });
+    svg.style.touchAction = "pan-y"; // a sideways drag reads the chart, an up-down one scrolls the page
     if (!has) {
       svg.appendChild(el("text", { class: "axis empty-msg", x: L + pw / 2, y: T + ph / 2, "text-anchor": "middle" }, opt.emptyText || "No data in this window"));
       host.appendChild(tableTwin(opt, series, buckets, fmtV));
       return;
     }
     const n = buckets.length, band = pw / n, bw = Math.max(2, Math.min(24, band - 2));
-    const every = Math.max(1, Math.ceil(n / 7));
+    const every = Math.max(1, Math.ceil(n / (narrow ? 4 : 7)));
     const bands = [];
     buckets.forEach((b, i) => {
       const x0 = L + i * band, cx = x0 + band / 2;
@@ -125,13 +128,15 @@
       tip.style.left = (px + 12 + tip.offsetWidth > hostBox.width - 8 ? Math.max(8, px - 12 - tip.offsetWidth) : left) + "px";
       tip.style.top = (box.top - hostBox.top + 8) + "px";
     }
-    svg.addEventListener("pointermove", (e) => {
+    const point = (e) => {
       const box = svg.getBoundingClientRect();
       const x = ((e.clientX - box.left) / box.width) * W;
       const i = Math.floor((x - L) / band);
       show(i >= 0 && i < n ? i : -1);
-    });
-    svg.addEventListener("pointerleave", () => show(-1));
+    };
+    svg.addEventListener("pointermove", point);
+    svg.addEventListener("pointerdown", point); // a tap, on a phone
+    svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") show(-1); });
     svg.addEventListener("blur", () => show(-1));
     svg.addEventListener("focus", () => { if (cur < 0) show(n - 1); });
     svg.addEventListener("keydown", (e) => {
@@ -257,20 +262,24 @@
     host.appendChild(lg);
 
     // drawn at the width it is shown at, so the labels keep their size in a narrow card
-    const W = Math.max(520, Math.round(host.clientWidth) || 920), L = 92, R = 104, T = 24, B = 24, rowH = 30, barH = 14, pw = W - L - R, H = T + days.length * rowH + B;
+    const W = Math.max(300, Math.round(host.clientWidth) || 920), narrow = W < 560;
+    const L = narrow ? 56 : 92, R = narrow ? 62 : 104, T = 24, B = 24, rowH = narrow ? 32 : 30, barH = narrow ? 16 : 14, pw = W - L - R, H = T + days.length * rowH + B;
+    const short = (ms) => { const m = Math.round(ms / 6e4); return m < 60 ? m + "m" : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}`; };
+    const rowName = (d) => (!narrow ? dayName(d) : +d === +today ? "Today" : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric" }));
     const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label, tabindex: 0 });
     host.appendChild(svg);
-    for (let hr = 0; hr <= 24; hr += 3) {
+    for (let hr = 0; hr <= 24; hr += narrow ? 6 : 3) {
       const x = L + (pw * hr) / 24;
       svg.appendChild(el("line", { class: "grid", x1: x, x2: x, y1: T - 6, y2: H - B }));
       svg.appendChild(el("text", { class: "axis", x, y: H - B + 16, "text-anchor": "middle" }, String(hr).padStart(2, "0") + ":00"));
     }
-    svg.appendChild(el("text", { class: "axis", x: W - R + 12, y: 12 }, byKey[main].name));
+    svg.style.touchAction = "pan-y";
+    svg.appendChild(el("text", { class: "axis", x: W - R + (narrow ? 8 : 12), y: 12 }, byKey[main].name));
     const flat = [];
     days.forEach((day, i) => {
       const y = T + i * rowH + (rowH - barH) / 2, len = day.end - day.d;
       day.y = y;
-      svg.appendChild(el("text", { class: "day", x: L - 12, y: y + barH - 3, "text-anchor": "end" }, dayName(day.d)));
+      svg.appendChild(el("text", { class: "day", x: L - (narrow ? 8 : 12), y: y + barH - 3, "text-anchor": "end" }, rowName(day.d)));
       svg.appendChild(el("rect", { class: "trk", x: L, y, width: pw, height: barH, rx: 4 }));
       day.segs.forEach((s) => {
         let x = L + (pw * (s.a - day.d)) / len, w = Math.max(1.5, (pw * (s.b - s.a)) / len);
@@ -279,7 +288,7 @@
         svg.appendChild(el("rect", { x, y, width: w, height: barH, rx: Math.min(3, w / 2), fill: byKey[s.state].color }));
       });
       if (+day.d === +today) { const x = L + (pw * (until - day.d)) / len; svg.appendChild(el("line", { class: "now", x1: x, x2: x, y1: y - 4, y2: y + barH + 4 })); }
-      svg.appendChild(el("text", { class: day.tot[main] ? "tot" : "axis", x: W - R + 12, y: y + barH - 3 }, day.tot[main] ? dur(day.tot[main]) : "—"));
+      svg.appendChild(el("text", { class: day.tot[main] ? "tot" : "axis", x: W - R + (narrow ? 8 : 12), y: y + barH - 3 }, day.tot[main] ? (narrow ? short : dur)(day.tot[main]) : "—"));
     });
     days.slice().reverse().forEach((day) => day.segs.forEach((s) => flat.push(s)));
     const hi = el("rect", { class: "seg-hi", height: barH + 4, rx: 4 });
@@ -313,7 +322,7 @@
       tip.style.left = Math.min(Math.max(8, px - tip.offsetWidth / 2), hostBox.width - tip.offsetWidth - 8) + "px";
       tip.style.top = (box.top - hostBox.top + (cy + barH + 10) * k) + "px";
     }
-    svg.addEventListener("pointermove", (e) => {
+    const point = (e) => {
       const box = svg.getBoundingClientRect();
       const x = ((e.clientX - box.left) / box.width) * W, y = ((e.clientY - box.top) / box.height) * H;
       const day = days[Math.floor((y - T) / rowH)];
@@ -321,8 +330,10 @@
       let best = -1, gap = 4; // a little slack: one-minute segments are thin
       day.segs.forEach((s) => { const g = x < s.x ? s.x - x : x > s.x + s.w ? x - s.x - s.w : 0; if (g < gap) { gap = g; best = flat.indexOf(s); } });
       if (best >= 0) show(best); else show(-1, { day, x, t: +day.d + ((x - L) / pw) * (day.end - day.d) });
-    });
-    svg.addEventListener("pointerleave", () => show(-1));
+    };
+    svg.addEventListener("pointermove", point);
+    svg.addEventListener("pointerdown", point);
+    svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") show(-1); });
     svg.addEventListener("blur", () => show(-1));
     svg.addEventListener("focus", () => { if (cur < 0) show(flat.length - 1); });
     svg.addEventListener("keydown", (e) => {

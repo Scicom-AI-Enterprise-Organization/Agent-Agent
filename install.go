@@ -177,7 +177,7 @@ func runInstall(cfg Config, args []string) error {
 		up = post(cfg, "/op", opReq{Op: "ping"}, time.Second, &r) == nil
 	}
 	if up {
-		step("supervisor running on http://%s (launchd: %s)", cfg.Addr, daemonLabel)
+		step("supervisor running on http://%s (launchd: %s)", dialAddr(cfg.Addr), daemonLabel)
 	} else {
 		step("supervisor did not come up: see %s", filepath.Join(cfg.Home, "daemon.log"))
 	}
@@ -200,7 +200,7 @@ func runInstall(cfg Config, args []string) error {
 		}
 	}
 
-	fmt.Printf("\nDone. Dashboard: http://%s/\n", cfg.Addr)
+	fmt.Printf("\nDone. Dashboard: http://%s/\n", dialAddr(cfg.Addr))
 	fmt.Println("Sessions already running keep their old hooks until restarted; new ones report in right away.")
 	fmt.Println(`In any session, type "goal: <what done looks like>" to keep it working until it gets there.`)
 	if cfg.Target != "vscode" {

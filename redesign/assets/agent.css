@@ -201,3 +201,10 @@
 .notes details > summary { padding: 8px 0; font-size: 12.5px; color: var(--text-3); cursor: pointer; border-bottom: 1px solid var(--border); }
 .notes details > summary:hover { color: var(--text); }
 .notes details .n:last-child { border-bottom: 1px solid var(--border); }
+
+/* phone access */
+.addrs { display: grid; margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.addr { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.addr:first-child { border-top: 0; }
+.addr .link { border: 0; background: none; padding: 0; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
+.addr .muted { font-size: 12.5px; }

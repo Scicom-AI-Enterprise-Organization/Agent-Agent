@@ -27,6 +27,15 @@ type Server struct {
 	tgBot   string // the bot's username, once the token has been checked
 	tgErr   string // last Telegram error, shown on the settings page
 	lastDay string // day of the last housekeeping pass
+
+	lnMu   sync.Mutex // the listener can move between loopback and all interfaces while we run
+	ln     net.Listener
+	lnAddr string
+	srv    *http.Server
+	devMu  sync.Mutex // paired devices and the pairing in progress (phone.go)
+	devs   []*device
+	devAt  time.Time
+	pair   *pairing
 }
 
 // c returns the current config (the dashboard can change settings while we run).
@@ -75,20 +84,16 @@ func runServe(cfg Config) error {
 	mux.HandleFunc("POST /op", s.handleOp)
 	s.routes(mux)
 
-	ln, err := net.Listen("tcp", cfg.Addr)
-	if err != nil {
+	s.srv = &http.Server{Handler: s.guard(mux), ReadHeaderTimeout: 5 * time.Second}
+	if err := s.setListen(cfg.Addr); err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: localOnly(mux), ReadHeaderTimeout: 5 * time.Second}
 	go s.watchdog(ctx)
 	go s.commands(ctx)
 	go s.telegram(ctx)
-	go func() { <-ctx.Done(); srv.Shutdown(context.Background()) }()
-	log.Printf("agent-agent %s listening on %s (judge=%s)", version, cfg.Addr, cfg.Judge)
-	if err := srv.Serve(ln); err != http.ErrServerClosed {
-		return err
-	}
-	return nil
+	log.Printf("agent-agent %s on %s (judge=%s)", version, cfg.Addr, cfg.Judge)
+	<-ctx.Done()
+	return s.srv.Shutdown(context.Background())
 }
 
 // ---------------- hooks ----------------

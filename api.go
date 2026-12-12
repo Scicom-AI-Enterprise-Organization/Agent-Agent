@@ -23,7 +23,7 @@ var webFS embed.FS
 
 const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the daemon in place of the mock). */
 (function () {
-  const json = async (r) => { if (!r.ok) throw new Error((await r.text()) || r.statusText); return r.json(); };
+  const json = async (r) => { if (r.status === 401) { location.replace("/login.html"); throw new Error("not signed in"); } if (!r.ok) throw new Error((await r.text()) || r.statusText); return r.json(); };
   window.AA = {
     live: true,
     state: () => fetch("/api/state", { cache: "no-store" }).then(json),
@@ -31,6 +31,9 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
     saveSettings: (kv) => fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(kv) }).then(json),
     metrics: (range) => fetch("/api/metrics?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),
     events: (q) => fetch("/api/events?" + new URLSearchParams(q), { cache: "no-store" }).then(json),
+    me: () => fetch("/api/me", { cache: "no-store" }).then(json),
+    phone: (action, id) => fetch("/api/phone", action ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id: id || 0 }) } : { cache: "no-store" }).then(json),
+    logout: () => fetch("/api/logout", { method: "POST" }).then(json),
     timeline: (session, days) => fetch("/api/timeline?session=" + encodeURIComponent(session) + "&days=" + days, { cache: "no-store" }).then(json),
   };
 })();
@@ -41,6 +44,17 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/settings", s.handleSettings)
 	mux.HandleFunc("GET /api/metrics", s.handleMetrics)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
+	mux.HandleFunc("GET /api/phone", s.handlePhone)
+	mux.HandleFunc("POST /api/phone", s.handlePhone)
+	mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
+		// the page asks who it is: this machine, or a paired device
+		out := map[string]any{"local": fromThisMachine(r)}
+		if d := s.deviceOf(r); d != nil {
+			out["device"] = d.Name
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, out)
+	})
 	mux.HandleFunc("GET /api/timeline", s.handleTimeline)
 	mux.HandleFunc("GET /assets/data.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -52,30 +66,6 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)
-	})
-}
-
-// localOnly rejects requests a web page on another origin could have made the browser send
-// (DNS rebinding, cross-site POST): this API can type into terminals.
-func localOnly(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if i := strings.LastIndex(host, ":"); i >= 0 {
-			host = host[:i]
-		}
-		if host != "127.0.0.1" && host != "localhost" && host != "[::1]" {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		if r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		next.ServeHTTP(w, r)
 	})
 }
 
@@ -499,5 +489,5 @@ func shortDur(d time.Duration) string {
 
 // openDashboard opens the dashboard in the default browser.
 func openDashboard(cfg Config) error {
-	return exec.Command("open", "http://"+cfg.Addr+"/").Run()
+	return exec.Command("open", "http://"+dialAddr(cfg.Addr)+"/").Run()
 }

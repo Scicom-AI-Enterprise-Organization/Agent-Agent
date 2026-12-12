@@ -164,3 +164,19 @@ func TestHoursRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestListenAddr(t *testing.T) {
+	for in, want := range map[string]string{"0.0.0.0:7717": "127.0.0.1:7717", ":7717": "127.0.0.1:7717", "127.0.0.1:7717": "127.0.0.1:7717", "192.168.1.5:80": "192.168.1.5:80"} {
+		if got := dialAddr(in); got != want {
+			t.Fatalf("dialAddr(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]bool{"0.0.0.0:7717": true, ":7717": true, "192.168.1.5:7717": true, "127.0.0.1:7717": false, "localhost:7717": false, "[::1]:7717": false} {
+		if got := lanOpen(in); got != want {
+			t.Fatalf("lanOpen(%q) = %v, want %v", in, got, want)
+		}
+	}
+	if deviceName("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)") != "iPhone" || deviceName("curl/8") != "A device" {
+		t.Fatal("deviceName")
+	}
+}

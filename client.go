@@ -20,7 +20,7 @@ func homeDir() (string, error) { return os.UserHomeDir() }
 func post(cfg Config, path string, body any, timeout time.Duration, out any) error {
 	b, _ := json.Marshal(body)
 	c := &http.Client{Timeout: timeout}
-	resp, err := c.Post("http://"+cfg.Addr+path, "application/json", bytes.NewReader(b))
+	resp, err := c.Post("http://"+dialAddr(cfg.Addr)+path, "application/json", bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func runCLI(cfg Config, cmd string, args []string) error {
 	switch cmd {
 	case "status":
 		c := &http.Client{Timeout: 3 * time.Second}
-		resp, err := c.Get("http://" + cfg.Addr + "/health")
+		resp, err := c.Get("http://" + dialAddr(cfg.Addr) + "/health")
 		if err != nil {
 			return fmt.Errorf("daemon is down (%v). Start it with `agent-agent install` or `agent-agent serve`", err)
 		}

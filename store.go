@@ -155,6 +155,15 @@ CREATE TABLE IF NOT EXISTS digests (
 );
 
 CREATE TABLE IF NOT EXISTS kv (key text PRIMARY KEY, value text NOT NULL);
+-- phones and other devices allowed to open a machine's dashboard; only a hash of the key is kept
+CREATE TABLE IF NOT EXISTS devices (
+  id          bigserial PRIMARY KEY,
+  machine     text NOT NULL,
+  name        text NOT NULL DEFAULT '',
+  token_hash  text NOT NULL UNIQUE,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  last_seen   timestamptz NOT NULL DEFAULT now()
+);
 `
 
 type Store struct {

@@ -26,6 +26,8 @@
     try { localStorage.setItem("agent-agent-theme", theme); } catch (_) { /* private mode */ }
     const btn = $("#theme-toggle");
     if (btn) btn.innerHTML = icon(theme === "dark" ? "sun" : "moon");
+    const tc = document.querySelector('meta[name="theme-color"]'); // the phone's status bar follows the page
+    if (tc) tc.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || (theme === "dark" ? "#0f1115" : "#f3f4f7"));
   }
 
   /* ── Formatting ── */
@@ -175,6 +177,45 @@
       </div>`;
   }
 
+  /* ── Phone: a tab bar in place of the sidebar, and a sheet for the rest ── */
+  const TABS = [["sessions", "Sessions", "bot", "index.html"], ["goals", "Goals", "target", "goals.html"], ["messages", "Messages", "messages-square", "messages.html"], ["activity", "Activity", "activity", "activity.html"]];
+  const MORE = [["board", "Board", "clipboard", "board.html", "claimed resources and shared facts"], ["metrics", "Metrics", "chart-line", "metrics.html", "work, nudges and outcomes over time"], ["digest", "Digest", "scroll-text", "digest.html", "the daily summary"], ["settings", "Settings", "sliders-horizontal", "settings.html", "goals, restarts, Telegram, phone access"], ["guide", "Guide", "book-open", "guide.html", "how it all works"]];
+  function renderTabbar() {
+    const side = $("#sidebar");
+    if (!side) return;
+    let el = $("#tabbar");
+    if (!el) { el = document.createElement("nav"); el.id = "tabbar"; el.className = "tabbar"; el.setAttribute("aria-label", "Sections"); document.body.appendChild(el); }
+    const active = side.dataset.active || "";
+    const st = STATE || { sessions: [], messages: [] };
+    const ny = needsYou(st).length, unread = st.messages.filter((m) => !m.delivered_at).length;
+    const badge = { sessions: ny ? `<span class="bdg warn" title="${ny} need you">${ny}</span>` : "", messages: unread ? `<span class="bdg">${unread}</span>` : "" };
+    const inMore = MORE.some((m) => m[0] === active);
+    el.innerHTML = TABS.map(([id, label, ic, href]) => `<a href="${href}"${id === active ? ' aria-current="page"' : ""}>${icon(ic)}${badge[id] || ""}<span>${label}</span></a>`).join("")
+      + `<button id="tab-more"${inMore ? ' aria-current="page"' : ""} aria-haspopup="dialog">${icon("layout-grid")}<span>More</span></button>`;
+  }
+  function moreSheet() {
+    const st = STATE || {}, d = st.daemon || {};
+    const dark = document.documentElement.dataset.theme === "dark";
+    const s = modal(`<div class="modal-head"><h2>More</h2></div>
+      <div class="more-list">${MORE.map(([, label, ic, href, sub]) => `<a href="${href}"><span class="ic">${icon(ic)}</span><span>${label}<br><small>${sub}</small></span>${icon("chevron-right", "sm muted")}</a>`).join("")}
+        <button id="more-theme"><span class="ic">${icon(dark ? "sun" : "moon")}</span><span>${dark ? "Light" : "Dark"} appearance</span><span></span></button></div>
+      <div class="more-foot">${d.machine ? `Supervisor on ${esc(d.machine)} · v${esc(d.version || "")}` : "Agent-Agent"}</div>`);
+    $("#more-theme", s).addEventListener("click", () => { setTheme(dark ? "light" : "dark"); close(s); });
+    s.addEventListener("click", (e) => { if (e.target === s) close(s); });
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest("#tab-more")) moreSheet(); });
+
+  // On a phone a table is drawn as cards, and each cell says which column it is.
+  function labelCells() {
+    $$("table.tbl").forEach((t) => {
+      const heads = $$("thead th", t).map((th) => th.textContent.trim());
+      if (!heads.length) return;
+      $$("tbody > tr", t).forEach((tr) => Array.from(tr.children).forEach((td, i) => { if (heads[i] && !td.dataset.label && !td.hasAttribute("colspan")) td.dataset.label = heads[i]; }));
+    });
+  }
+  let labelQueued = false;
+  new MutationObserver(() => { if (labelQueued) return; labelQueued = true; requestAnimationFrame(() => { labelQueued = false; labelCells(); }); }).observe(document.documentElement, { childList: true, subtree: true });
+
   function renderTopbar() {
     const el = $("#topbar");
     if (!el) return;
@@ -191,14 +232,14 @@
           const last = i === crumbs.length - 1;
           const text = c.mono ? `<span class="mono">${esc(c.label)}</span>` : esc(c.label);
           const href = c.href || { Sessions: "index.html", Goals: "goals.html", Messages: "messages.html", Board: "board.html" }[c.label] || "#";
-          return (last ? `<span class="here truncate">${text}</span>` : `<a href="${href}">${text}</a>`) + (last ? "" : '<span class="sep">/</span>');
+          return (last ? `<span class="here truncate">${text}</span>` : `<a href="${href}"${href !== "#" ? " data-back" : ""}>${href !== "#" ? icon("chevron-left") : ""}${text}</a>`) + (last ? "" : '<span class="sep">/</span>');
         }).join("")}
       </nav>
       <span class="grow"></span>
       ${window.AA && !AA.live ? '<span class="chip" title="Opened from disk: illustrative data. The daemon serves the same pages with live data.">Mockup data</span>' : ""}
-      ${ny ? `<a class="btn sm" href="index.html#needs-you" title="Sessions that cannot continue without you" style="gap:7px;color:var(--warn)">${icon("hand")}<span class="num">${ny}</span> need you</a>` : ""}
-      <a class="btn sm ghost" href="index.html#working" title="Sessions working right now" style="gap:7px"><span class="eq"><i></i><i></i><i></i><i></i></span><span class="num">${working}</span> working</a>
-      <button class="btn sm" id="tb-send" title="Send a message to one session or all of them">${icon("send")}Message</button>
+      ${ny ? `<a class="btn sm" href="index.html#needs-you" title="Sessions that cannot continue without you" style="gap:7px;color:var(--warn)">${icon("hand")}<span class="num">${ny}</span><span class="lbl">&nbsp;need you</span></a>` : ""}
+      <a class="btn sm ghost" href="index.html#working" title="Sessions working right now" style="gap:7px"><span class="eq"><i></i><i></i><i></i><i></i></span><span class="num">${working}</span><span class="lbl">&nbsp;working</span></a>
+      <button class="btn sm" id="tb-send" title="Send a message to one session or all of them">${icon("send")}<span class="lbl">Message</span></button>
       <a class="icon-btn" href="guide.html" title="Guide" aria-label="Help">${icon("circle-help")}</a>
       <button class="icon-btn" id="theme-toggle" title="Toggle theme" aria-label="Toggle theme"></button>`;
     $("#tb-send", el).addEventListener("click", () => sendDialog());
@@ -434,12 +475,12 @@
       if (!failed) { failed = true; STATE = STATE || null; }
       const main = $("main.page");
       if (!STATE && main) { main.innerHTML = `<div class="notice bad">${icon("triangle-alert")}<div><strong>The supervisor is not answering.</strong> ${esc(e.message)}<div class="hint" style="margin-top:4px">Start it with <code>agent-agent serve</code>, or run <code>./install.sh</code> so launchd keeps it up.</div></div></div>`; }
-      renderSidebar(); renderTopbar(); setTheme(document.documentElement.dataset.theme || "light");
+      renderSidebar(); renderTopbar(); renderTabbar(); setTheme(document.documentElement.dataset.theme || "light");
       return;
     }
     // don't redraw under an open menu, dialog or a field the user is typing in
     const busy = $$(".menu").some((m) => !m.hidden && !m.closest(".sidebar")) || $(".scrim:not([hidden])") || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.activeElement.closest(".toolbar"));
-    renderSidebar(); renderTopbar();
+    renderSidebar(); renderTopbar(); renderTabbar();
     if (renderPage && !busy) { renderPage(STATE); }
     hydrate();
     setTheme(document.documentElement.dataset.theme || "light");
@@ -453,6 +494,6 @@
   }
 
   window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, SESSION, GOAL, EVENT, state: () => STATE };
-  renderSidebar(); renderTopbar(); hydrate();
+  renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

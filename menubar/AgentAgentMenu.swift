@@ -14,7 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var addr: String = {
         if let env = try? String(contentsOfFile: home + "/.agent-agent/env", encoding: .utf8) {
             for line in env.split(separator: "\n") where line.hasPrefix("AA_ADDR=") {
+                // listening on every interface: this app still reaches it locally
                 return String(line.dropFirst("AA_ADDR=".count)).trimmingCharacters(in: .whitespaces)
+                    .replacingOccurrences(of: "0.0.0.0:", with: "127.0.0.1:")
             }
         }
         return "127.0.0.1:7717"

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Agent-Agent">
+<meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Pair this device — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})();</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+<link rel="stylesheet" href="assets/mobile.css">
+<style>
+  body { min-height: 100dvh; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); background: var(--bg); }
+  .pair { width: min(400px, 100%); }
+  .pair .logo { display: flex; align-items: center; gap: 10px; justify-content: center; margin-bottom: 22px; color: var(--text-2); font-weight: 600; }
+  .pair .logo img { height: 22px; }
+  .pair .card { padding: 26px 22px 22px; text-align: center; }
+  .pair .glyph { width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 15px; display: grid; place-items: center; background: var(--accent-soft, var(--run-soft)); color: var(--accent); }
+  .pair .glyph svg { width: 26px; height: 26px; }
+  .pair h1 { font-size: 21px; font-weight: 680; letter-spacing: -.01em; }
+  .pair p { margin-top: 8px; font-size: 14.5px; line-height: 1.5; color: var(--text-2); }
+  .pair .code { width: 100%; margin-top: 20px; height: 64px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface-2); color: var(--text); text-align: center; font: 650 30px/1 var(--font-mono); letter-spacing: .32em; padding-left: .32em; outline: none; }
+  .pair .code:focus { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
+  .pair .code::placeholder { color: var(--text-4, var(--text-3)); opacity: .45; }
+  .pair .go { width: 100%; height: 50px; margin-top: 12px; border-radius: 14px; font-size: 16px; justify-content: center; }
+  .pair .err { min-height: 20px; margin-top: 12px; font-size: 13.5px; color: var(--bad); }
+  .pair .how { margin-top: 18px; padding: 14px 16px; border-radius: 12px; background: var(--surface-2); text-align: left; font-size: 13.5px; line-height: 1.55; color: var(--text-2); }
+  .pair .how b { color: var(--text); }
+  .pair .how code { font: 500 12.5px var(--font-mono); padding: 1px 6px; border-radius: 6px; background: var(--surface-3); }
+  .pair .foot { margin-top: 16px; text-align: center; font-size: 12.5px; color: var(--text-3); }
+</style>
+</head>
+<body>
+<main class="pair">
+  <div class="logo"><img src="assets/icon-180.png" alt="" style="width:28px;height:28px;border-radius:8px"><span>Agent-Agent</span></div>
+  <form class="card" id="f" autocomplete="off">
+    <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2.5"/><path d="M12 18h.01"/></svg></div>
+    <h1>Pair this device</h1>
+    <p>Type the six-digit code shown on your computer. You only do this once on this device.</p>
+    <input class="code" id="code" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Pairing code" autofocus>
+    <button class="btn primary go" id="go" disabled>Pair</button>
+    <div class="err" id="err" role="alert"></div>
+    <div class="how"><b>Where is the code?</b> On the computer, open the dashboard, go to <b>Settings → Phone access</b> and choose <b>Pair a phone</b>. Or run <code>agent-agent phone</code> in a terminal.</div>
+  </form>
+  <div class="foot">Sessions on that computer can be messaged and nudged from here, so it only lets in devices you pair.</div>
+</main>
+<script>
+(function () {
+  const code = document.getElementById("code"), go = document.getElementById("go"), err = document.getElementById("err");
+  // already paired (or opened on the computer itself): nothing to do here
+  fetch("/api/me", { cache: "no-store" }).then((r) => { if (r.ok) location.replace("/"); }).catch(() => {});
+  code.addEventListener("input", () => {
+    code.value = code.value.replace(/\D/g, "").slice(0, 6);
+    go.disabled = code.value.length !== 6;
+    err.textContent = "";
+    if (code.value.length === 6) submit();
+  });
+  let busy = false;
+  async function submit() {
+    if (busy || code.value.length !== 6) return;
+    busy = true; go.disabled = true; go.textContent = "Pairing…";
+    try {
+      const r = await fetch("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code.value }) });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) return location.replace("/");
+      err.textContent = d.text || "That did not work. Try again.";
+      code.value = ""; code.focus();
+    } catch (e) {
+      err.textContent = "Cannot reach the computer. Is it awake and on the same network?";
+    }
+    busy = false; go.textContent = "Pair"; go.disabled = true;
+  }
+  document.getElementById("f").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
+})();
+</script>
+</body>
+</html>

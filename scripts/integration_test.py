@@ -173,6 +173,66 @@ try:
     hook(7799, "UserPromptSubmit", B, "/tmp/projB", prompt="<task-notification><status>completed</status></task-notification>")
     ok(sql("select status from goals where session_id='%s' order by id desc limit 1" % B) == "active" and "task-notification" not in sql("select note from goals where session_id='%s' order by id desc limit 1" % B), "a finished background job re-opens a paused goal")
 
+    print("phone access")
+    import http.client
+    def raw(host, method, path, body=None, headers=None):
+        c = http.client.HTTPConnection(host, 7799, timeout=10)
+        h = dict(headers or {})
+        if body is not None:
+            h["Content-Type"] = "application/json"
+        c.request(method, path, json.dumps(body) if body is not None else None, h)
+        r = c.getresponse()
+        data = r.read().decode()
+        c.close()
+        return r.status, data, r.getheader("Set-Cookie") or "", r.getheader("Location") or ""
+    ph = get(7799, "/api/phone")
+    ok(not ph["enabled"] and ph["addresses"] == [] and ph["devices"] == [], "off by default: this machine only", ph)
+    ok(not post(7799, "/api/phone", {"action": "pair"})["ok"], "no pairing code while it is off")
+    ph = post(7799, "/api/phone", {"action": "enable"})
+    ok(ph["enabled"] and "AA_ADDR=0.0.0.0:7799" in open(os.path.join(WORK, "home", ".agent-agent", "env")).read(), "turning it on moves the listener and saves it", ph)
+    ok(get(7799, "/api/state")["daemon"]["version"] and hook(7799, "PostToolUse", A, proj, tool_name="Bash") is not None, "this machine still reaches it over loopback, hooks included")
+    lan = [a["url"] for a in ph["addresses"] if ".local" not in a["url"]]
+    if not lan:
+        print("  skip  no network address on this machine: the device checks need one")
+    else:
+        H = lan[0].split("//")[1].split(":")[0]
+        ok(raw(H, "GET", "/api/state")[0] == 401, "an unpaired device gets no data")
+        st_, _, _, loc = raw(H, "GET", "/")
+        ok(st_ == 302 and loc == "/login.html", "…and is sent to the pairing page", (st_, loc))
+        ok(raw(H, "GET", "/login.html")[0] == 200 and raw(H, "GET", "/assets/app.css")[0] == 200, "the pairing page and its styles are served")
+        ok(raw(H, "POST", "/hook", {"input": {}})[0] == 403 and raw(H, "POST", "/api/phone", {"action": "pair"})[0] == 403 and raw(H, "GET", "/health")[0] == 403, "hooks and device management are never open to the network")
+        ok(raw(H, "POST", "/op", {"op": "sessions", "args": {}})[0] == 401, "an unpaired device cannot run operations")
+        st_, body, _, _ = raw(H, "POST", "/api/pair", {"code": "123456"})
+        ok(st_ == 403 and "No pairing" in body, "no code has been made: pairing is refused", body)
+        code = post(7799, "/api/phone", {"action": "pair"})["pair"]["code"]
+        wrong = "111111" if code != "111111" else "222222"
+        st_, body, _, _ = raw(H, "POST", "/api/pair", {"code": wrong})
+        ok(st_ == 403 and "4 tries left" in body, "a wrong code is refused and counted", body)
+        st_, body, cookie, _ = raw(H, "POST", "/api/pair", {"code": code})
+        ok(st_ == 200 and "aa_device=" in cookie and "HttpOnly" in cookie, "the right code pairs the device", (st_, body))
+        ck = {"Cookie": cookie.split(";")[0]}
+        ok(raw(H, "GET", "/api/state", headers=ck)[0] == 200 and raw(H, "GET", "/", headers=ck)[0] == 200, "a paired device sees the dashboard")
+        ok(raw(H, "POST", "/op", {"op": "sessions", "args": {}}, headers=ck)[0] == 200, "…and can run operations")
+        ok(raw(H, "POST", "/op", {"op": "sessions", "args": {}}, headers=dict(ck, Origin="http://evil.example"))[0] == 403, "…but not from another site's page")
+        ok(raw(H, "POST", "/hook", {"input": {}}, headers=ck)[0] == 403 and raw(H, "POST", "/api/phone", {"action": "pair"}, headers=ck)[0] == 403, "even paired, it cannot fire hooks or pair other devices")
+        ok(raw(H, "POST", "/api/pair", {"code": code})[0] == 403, "a code works once")
+        ok(len(token := cookie.split("=")[1].split(";")[0]) == 64 and token not in sql("select token_hash from devices"), "only a hash of the device key is stored")
+        devs = get(7799, "/api/phone")["devices"]
+        ok(len(devs) == 1, "the device is listed on the computer", devs)
+        post(7799, "/api/phone", {"action": "revoke", "id": devs[0]["id"]})
+        ok(raw(H, "GET", "/api/state", headers=ck)[0] == 401, "removing it signs it out at once")
+        code = post(7799, "/api/phone", {"action": "pair"})["pair"]["code"]
+        for i in range(5):
+            raw(H, "POST", "/api/pair", {"code": wrong})
+        ok(raw(H, "POST", "/api/pair", {"code": code})[0] == 403, "five wrong tries kill the code, even for the right one")
+        post(7799, "/api/phone", {"action": "disable"})
+        try:
+            raw(H, "GET", "/login.html"); refused = False
+        except OSError:
+            refused = True
+        ok(refused and get(7799, "/api/state")["daemon"]["version"], "turned off, the network cannot connect and this machine still can")
+    post(7799, "/api/phone", {"action": "disable"})
+
     print("digest and metrics")
     sql("insert into samples (at, session_id, machine, status, has_goal) select date_trunc('minute', now()) - (i || ' minutes')::interval, '%s', 'laptop', case when i %% 3 = 0 then 'idle' else 'busy' end, true from generate_series(1, 240) i" % A)
     r = op(7799, "digest")

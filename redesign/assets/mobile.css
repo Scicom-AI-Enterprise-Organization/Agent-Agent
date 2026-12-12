@@ -1,0 +1,206 @@
+/* Agent-Agent on a phone. Tuned for iPhone 15 Pro and up (393 to 440 points wide), and it holds
+   for anything narrower than a small tablet.
+
+   What changes: the sidebar becomes a tab bar with a More sheet; tables become lists of cards,
+   each cell carrying its column name; dialogs rise from the bottom; controls grow to a thumb's
+   size; and nothing scrolls sideways except rows that are meant to (stats, filters). */
+
+.tabbar { display: none; }
+.crumbs > a[data-back] > .icon { display: none; }
+
+@media (max-width: 720px) {
+  :root { --topbar-h: 50px; --tabbar-h: 56px; --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px); }
+  html { -webkit-text-size-adjust: 100%; }
+  body { -webkit-tap-highlight-color: transparent; }
+
+  /* ── frame ── */
+  .app { display: block; min-height: 100dvh; }
+  .sidebar, .menu-btn { display: none !important; }
+  .main { min-height: 100dvh; }
+  .page { padding: 14px 14px calc(var(--tabbar-h) + var(--safe-b) + 28px); overflow-x: clip; }
+
+  .topbar { height: calc(var(--topbar-h) + var(--safe-t)); padding: var(--safe-t) 10px 0 16px; gap: 6px; }
+  .topbar .lbl, .topbar > .chip, .topbar > a[href="guide.html"], .topbar #theme-toggle { display: none; }
+  .topbar .btn.sm { height: 34px; min-width: 36px; padding: 0 9px; border-radius: 10px; font-size: 13.5px; }
+  .crumbs { gap: 2px; flex: 1; }
+  .crumbs > a, .crumbs > .sep { display: none !important; }
+  .crumbs > a[data-back] { display: inline-flex !important; align-items: center; gap: 1px; margin-left: -8px; padding: 6px 6px 6px 0; font-size: 16px; color: var(--accent-text); }
+  .crumbs > a[data-back] > .icon { display: inline-block; width: 22px; height: 22px; }
+  .crumbs > a[data-back] + .sep + .here, .crumbs > a[data-back] ~ .here { display: none; }
+  .crumbs .here { font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
+
+  .tabbar { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); height: calc(var(--tabbar-h) + var(--safe-b)); padding: 0 6px var(--safe-b);
+    background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px); border-top: 1px solid var(--border); }
+  .tabbar a, .tabbar button { position: relative; display: grid; justify-items: center; align-content: center; gap: 3px; border: 0; background: none; color: var(--text-3); font: 600 10.5px/1 var(--font-sans); letter-spacing: .01em; }
+  .tabbar .icon { width: 23px; height: 23px; }
+  .tabbar [aria-current="page"] { color: var(--accent-text); }
+  .tabbar .bdg { position: absolute; top: 6px; left: calc(50% + 6px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; display: grid; place-items: center; background: var(--accent); color: var(--accent-fg); font: 700 10.5px/1 var(--font-sans); box-shadow: 0 0 0 2px var(--surface); }
+  .tabbar .bdg.warn { background: var(--warn); color: #fff; }
+  .toast-host, .toasts { bottom: calc(var(--tabbar-h) + var(--safe-b) + 12px) !important; }
+
+  /* ── type and touch ── */
+  .page-title h1 { font-size: 24px; letter-spacing: -.02em; }
+  .btn { height: 40px; padding: 0 14px; border-radius: 11px; font-size: 14.5px; }
+  .btn.sm { height: 34px; padding: 0 11px; border-radius: 9px; font-size: 13.5px; }
+  .btn.icon-only { width: 40px; } .btn.sm.icon-only { width: 36px; }
+  .input, .select, .textarea, textarea, select, input[type="text"], input[type="search"], input[type="password"], input[type="time"], input[type="number"] { font-size: 16px !important; } /* below 16px iOS zooms the page on focus */
+  .input, .select { min-height: 42px; border-radius: 11px; }
+  .fchip { height: 34px; padding: 0 13px; font-size: 13.5px; }
+  .seg button { height: 30px; padding: 0 12px; font-size: 13px; }
+  .switch { transform: scale(1.18); transform-origin: right center; }
+
+  /* ── page head, toolbars ── */
+  .page-head { gap: 12px; }
+  .page-head > .actions, .page-head > .row { width: 100%; }
+  .page-head > .actions > .btn { flex: 1; }
+  .page-head > .actions > .pop-anchor, .page-head > .actions > .btn.icon-only { flex: none; }
+  .facts { font-size: 13.5px; gap: 4px 12px; }
+  .toolbar { gap: 10px; }
+  .toolbar .search { width: 100%; max-width: none; flex: 1 1 100%; }
+  .toolbar .search .input { width: 100%; }
+  .toolbar > .row.wrap, .toolbar > #chips, .toolbar > #days { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -14px; padding: 0 14px; width: calc(100% + 28px); max-width: none; }
+  .toolbar > .row.wrap::-webkit-scrollbar { display: none; }
+  .toolbar .totals { display: none; }
+  .toolbar > .seg { width: 100%; } .toolbar > .seg button { flex: 1; justify-content: center; }
+  .notice { padding: 12px 14px; border-radius: 12px; font-size: 14px; }
+  .notice-actions { flex-wrap: wrap; }
+
+  /* ── figures: one swipeable row instead of three stacked ── */
+  .stats { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin: 0 -14px; padding: 0 14px; gap: 10px; background: none; border: 0; border-radius: 0; }
+  .stats::-webkit-scrollbar { display: none; }
+  .stats .stat { flex: 0 0 43%; scroll-snap-align: start; padding: 13px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: none; }
+  .stats .stat .v { font-size: 24px; }
+
+  /* ── cards ── */
+  .card, .tbl-card { border-radius: 16px; }
+  .card-head { flex-wrap: wrap; gap: 10px; padding: 16px 16px 12px; }
+  .card-head > .row, .card-head > .seg, .card-head > .btn { flex: none; }
+  .card-head h2 { font-size: 16.5px; }
+  .card-body { padding-left: 16px; padding-right: 16px; }
+  .card-foot { padding: 12px 16px; flex-wrap: wrap; }
+  .cols, .sgrid, .mgrid, .ggrid { grid-template-columns: minmax(0, 1fr) !important; gap: 14px; }
+  .stack { gap: 14px; }
+  .setting { padding-left: 16px; padding-right: 16px; }
+  .choices { grid-template-columns: minmax(0, 1fr) !important; }
+  .checks-col { grid-template-columns: minmax(0, 1fr); }
+  .paircode { font-size: 30px; }
+
+  /* ── tables become cards. shell.js writes each cell's column name into data-label. ── */
+  .tbl-card { overflow: visible; background: none; border: 0; }
+  .tbl, .tbl tbody { display: block; width: 100%; }
+  .tbl thead { display: none; }
+  .tbl tr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 14px 16px; }
+  .tbl-card .tbl tr { margin-bottom: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+  .card .tbl tr { border-top: 1px solid var(--border); }
+  .tbl td, .tbl td.r { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 0 !important; border: 0 !important; background: none !important; text-align: left; font-size: 14px; min-width: 0; }
+  .tbl td[data-label]:not(:first-child)::before { content: attr(data-label); flex: none; font-size: 12.5px; color: var(--text-3); }
+  .tbl td:first-child { display: block; padding-right: 44px !important; font-size: 15px; }
+  .tbl td:first-child .t { font-size: 15.5px; font-weight: 600; }
+  .tbl td.acts { position: absolute; top: 10px; right: 10px; width: auto; display: block; }
+  .tbl td.acts::before { display: none; }
+  .tbl td.acts:empty, .tbl td:empty { display: none; }
+  .tbl td[colspan] { display: block; padding: 0 !important; }
+  .tbl td[colspan]::before { display: none; }
+  .tbl tr:has(> td[colspan]) { padding: 0; }
+  .tbl .when { display: inline-flex; margin: 0; gap: 6px; }
+  .tbl td .truncate { white-space: normal; }
+  .tbl .cellbar { flex: 1; justify-content: flex-end; }
+
+  /* the sessions list: who, then state, then the goal in full */
+  .stbl tr { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 10px; padding: 14px 14px 14px 16px; }
+  .stbl td:nth-child(1) { grid-column: 1 / -1; }
+  .stbl td:nth-child(2) { grid-column: 1; justify-content: flex-start; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .stbl td:nth-child(2)::before, .stbl td:nth-child(3)::before { display: none; }
+  .stbl td:nth-child(5) { grid-column: 2; grid-row: 2; flex-direction: row-reverse; gap: 5px; align-items: center; font-size: 12.5px; color: var(--text-3); white-space: nowrap; }
+  .stbl td:nth-child(5)::before { display: none; }
+  .stbl td:nth-child(5) .s { display: none; }
+  .stbl td:nth-child(3) { grid-column: 1 / -1; display: block; }
+  .stbl td:nth-child(4) { position: absolute; top: 17px; right: 56px; }
+  .stbl td:nth-child(4)::before { display: none; }
+  .stbl td:nth-child(4):not(:has(.pill)) { display: none; }
+  .stbl td:nth-child(4) .pill::after { content: " unread"; white-space: pre; }
+  .who .s { max-width: none; }
+  .gcell { max-width: none; gap: 7px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .gcell .gt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; font-size: 14.5px; line-height: 1.45; }
+  .gcell .gm { flex-wrap: wrap; gap: 6px 8px; }
+  .gcell .gp { white-space: normal; }
+  .gcell .gp .tx { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+  .stbl td:nth-child(3) > .btn { width: 100%; }
+
+  /* ── a session's page ── */
+  .page-head .who { align-items: flex-start; }
+  .goal-text { font-size: 15.5px; }
+  .goal-meter { flex-wrap: wrap; }
+  .goal-meter .meter { max-width: none; flex: 1 1 120px; }
+  .notes .n { grid-template-columns: 78px minmax(0, 1fr); gap: 8px; font-size: 14px; }
+  .nowline { flex-wrap: wrap; }
+  .checkbox .cmd { overflow-wrap: anywhere; white-space: normal; }
+  .tl .ev { padding: 11px 16px; font-size: 14px; grid-template-columns: 26px minmax(0, 1fr); }
+  .tl .ev time { grid-column: 2; line-height: 1.2; margin-top: -4px; }
+  .tl .ev .tag { max-width: 100%; }
+  .pager { padding: 10px 16px; flex-wrap: wrap; }
+  .thread .msg { padding-left: 16px; padding-right: 16px; }
+  .thread .msg .bd { font-size: 14.5px; }
+  .kv.one > div { gap: 12px; }
+  .kv dd { overflow-wrap: anywhere; text-align: right; }
+  .dg { padding: 13px 16px; }
+  .guide { font-size: 14.5px; }
+  .snippet { font-size: 12.5px; }
+  .addr { flex-wrap: wrap; gap: 4px 12px; }
+
+
+  /* refinements */
+  .facts > span + span::before { display: none; }
+  .facts { gap: 3px 14px; }
+  .tbl .when { display: contents; }
+  .switch { transform-origin: left center; }
+  .setting > .ctl { margin-top: 2px; }
+  .nowline { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 11px 13px; border-radius: 12px; font-size: 14px; }
+  .nowline .tx { grid-column: 1 / -1; grid-row: 2; }
+  .card-foot > .icon { flex: none; }
+  .card-foot > span { flex: 1 1 0; min-width: 0; }
+  .card-foot > .link { margin-left: auto; }
+  .gtbl td:nth-child(4), .gtbl td:nth-child(5) { justify-content: flex-start; gap: 0; align-items: center; }
+  .gtbl td:nth-child(4)::before, .gtbl td:nth-child(5)::before { margin-right: auto; }
+  .gtbl td:nth-child(4) .meter { margin: 0 0 0 10px !important; }
+  .gtbl td:nth-child(5) .s { margin-left: 8px; }
+  .gtbl td:nth-child(5) .s::before { content: "· "; }
+
+  /* ── charts ── */
+  .chart-host .legend { gap: 6px 14px; font-size: 12.5px; }
+  .ctip { max-width: calc(100vw - 60px); }
+  .hb { grid-template-columns: 104px minmax(0, 1fr); }
+  .tview-scroll .tbl, .tview-scroll .tbl tbody { display: table; } /* a chart's table twin stays a table */
+  .tview-scroll .tbl thead { display: table-header-group; }
+  .tview-scroll .tbl tbody { display: table-row-group; }
+  .tview-scroll .tbl tr { display: table-row; padding: 0; }
+  .tview-scroll .tbl td, .tview-scroll .tbl td.r, .tview-scroll .tbl td:first-child { display: table-cell; padding: 7px 10px !important; border-top: 1px solid var(--border) !important; font-size: 12.5px; white-space: nowrap; }
+  .tview-scroll .tbl td.r { text-align: right; }
+  .tview-scroll .tbl td::before { display: none !important; }
+  .tview-scroll { overflow: auto; }
+
+  /* ── dialogs rise from the bottom; menus become sheets too ── */
+  .scrim { place-items: end center; padding: 0; }
+  .modal, .modal.wide { width: 100%; max-height: calc(100dvh - 44px - var(--safe-t)); border-radius: 20px 20px 0 0; border-width: 1px 0 0; animation: sheet-up .22s cubic-bezier(.2, .8, .2, 1); }
+  .modal::before { content: ""; flex: none; width: 38px; height: 5px; margin: 8px auto 0; border-radius: 999px; background: var(--border-strong); }
+  .modal-head { padding: 12px 18px 10px; }
+  .modal-head h2 { font-size: 19px; }
+  .modal-body { padding: 4px 18px 16px; }
+  .modal-foot { padding: 12px 18px calc(12px + var(--safe-b)); border-radius: 0; }
+  .modal-foot .btn { flex: 1; height: 46px; font-size: 15.5px; }
+  .modal:not(:has(.modal-foot)) { padding-bottom: var(--safe-b); }
+  @keyframes sheet-up { from { transform: translateY(24px); opacity: .6; } }
+  .menu:not([hidden]) { position: fixed !important; z-index: 90; left: 10px !important; right: 10px !important; top: auto !important; bottom: calc(var(--tabbar-h) + var(--safe-b) + 10px) !important; min-width: 0 !important; padding: 6px; border-radius: 16px; box-shadow: 0 0 0 100vmax rgba(10, 13, 20, .42), var(--shadow-pop); }
+  .menu a, .menu button { min-height: 46px; font-size: 15.5px; border-radius: 11px; }
+  .more-list { display: grid; padding: 0 10px 8px; }
+  .more-list a, .more-list button { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 54px; padding: 0 8px; border: 0; border-top: 1px solid var(--border); background: none; text-align: left; font-size: 16px; font-weight: 550; color: var(--text); }
+  .more-list > :first-child { border-top: 0; }
+  .more-list .ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); }
+  .more-list small { font-size: 13px; font-weight: 450; color: var(--text-3); }
+  .more-foot { padding: 12px 18px 6px; font-size: 12.5px; color: var(--text-3); text-align: center; }
+}
+
+/* Opened from the Home Screen there is no browser chrome: the status bar sits over the page. */
+@media (max-width: 720px) and (display-mode: standalone) {
+  .topbar { background: color-mix(in srgb, var(--bg) 90%, transparent); }
+}

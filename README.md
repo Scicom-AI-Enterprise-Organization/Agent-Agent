@@ -116,6 +116,19 @@ Each session gets a name: its folder name, with `-2`, `-3` added when two sessio
 
 **The board.** `claim gpu-1023:4 for 90 minutes` succeeds for the first session and fails for the second, which is told who holds it and until when. A claim ends when it is released, when its time runs out, or when its session exits. A session is told what is claimed when it starts. You can post facts and release claims from the **Board** page or with `agent-agent board`.
 
+## On your phone
+
+The dashboard has a phone layout (a tab bar, cards instead of tables, charts you can tap), and it can be added to the Home Screen as an app.
+
+```
+agent-agent phone        # opens the dashboard to other devices, prints the addresses and a pairing code
+agent-agent phone off    # back to this computer only
+```
+
+Or Settings → **Phone access**. Open one of the addresses on the phone and type the six-digit code. The code is good for 10 minutes, one device and five tries; after that the device keeps a key for 180 days, and you can remove it in Settings.
+
+Why a code: from the dashboard a session can be messaged and nudged, and sessions often run with permissions bypassed. So a device that is not paired gets the pairing page and nothing else, hooks and device management never leave the computer, and only a hash of each device key is stored. The connection is plain HTTP: on Tailscale it is encrypted by Tailscale, on ordinary Wi-Fi it is not, so prefer Tailscale outside a network you trust.
+
 ## Telegram
 
 Settings → Telegram:
@@ -238,7 +251,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `AA_DSN` | local socket, db `agent_agent` | Postgres connection string |
-| `AA_ADDR` | `127.0.0.1:7717` | where the supervisor listens (restart needed) |
+| `AA_ADDR` | `127.0.0.1:7717` | where the supervisor listens; `0.0.0.0:7717` opens it to paired devices (see *On your phone*) |
 | `AA_MACHINE` | the hostname | this machine's name on the dashboard |
 | `AA_JUDGE` | `claude` | `none` = no model check; a session is pushed until it calls `goal_done` or its check passes |
 | `AA_JUDGE_MODEL` | `haiku` | model alias for the check |

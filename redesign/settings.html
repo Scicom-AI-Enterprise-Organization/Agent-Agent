@@ -2,11 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Agent-Agent">
+<meta name="theme-color" content="#f3f4f7">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>Settings — Agent-Agent</title>
 <script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
 <link rel="stylesheet" href="assets/app.css">
 <link rel="stylesheet" href="assets/agent.css">
+<link rel="stylesheet" href="assets/mobile.css">
 </head>
 <body>
 <div class="app">
@@ -22,7 +29,7 @@
       </div>
       <div class="sgrid" style="margin-top:20px">
         <div class="stack"><div id="s-goal"></div><div id="s-restore"></div><div id="s-daemon"></div></div>
-        <div class="stack"><div id="s-tg"></div><div id="s-digest"></div><div id="s-machines"></div></div>
+        <div class="stack"><div id="s-phone"></div><div id="s-tg"></div><div id="s-digest"></div><div id="s-machines"></div></div>
       </div>
     </main>
   </div>
@@ -96,8 +103,45 @@
       </dl></div></div>`;
   }
 
+  // Phone access: its own call, because only this machine may read or change it.
+  let PH = null, phBusy = false;
+  function phoneCard() {
+    const head = `<div class="card-head"><div><h2>${icon("phone")}Phone access</h2><p>Open this dashboard on your phone. Off, only this computer can reach it.</p></div></div>`;
+    if (!PH) return `<div class="card" id="phone">${head}<div class="card-empty">Loading…</div></div>`;
+    if (PH.remote) return `<div class="card" id="phone">${head}<div class="setting"><div><h3>This is a paired device</h3><div class="desc">Pairing and removing devices is done on the computer itself, in Settings there or with <code>agent-agent phone</code>.</div></div><div class="ctl"><button class="btn sm danger" id="ph-out">${icon("log-out")}Sign this device out</button></div></div></div>`;
+    const on = PH.enabled, pair = PH.pair;
+    const sw = `<label class="switch"><input type="checkbox" id="ph-on" ${on ? "checked" : ""}><span></span></label>`;
+    let body = `<div class="setting"><div><h3>Let other devices open the dashboard</h3><div class="desc">The supervisor then listens on every network interface instead of this computer only. A device sees nothing until you pair it with a code, because from here sessions can be messaged and nudged.</div></div><div class="ctl">${sw}</div></div>`;
+    if (on) {
+      body += `<div class="setting"><div class="full"><h3>1. Open one of these on the phone</h3>
+          <div class="addrs">${(PH.addresses || []).map((a) => `<div class="addr"><button class="link mono" data-copy="${esc(a.url)}" data-copy-label="Address copied">${esc(a.url.replace(/\/$/, ""))}</button><span class="muted">${esc(a.label)}</span></div>`).join("") || '<div class="desc">This computer has no network address right now.</div>'}</div>
+          <div class="desc" style="margin-top:8px">The phone has to be on the same Wi-Fi, or on Tailscale with this computer. Over plain Wi-Fi the connection is not encrypted; over Tailscale it is. If the page does not load, allow incoming connections for <code>agent-agent</code> in the macOS firewall.</div></div></div>
+        <div class="setting"><div class="full"><h3>2. Type a pairing code there</h3>
+          ${pair ? `<div class="paircode" data-copy="${esc(pair.code)}" data-copy-label="Code copied" title="Click to copy">${esc(pair.code)}</div><div class="desc">Good for 10 minutes and for one device. ${pair.tries_left < 5 ? `<b>${pair.tries_left}</b> tries left. ` : ""}This page updates when the phone is paired.</div>`
+                 : `<button class="btn primary" id="ph-pair" style="margin-top:8px">${icon("plus")}Pair a phone</button><div class="desc" style="margin-top:8px">Shows a six-digit code. Then use Share → Add to Home Screen on the phone to keep it as an app.</div>`}</div></div>`;
+    }
+    const D = PH.devices || [];
+    if (D.length) body += `<div class="setting"><div class="full"><h3>Paired devices</h3><div class="addrs">${D.map((d) => `<div class="addr"><span><b>${esc(d.name)}</b> <span class="muted">paired ${esc(rel(d.created_at))} · last used ${esc(rel(d.last_seen))}</span></span><button class="btn sm danger" data-ph-revoke="${d.id}">Remove</button></div>`).join("")}</div>${on ? "" : '<div class="desc" style="margin-top:8px">They cannot reach the dashboard while access is off.</div>'}</div></div>`;
+    return `<div class="card" id="phone">${head}${body}</div>`;
+  }
+  async function loadPhone(action, id) {
+    if (phBusy && !action) return;
+    phBusy = true;
+    try {
+      const me = PH && PH.remote ? { local: false } : await AA.me();
+      if (!me.local) PH = { remote: true };
+      else {
+        const r = await AA.phone(action, id);
+        if (r.ok === false) toast(r.text, "triangle-alert"); else PH = r;
+      }
+    } catch (e) { if (action) toast("That did not work: " + e.message, "triangle-alert"); }
+    phBusy = false;
+    if (!editing($("#s-phone"))) { $("#s-phone").innerHTML = phoneCard(); UI.hydrate($("#s-phone")); }
+  }
+
   UI.page((st) => {
     const s = st.settings;
+    loadPhone();
     // the parts that change by themselves redraw; a part you are typing in does not
     if (!editing($("#s-tg"))) $("#s-tg").innerHTML = telegram(st);
     $("#s-machines").innerHTML = machines(st);
@@ -131,6 +175,11 @@
 
   document.addEventListener("change", (e) => {
     const el = e.target;
+    if (el.id === "ph-on") {
+      if (el.checked) return void loadPhone("enable").then(() => toast("Other devices can now reach the dashboard. Pair one to let it in.", "phone"));
+      el.checked = true;
+      return void confirm({ title: "Turn off phone access?", body: "The dashboard goes back to this computer only. Paired devices are kept for next time.", action: "Turn off", danger: true, onConfirm: () => loadPhone("disable") });
+    }
     if (el.dataset.kind) {
       const kinds = $$("#s-tg [data-kind]").filter((b) => b.checked).map((b) => b.dataset.kind);
       return void save({ AA_TELEGRAM_NOTIFY: kinds.join(",") });
@@ -144,6 +193,10 @@
     save({ [k]: String(v).trim() });
   });
   document.addEventListener("click", async (e) => {
+    if (e.target.closest("#ph-pair")) return void loadPhone("pair");
+    if (e.target.closest("#ph-out")) return void confirm({ title: "Sign this device out?", body: "It will need a new pairing code to get back in.", action: "Sign out", danger: true, onConfirm: () => AA.logout().then(() => location.replace("/login.html")) });
+    const rv = e.target.closest("[data-ph-revoke]");
+    if (rv) return void confirm({ title: "Remove this device?", body: "It is signed out at once and needs a new pairing code to get back in.", action: "Remove", danger: true, onConfirm: () => loadPhone("revoke", +rv.dataset.phRevoke) });
     const b = e.target.closest("#tg-save, #tg-remove, #tg-unpair, #tg-test"); if (!b) return;
     if (b.id === "tg-test") {
       let res; try { res = await AA.op("notify_test"); } catch (err) { res = { ok: false, text: err.message }; }
