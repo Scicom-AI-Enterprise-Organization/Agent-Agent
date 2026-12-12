@@ -371,7 +371,7 @@ func (s *Server) autoResume(ctx context.Context, alive []*Session) {
 	now := time.Now()
 	up := 0 // 0 unknown, 1 up, 2 down
 	for _, sess := range alive {
-		if sess.Transcript == "" {
+		if s.transcriptOf(ctx, sess) == "" {
 			continue
 		}
 		last, ok := lastTurn(sess.Transcript)

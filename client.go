@@ -64,8 +64,12 @@ func runHook(cfg Config) {
 // ---------------- CLI ----------------
 
 func callOp(cfg Config, op string, args map[string]string) (string, error) {
+	return callOpT(cfg, op, args, 30*time.Second)
+}
+
+func callOpT(cfg Config, op string, args map[string]string, timeout time.Duration) (string, error) {
 	var resp opResp
-	if err := post(cfg, "/op", opReq{Op: op, Args: args}, 30*time.Second, &resp); err != nil {
+	if err := post(cfg, "/op", opReq{Op: op, Args: args}, timeout, &resp); err != nil {
 		return "", fmt.Errorf("daemon not reachable at %s (%v). Is it running? `agent-agent status`", cfg.Addr, err)
 	}
 	if !resp.OK {
@@ -93,9 +97,12 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		out, err = callOp(cfg, "sessions", map[string]string{"all": strconv.FormatBool(all)})
 	case "goal":
 		if len(args) < 2 {
-			return errors.New("usage: agent-agent goal <session> <text> | --done | --cancel")
+			return errors.New("usage: agent-agent goal <session> <text> | --done | --cancel\n" +
+				"       agent-agent goal <session|all> --suggest | --auto")
 		}
 		switch args[1] {
+		case "--suggest", "--auto":
+			return suggestCLI(cfg, args[0], args[1] == "--auto")
 		case "--done":
 			out, err = callOp(cfg, "goal_done", map[string]string{"session": args[0], "evidence": "marked done by user"})
 		case "--cancel":
@@ -134,6 +141,42 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		return err
 	}
 	fmt.Println(strings.TrimRight(out, "\n"))
+	return nil
+}
+
+// suggestCLI prints the goal each session's history points to; with set, it also sets the
+// ones that still have work left.
+func suggestCLI(cfg Config, spec string, set bool) error {
+	fmt.Fprintln(os.Stderr, "Reading session history…")
+	raw, err := callOpT(cfg, "goal_suggest", map[string]string{"session": spec}, 10*time.Minute)
+	if err != nil {
+		return err
+	}
+	var list []Suggestion
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return err
+	}
+	label := map[string]string{"open": "work left", "done": "finished", "needs_you": "waiting on you",
+		"unclear": "no clear goal", "has_goal": "already has a goal", "error": "could not read"}
+	for _, g := range list {
+		fmt.Printf("\n%s  [%s]\n", g.Session, label[g.State])
+		if g.Goal != "" {
+			fmt.Printf("  goal: %s\n", g.Goal)
+		}
+		if g.Why != "" {
+			fmt.Printf("  why:  %s\n", g.Why)
+		}
+		if set && g.State == "open" && g.Goal != "" {
+			if out, err := callOp(cfg, "goal_set", map[string]string{"session": g.SessionID, "goal": g.Goal}); err != nil {
+				fmt.Printf("  not set: %v\n", err)
+			} else {
+				fmt.Printf("  -> %s\n", strings.SplitN(out, ":", 2)[0])
+			}
+		}
+	}
+	if !set {
+		fmt.Println("\nNothing was set. Use --auto to set the ones with work left, or: agent-agent goal <session> <text>")
+	}
 	return nil
 }
 

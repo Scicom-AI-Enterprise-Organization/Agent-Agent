@@ -177,7 +177,23 @@ end tell`, asQuote(tty), asQuote(text))
 		if err := os.WriteFile(tmp, b, 0o644); err != nil {
 			return err
 		}
-		return os.Rename(tmp, filepath.Join(dir, fmt.Sprintf("%d-%d.json", s.PID, time.Now().UnixNano())))
+		job := filepath.Join(dir, fmt.Sprintf("%d-%d.json", s.PID, time.Now().UnixNano()))
+		if err := os.Rename(tmp, job); err != nil {
+			return err
+		}
+		old := filepath.Join(home, ".claude", "session-restore", "send")
+		if !dirExists(old) {
+			return nil
+		}
+		for i := 0; i < 16; i++ { // the extension polls every 1.5 s
+			time.Sleep(250 * time.Millisecond)
+			if _, err := os.Stat(job); err != nil {
+				return nil // claimed
+			}
+		}
+		// not taken: a window still running the csr extension may own this terminal
+		_ = os.Rename(job, filepath.Join(old, filepath.Base(job)))
+		return nil
 	}
 	return errors.New("don't know how to type into this terminal (run claude in tmux, Terminal.app, iTerm or VS Code)")
 }

@@ -44,10 +44,26 @@ Reply with ONLY one JSON object, no prose:
 // whether the goal is done. Hooks and MCP are disabled for that call so it doesn't recurse.
 func judge(ctx context.Context, cfg Config, g *Goal, last string) (Verdict, error) {
 	prompt := fmt.Sprintf(judgePrompt, g.Text, orNone(tail(g.Note, 2000)), tail(last, 6000))
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	var v Verdict
+	if err := askClaude(ctx, cfg.JudgeModel, prompt, 90*time.Second, &v); err != nil {
+		return Verdict{}, fmt.Errorf("judge: %w", err)
+	}
+	switch v.Verdict {
+	case "done", "continue", "needs_user", "waiting":
+	default:
+		v.Verdict = "continue"
+	}
+	return v, nil
+}
+
+// askClaude runs one prompt through the local claude CLI (the user's own login) and decodes
+// the JSON object in its answer. No tools, no MCP, no hooks, nothing saved: it cannot act,
+// and it does not show up as a session of its own.
+func askClaude(ctx context.Context, model, prompt string, timeout time.Duration, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, claudeBin(), "-p",
-		"--model", cfg.JudgeModel,
+		"--model", model,
 		"--no-session-persistence",
 		"--strict-mcp-config",
 		"--tools", "",
@@ -56,26 +72,20 @@ func judge(ctx context.Context, cfg Config, g *Goal, last string) (Verdict, erro
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Env = append(os.Environ(), "AA_DISABLE=1")
 	cmd.Dir = os.TempDir()
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
+	var stdout, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &errb
 	if err := cmd.Run(); err != nil {
-		return Verdict{}, fmt.Errorf("judge: %v: %s", err, tail(errb.String(), 300))
+		return fmt.Errorf("%v: %s", err, tail(errb.String()+stdout.String(), 300))
 	}
-	s := out.String()
+	s := stdout.String()
 	i, j := strings.Index(s, "{"), strings.LastIndex(s, "}")
 	if i < 0 || j <= i {
-		return Verdict{}, fmt.Errorf("judge: no JSON in %q", tail(s, 300))
+		return fmt.Errorf("no JSON in %q", tail(s, 300))
 	}
-	var v Verdict
-	if err := json.Unmarshal([]byte(s[i:j+1]), &v); err != nil {
-		return Verdict{}, fmt.Errorf("judge: %v in %q", err, tail(s, 300))
+	if err := json.Unmarshal([]byte(s[i:j+1]), out); err != nil {
+		return fmt.Errorf("%v in %q", err, tail(s, 300))
 	}
-	switch v.Verdict {
-	case "done", "continue", "needs_user", "waiting":
-	default:
-		v.Verdict = "continue"
-	}
-	return v, nil
+	return nil
 }
 
 func claudeBin() string {

@@ -16,6 +16,7 @@ type Config struct {
 	Addr       string        // daemon listen address (loopback only)
 	Judge      string        // "claude" (ask a small model whether the goal is done) or "none"
 	JudgeModel string        // model alias for the judge
+	InferModel string        // model alias for suggesting a goal from a session's history
 	MaxNudges  int           // Stop-hook continues per goal before it is marked stalled
 	MaxWakes   int           // watchdog wakes in a row (no human prompt) before stalled
 	IdleWake   time.Duration // idle this long with an active goal -> watchdog wakes it
@@ -30,7 +31,7 @@ type Config struct {
 }
 
 // settingKeys are the keys the dashboard may write to ~/.agent-agent/env.
-var settingKeys = []string{"AA_JUDGE", "AA_JUDGE_MODEL", "AA_MAX_NUDGES", "AA_MAX_WAKES", "AA_IDLE_WAKE",
+var settingKeys = []string{"AA_JUDGE", "AA_JUDGE_MODEL", "AA_INFER_MODEL", "AA_MAX_NUDGES", "AA_MAX_WAKES", "AA_IDLE_WAKE",
 	"AA_RECHECK", "AA_MSG_WAKE", "AA_RESTORE", "AA_TARGET", "AA_VSCODE_WORKSPACE", "AA_AUTO_RESUME", "AA_RESUME_TEXT"}
 
 // saveSettings rewrites the given keys in ~/.agent-agent/env and keeps every other line.
@@ -108,6 +109,7 @@ func loadConfig() Config {
 		Addr:       get("AA_ADDR", "127.0.0.1:7717"),
 		Judge:      get("AA_JUDGE", "claude"),
 		JudgeModel: get("AA_JUDGE_MODEL", "haiku"),
+		InferModel: get("AA_INFER_MODEL", "sonnet"),
 		MaxNudges:  num("AA_MAX_NUDGES", 25),
 		MaxWakes:   num("AA_MAX_WAKES", 12),
 		IdleWake:   dur("AA_IDLE_WAKE", 15*time.Minute),

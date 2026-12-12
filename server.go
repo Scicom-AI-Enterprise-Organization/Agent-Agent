@@ -186,6 +186,11 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 					fromAA, g.Text))
 			}
 		}
+		if !human && strings.HasPrefix(p, fromAA) {
+			if g, _ := st.ActiveGoal(ctx, sess.ID); g != nil {
+				extra = append(extra, goalBrief(g))
+			}
+		}
 		if t := s.inbox(ctx, sess); t != "" {
 			extra = append(extra, t)
 		}
@@ -254,9 +259,14 @@ func (s *Server) goalFromPrompt(ctx context.Context, sess *Session, text string)
 		return fromAA + " Could not save the goal: " + err.Error()
 	}
 	s.st.Event(ctx, sess.ID, "goal_set", head(g.Text, 200))
-	return fmt.Sprintf(`%s Goal registered for this session: %s
+	return goalBrief(g)
+}
 
-agent-agent will keep you working until it is done: when you stop, it checks the goal and sends you back to work if it isn't finished. So don't stop to ask "should I continue?". Continue. When the goal is fully done and verified, call the agent-agent goal_done tool with the evidence. Call goal_blocked only if you need something only the human can give (a decision, a credential, approval for something risky). Use goal_progress to record milestones.`, fromAA, g.Text)
+// goalBrief tells a session what its goal is and how the supervision works.
+func goalBrief(g *Goal) string {
+	return fmt.Sprintf(`%s Your goal for this session: %s
+
+agent-agent will keep you working until it is done: when you stop, it checks the goal and sends you back to work if it isn't finished. So don't stop to ask "should I continue?". Continue. When the goal is fully done and verified, call the agent-agent goal_done tool with the evidence. Call goal_blocked only if you need something only the human can give (a decision, a credential, approval for something risky). If you are waiting on a long job, say so and stop: you will be woken later to check on it. Use goal_progress to record milestones.`, fromAA, g.Text)
 }
 
 func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[string]any, error) {
@@ -296,7 +306,7 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 
 	last := in.LastAssistant
 	if last == "" {
-		last = lastAssistantText(sess.Transcript)
+		last = lastAssistantText(s.transcriptOf(ctx, sess))
 	}
 	v := Verdict{Verdict: "continue", Reason: "the goal has not been marked done"}
 	if s.c().Judge == "claude" {

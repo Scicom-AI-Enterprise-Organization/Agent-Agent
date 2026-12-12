@@ -29,6 +29,11 @@
         </ul>
         <p><code>goal: off</code> drops the goal, <code>goal: done</code> closes it, <code>goal: ?</code> shows it. You can do the same from the Sessions page or with <code>agent-agent goal &lt;session&gt; &lt;text&gt;</code>.</p>
 
+        <h2>Goals from a session's history</h2>
+        <p>For sessions that are already under way you do not have to write the goals yourself. <b>Set all goals</b> on the Sessions page reads what you typed in each session and where the agent left off, and proposes a goal for each: work left, finished, waiting on you, or no clear goal. The ones with work left are ticked. Edit them if you like, then set them together. From the command line:</p>
+        <pre>agent-agent goal all --suggest      propose, set nothing
+agent-agent goal all --auto         propose, and set the ones with work left</pre>
+
         <h2>Sessions talking to each other</h2>
         <p>Every session has a name (its folder, by default). Ask one to tell another something and it uses these tools:</p>
         <ul>

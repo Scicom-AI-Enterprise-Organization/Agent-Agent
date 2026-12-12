@@ -147,11 +147,33 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		st.Event(ctx, me.ID, "goal_set", head(text, 200))
 		if req.PID == 0 && me.Status == "idle" && claudeAlive(me.PID) { // set by the human from the CLI
-			if err := inject(me, fromAA+" New goal from the user: "+head(text, 400)); err == nil {
+			if err := inject(me, fromAA+" The user gave this session a goal (attached). Pick it up and keep going until it is done."); err == nil {
 				_ = st.Exec(ctx, `UPDATE sessions SET last_wake=now() WHERE id=$1`, me.ID)
 			}
 		}
 		return fmt.Sprintf("Goal #%d set for %s (up to %d nudges): %s", g.ID, me.Name, g.MaxNudges, g.Text), nil
+
+	case "goal_suggest": // read the session's history and propose its goal (sets nothing)
+		spec := a["session"]
+		if spec == "" {
+			me, err := s.caller(ctx, req)
+			if err != nil {
+				return "", err
+			}
+			spec = me.ID
+		}
+		list, err := st.Resolve(ctx, spec)
+		if err != nil {
+			return "", err
+		}
+		var alive []*Session
+		for _, x := range list {
+			if x.Status != "dead" && x.Status != "ended" || len(list) == 1 {
+				alive = append(alive, x)
+			}
+		}
+		b, _ := json.Marshal(s.suggestGoals(ctx, alive))
+		return string(b), nil
 
 	case "goal_progress":
 		me, err := s.caller(ctx, req)

@@ -126,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(sub)
         }
         m.addItem(.separator())
+        add(m, "Set all goals…", #selector(setAllGoals))
         add(m, "Message all sessions…", #selector(messageAll))
         let set = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
         set.submenu = settingsMenu()
@@ -198,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func openDashboard() { open("/") }
     @objc func openSettings() { open("/settings.html") }
+    @objc func setAllGoals() { open("/index.html#set-goals") }
     @objc func openSession(_ i: NSMenuItem) { open("/session.html?id=" + (i.representedObject as? String ?? "")) }
     func open(_ path: String) { if let u = URL(string: base + path) { NSWorkspace.shared.open(u) } }
     @objc func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: home + "/.agent-agent/daemon.log")) }

@@ -27,6 +27,8 @@ Everyday:
   agent-agent ls [-a]                  sessions, status, goals, unread messages
   agent-agent goal <session> <text>    give a session a goal (it is kept working until done)
   agent-agent goal <session> --done|--cancel
+  agent-agent goal <session|all> --suggest   read the session history and propose its goal
+  agent-agent goal <session|all> --auto      same, and set it where work is left
   agent-agent send <session|all> <text>  send a message to session(s) as "user"
   agent-agent wake <session> [text]    type text into a session's terminal now
   agent-agent resume <session>         reopen an exited session

@@ -71,6 +71,22 @@ It gives up (the goal is marked **stalled** and you are notified) after 25 nudge
 
 `goal: off` drops the goal, `goal: done` closes it, `goal: ?` shows it. A session can also set its own goal when you ask it to ("set a goal to…").
 
+### Goals from a session's history
+
+For sessions that are already under way you do not have to write the goals. The supervisor reads each session's transcript (what you typed, the latest compaction summary, the agent's last message) and proposes a goal with one of four states: **work left**, **finished**, **waiting on you**, **no clear goal**.
+
+- **Dashboard:** **Set all goals** on the Sessions page lists a proposal for every session without a goal. The ones with work left are ticked. Edit, tick or untick, then set them in one click. The same proposal is available for a single session under **Suggest from its history** in the goal dialog.
+- **Menu bar:** **Set all goals…** opens that dialog.
+- **Command line:**
+
+```bash
+agent-agent goal all --suggest        # propose, set nothing
+agent-agent goal all --auto           # propose, and set the ones with work left
+agent-agent goal <session> --auto
+```
+
+Setting a goal on an idle session wakes it, so it starts working right away. Reading the history uses one `sonnet` call per session (`AA_INFER_MODEL`).
+
 ### Sessions talking to each other
 
 Each session gets a name: its folder name, with `-2`, `-3` added when two sessions share a folder. Ask one session to tell another something and it uses the MCP tools:
@@ -140,6 +156,7 @@ Stored in `~/.agent-agent/env`, editable from the dashboard, the menu bar or by 
 | `AA_ADDR` | `127.0.0.1:7717` | where the supervisor listens (restart needed) |
 | `AA_JUDGE` | `claude` | `none` = no model check; a session is pushed until it calls `goal_done` |
 | `AA_JUDGE_MODEL` | `haiku` | model alias for the check |
+| `AA_INFER_MODEL` | `sonnet` | model alias for proposing a goal from a session's history |
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
 | `AA_MAX_WAKES` | `12` | wake-ups in a row with no prompt from you |
 | `AA_IDLE_WAKE` | `15m` | idle this long with a goal, then woken |
@@ -179,6 +196,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | --- | --- |
 | `server.go` | hook handling: registering sessions, goal enforcement on `Stop`, message injection |
 | `judge.go` | the done / continue / waiting / needs-you check |
+| `infer.go` | proposing a goal from a session's transcript |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `restore.go` | reboot restore, process scan, network-error resume |
 | `ops.go`, `client.go` | the operations behind the MCP tools, CLI, dashboard and menu bar |

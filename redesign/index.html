@@ -19,7 +19,7 @@
           <div class="page-title"><h1>Claude Code sessions</h1></div>
           <div class="facts" id="facts"></div>
         </div>
-        <div class="actions"><button class="btn" id="bc"><i data-icon="send"></i>Message all</button></div>
+        <div class="actions"><button class="btn" id="bc"><i data-icon="send"></i>Message all</button><button class="btn primary" id="sg" title="Read each session's history, propose its goal, and set them together"><i data-icon="sparkles"></i>Set all goals</button></div>
       </div>
 
       <div id="attn" style="margin-top:18px"></div>
@@ -113,6 +113,12 @@
   window.addEventListener("hashchange", () => { filter = (location.hash || "").slice(1) || "live"; document.dispatchEvent(new CustomEvent("aa-changed")); });
   $("#rows").addEventListener("click", (e) => { if (e.target.closest("button, a, .menu")) return; const tr = e.target.closest("tr[data-href]"); if (tr) location.href = tr.dataset.href; });
   $("#bc").addEventListener("click", () => sendDialog());
+  $("#sg").addEventListener("click", () => UI.suggestDialog());
+  // the menu bar's "Set all goals…" lands here
+  if (location.hash === "#set-goals") {
+    filter = "live"; history.replaceState(null, "", location.pathname);
+    const t = setInterval(() => { if (UI.state()) { clearInterval(t); UI.suggestDialog(); } }, 150);
+  }
 })();
 </script>
 </body>

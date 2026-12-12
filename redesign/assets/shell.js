@@ -62,7 +62,7 @@
   const EVENT = {
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
-    goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"],
+    goal_suggested: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"],
     progress: ["flag", ""], restored: ["history", "good"], resumed: ["refresh-cw", "good"], dead: ["power", "bad"],
     start: ["play", ""], end: ["power", ""], revived: ["history", "good"], renamed: ["pencil", ""], judge_error: ["triangle-alert", "warn"], stop_failure: ["wifi-off", "warn"],
   };
@@ -239,9 +239,9 @@
   function goalDialog(session, current) {
     const s = modal(`<div class="modal-head"><h2>${current ? "Change the goal" : "Set a goal"} · ${esc(session.name)}</h2><p>The session is kept working until this is done: each time it stops, the supervisor checks the goal and sends it back to work if it is not finished.</p></div>
       <div class="modal-body">
-        <div class="field"><label for="gd-text">Goal</label>
+        <div class="field"><div class="row" style="justify-content:space-between"><label for="gd-text" style="font-size:12.5px;font-weight:550;color:var(--text-2)">Goal</label><button class="btn sm ghost" id="gd-sug" type="button" title="Read this session's history and propose its goal">${icon("sparkles")}Suggest from its history</button></div>
           <textarea class="input" id="gd-text" rows="4" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="What done looks like, in a way that can be checked. e.g. All tests in tests/api pass and the PR is open.">${esc(current ? current.text : "")}</textarea>
-          <span class="hint">A checkable finish line works best. Vague goals get marked done too early or never.</span></div>
+          <span class="hint" id="gd-hint">A checkable finish line works best. Vague goals get marked done too early or never.</span></div>
         <div class="field" style="margin-top:12px;max-width:220px"><label for="gd-max">Stop pushing after</label>
           <div class="row"><input class="input num" id="gd-max" type="number" min="1" max="200" value="${current ? current.max_nudges : (STATE && STATE.settings.AA_MAX_NUDGES) || 25}" style="width:90px"><span class="hint">nudges</span></div></div>
       </div>
@@ -250,6 +250,83 @@
       const text = $("#gd-text", s).value.trim();
       if (!text) { $("[data-err]", s).innerHTML = icon("triangle-alert", "sm") + "Describe the goal first."; return; }
       run(s, "goal_set", { session: session.id, goal: text, max_nudges: $("#gd-max", s).value }, `Goal set for ${session.name}`, "target");
+    });
+    $("#gd-sug", s).addEventListener("click", async (e) => {
+      const b = e.currentTarget, hint = $("#gd-hint", s), was = b.innerHTML;
+      b.disabled = true; b.innerHTML = icon("sparkles") + "Reading the session…";
+      const [g] = await suggest(session.id);
+      b.disabled = false; b.innerHTML = was;
+      if (!g || g.state === "error") { hint.style.color = "var(--bad)"; hint.textContent = "Could not read its history: " + (g ? g.why : "no answer"); return; }
+      if (g.goal && g.state !== "has_goal") $("#gd-text", s).value = g.goal;
+      hint.style.color = "";
+      hint.innerHTML = `${suggestPill(g)} ${esc(g.why)}${g.goal ? " Edit it before you set it." : ""}`;
+    });
+    return s;
+  }
+
+  /* ── Goals from history ── the supervisor reads what you typed in a session and where the agent
+     left off, and proposes the goal. Nothing is set until you say so. */
+  const SUGGEST = { open: ["run", "Work left"], done: ["good", "Finished"], needs_you: ["warn", "Waiting on you"], unclear: ["", "No clear goal"], has_goal: ["", "Has a goal"], error: ["bad", "Could not read"] };
+  const suggestPill = (g) => { const [c, t] = SUGGEST[g.state] || ["", g.state]; return `<span class="pill ${c}">${t}</span>`; };
+  async function suggest(spec) {
+    let res;
+    try { res = await AA.op("goal_suggest", { session: spec }); } catch (e) { res = { ok: false, text: e.message }; }
+    if (!res.ok) return [{ state: "error", why: res.text, goal: "", session: spec, session_id: spec }];
+    try { return JSON.parse(res.text); } catch (_) { return [{ state: "error", why: "unexpected answer", goal: "", session: spec, session_id: spec }]; }
+  }
+  // "Set all goals": one proposal per session that has no goal, reviewed in one place, set in one click.
+  function suggestDialog() {
+    const st = STATE || { sessions: [] };
+    const todo = live(st).filter((x) => !x.goal);
+    if (!todo.length) { toast(live(st).length ? "Every live session already has a goal" : "No live sessions", "target"); return; }
+    const name = (id) => (todo.find((x) => x.id === id) || {}).name || id;
+    const s = modal(`<div class="modal-head"><h2>Set all goals from session history</h2><p>For each session without a goal, the supervisor reads what you asked for and where the agent left off, and proposes a goal. Nothing is set until you confirm.</p></div>
+      <div class="modal-body" id="sg-body"><div class="sg-wait"><span class="eq"><i></i><i></i><i></i><i></i></span><span>Reading <b id="sg-n">0</b> of ${todo.length} session${todo.length > 1 ? "s" : ""}. A few seconds each.</span></div></div>
+      <div class="modal-foot"><label class="check" id="sg-all-wrap" hidden><input type="checkbox" id="sg-all">Select all</label>${errRow}<span class="hint" id="sg-note"></span><button class="btn" data-close>Cancel</button><button class="btn primary" data-go disabled>${icon("target")}Set goals</button></div>`, true);
+    s.querySelector(".modal").style.width = "min(900px, 100%)";
+    const go = $("[data-go]", s);
+    const boxes = () => $$(".sg input[type=checkbox]:not(:disabled)", s);
+    const count = () => {
+      const all = boxes(), n = all.filter((b) => b.checked).length;
+      go.disabled = !n;
+      go.innerHTML = icon("target") + (!n ? "Set goals" : n === all.length && n > 1 ? `Set all ${n} goals` : `Set ${n} goal${n > 1 ? "s" : ""}`);
+      $("#sg-all", s).checked = n > 0 && n === all.length;
+      $("#sg-note", s).textContent = n ? "Idle sessions are woken and start working." : "";
+    };
+    let read = 0;
+    Promise.all(todo.map((x) => suggest(x.id).then((r) => { read++; const el = $("#sg-n", s); if (el) el.textContent = read; const g = r[0] || { state: "error", why: "no answer", goal: "" }; g.session_id = x.id; g.session = x.name; return g; }))).then((list) => {
+      if (!s.isConnected) return;
+      const order = { open: 0, needs_you: 1, done: 2, unclear: 3, has_goal: 4, error: 5 };
+      list.sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9));
+      $("#sg-body", s).innerHTML = list.map((g) => {
+        const can = !!g.goal && g.state !== "has_goal" && g.state !== "error";
+        return `<div class="sg${can ? "" : " off"}" data-id="${esc(g.session_id)}">
+          <label class="check"><input type="checkbox" ${g.state === "open" ? "checked" : ""} ${can ? "" : "disabled"} aria-label="Set this goal"></label>
+          <div class="grow"><div class="hd"><b>${esc(g.session)}</b>${suggestPill(g)}<span class="why">${esc(g.why)}</span></div>
+          ${can ? `<textarea class="input" rows="2" aria-label="Goal for ${esc(g.session)}">${esc(g.goal)}</textarea>` : ""}</div></div>`;
+      }).join("");
+      $("#sg-all-wrap", s).hidden = boxes().length < 2;
+      count();
+    });
+    s.addEventListener("change", (e) => {
+      if (e.target.id === "sg-all") boxes().forEach((b) => { b.checked = e.target.checked; });
+      count();
+    });
+    go.addEventListener("click", async () => {
+      const rows = $$(".sg", s).filter((r) => { const b = r.querySelector("input[type=checkbox]"); return b.checked && !b.disabled; });
+      go.disabled = true; s.dataset.busy = "1";
+      let ok = 0; const failed = [];
+      for (const r of rows) {
+        const text = r.querySelector("textarea").value.trim();
+        if (!text) continue;
+        let res; try { res = await AA.op("goal_set", { session: r.dataset.id, goal: text }); } catch (e) { res = { ok: false, text: e.message }; }
+        if (res.ok) { ok++; r.remove(); } else failed.push(`${name(r.dataset.id)}: ${res.text}`);
+      }
+      delete s.dataset.busy;
+      document.dispatchEvent(new CustomEvent("aa-changed"));
+      if (failed.length) { $("[data-err]", s).innerHTML = icon("triangle-alert", "sm") + esc(failed.join(" · ")); count(); return; }
+      close(s);
+      toast(`${ok} goal${ok === 1 ? "" : "s"} set`, "target");
     });
     return s;
   }
@@ -339,7 +416,7 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, sessionMenu, sendDialog, goalDialog, resumeCmd, run, page, live, needsYou, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, sessionMenu, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); hydrate();
   setTheme(document.documentElement.dataset.theme || "light");
 })();
