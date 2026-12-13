@@ -301,6 +301,7 @@ make build    # ./agent-agent
 make test     # go vet + go test
 make dist     # macOS and Linux binaries in dist/
 PGPORT=5434 python3 scripts/integration_test.py ./agent-agent   # two supervisors, one scratch database, a stand-in Telegram
+PGPORT=5434 python3 scripts/browser_test.py ./agent-agent       # clicks the dashboard's buttons in headless Chrome (needs node)
 AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-agent serve
 ```
 

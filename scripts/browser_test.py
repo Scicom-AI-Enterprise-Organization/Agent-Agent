@@ -1,0 +1,89 @@
+"""Clicks the dashboard's buttons in a real (headless) Chrome, against a scratch supervisor and database.
+The end-to-end test talks to the API; this one makes sure a click on a button actually gets there.
+
+    make build && python3 scripts/browser_test.py ./agent-agent
+
+Needs node, Google Chrome and a local Postgres (PGHOST / PGPORT as for integration_test.py)."""
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+
+BIN = os.path.abspath(sys.argv[1])
+HERE = os.path.dirname(os.path.abspath(__file__))
+WORK = os.path.join(tempfile.gettempdir(), "agent-agent-bt")
+shutil.rmtree(WORK, ignore_errors=True)
+os.makedirs(os.path.join(WORK, "home"))
+PGHOST, PGPORT = os.environ.get("PGHOST", "/tmp"), os.environ.get("PGPORT", "5432")
+PSQL = ["psql", "-h", PGHOST, "-p", PGPORT, "-q"]
+DB, PORT = "agent_agent_browser_test", 7797
+URL = "http://127.0.0.1:%d" % PORT
+SID = "eeeeeeee-0000-0000-0000-000000000005"
+
+def post(path, body):
+    r = urllib.request.Request(URL + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(r, timeout=20).read() or b"{}")
+def hook(ev, **kw):
+    return post("/hook", {"input": dict(hook_event_name=ev, session_id=SID, cwd="/tmp/clickproj", transcript_path="", **kw), "pid": 0, "pane": ""})
+def sql(q):
+    return subprocess.run(PSQL + ["-At", "-c", q, DB], capture_output=True, text=True).stdout.strip()
+
+fails = []
+def ok(cond, what, detail=""):
+    print(("  ok   " if cond else "  FAIL ") + what + ((" :: " + str(detail)[:600]) if (detail and not cond) else ""))
+    if not cond:
+        fails.append(what)
+
+def click(scope, act):
+    return "(() => { const el = document.querySelector('%s [data-act=\"%s\"]'); if (!el) return 'no %s button'; el.click(); return 'clicked'; })()" % (scope, act, act)
+CONFIRM = "(() => { const el = document.querySelector('.scrim:not([hidden]) [data-go]'); if (!el) return 'no dialog'; el.click(); return 'clicked'; })()"
+GOAL = "(() => [...document.querySelectorAll('.goal-acts button')].map((x) => x.textContent.trim()).join('|') + ' / ' + (document.querySelector('.card-head .pill') || {}).textContent)()"
+TOAST = "(() => (document.querySelector('.toast') || {}).textContent || 'no toast')()"
+
+def browse(page, *steps):
+    """Run the steps in the page; returns (what each step returned, the rest of the output)."""
+    out = subprocess.run(["node", os.path.join(HERE, "cdp.mjs"), URL + "/" + page] + list(steps), capture_output=True, text=True)
+    vals = [json.loads(l.split(": ", 1)[1]) for l in out.stdout.splitlines() if l.startswith("step ")]
+    return vals, out.stdout + out.stderr
+def events():
+    return sql("select coalesce(string_agg(kind, ',' order by id), '') from events where kind like 'goal_%' and kind <> 'goal_set'")
+def fresh_goal():
+    sql("delete from events; delete from goals")
+    hook("UserPromptSubmit", prompt="goal: make it 100x banger")
+
+subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], check=True, stderr=subprocess.DEVNULL)
+subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
+env = dict(os.environ, HOME=os.path.join(WORK, "home"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
+           AA_RESTORE="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
+daemon = subprocess.Popen([BIN, "serve"], env=env, stdout=open(os.path.join(WORK, "log"), "w"), stderr=subprocess.STDOUT)
+try:
+    time.sleep(2.5)
+    hook("SessionStart", source="startup")
+    session = "session.html?id=" + SID
+
+    print("session page")
+    fresh_goal()
+    v, log = browse(session, GOAL, click(".goal-acts", "pause"), GOAL, click(".goal-acts", "unpause"), GOAL)
+    ok("EXCEPTION" not in log, "no script error", log)
+    ok(v[:1] == ["Pause|Mark done|Change / Active"], "an active goal offers Pause", v)
+    ok(v[2:3] == ["Resume|Mark done|New goal / Paused"], "after a click on Pause the goal shows as paused, and the button is Resume", v)
+    ok(v[4:5] == ["Pause|Mark done|Change / Active"], "after a click on Resume it is active again", v)
+    ok(events() == "goal_paused,goal_resumed", "both clicks reached the supervisor", events())
+
+    fresh_goal()
+    v, log = browse(session, click(".goal-acts", "pause"), click(".goal-acts", "done"), CONFIRM, GOAL)
+    ok("EXCEPTION" not in log and events() == "goal_paused,goal_done", "Mark done works, on a paused goal too", (events(), log))
+
+    fresh_goal()
+    v, log = browse(session, click(".page-head .actions", "wake"), TOAST)
+    ok("EXCEPTION" not in log and "terminal" in (v[1:2] or [""])[0], "a button that fails says why", (v, log))
+
+    print("sessions page")
+    fresh_goal()
+    v, log = browse("index.html", click(".gcell", "pause"), click(".gcell", "unpause"))
+    ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed", "Pause and Resume in the goal cell work", (v, events(), log))
+    v, log = browse("index.html", click(".tbl .menu", "pause"), click(".tbl .menu", "unpause"), click(".tbl .menu", "cancel"), CONFIRM)
+    ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed,goal_paused,goal_resumed,goal_cancelled", "so do the row menu's Pause, Resume and Drop", (v, events(), log))
+finally:
+    daemon.terminate()
+    subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], stderr=subprocess.DEVNULL)
+
+print("\n" + ("all passed" if not fails else "%d failed" % len(fails)))
+sys.exit(1 if fails else 0)

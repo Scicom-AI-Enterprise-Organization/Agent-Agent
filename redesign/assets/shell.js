@@ -268,7 +268,7 @@
     return s;
   }
 
-  /* ── Toast ── (confirms something that DID happen; failures render inline) */
+  /* ── Toast ── confirms something that DID happen. A failure with no dialog to show it in also lands here, and stays longer. */
   function toast(msg, ic = "check") {
     let wrap = $(".toast-wrap");
     if (!wrap) { wrap = document.createElement("div"); wrap.className = "toast-wrap"; document.body.appendChild(wrap); }
@@ -276,19 +276,25 @@
     t.className = "toast";
     t.innerHTML = icon(ic) + `<span>${esc(msg)}</span>`;
     wrap.appendChild(t);
-    setTimeout(() => t.remove(), 2600);
+    setTimeout(() => t.remove(), ic === "triangle-alert" ? 7000 : 2600);
   }
 
   /* ── Actions shared by every page ── */
   // Runs a daemon op from a dialog: failure stays inline in the dialog, success closes and toasts.
+  // Runs one supervisor operation. From a dialog (scrim) the error shows in the dialog; from a
+  // plain button (no scrim) it shows as a toast, so a failure is never silent.
   async function run(scrim, op, args, okMsg, okIcon) {
-    const err = $("[data-err]", scrim), go = $("[data-go]", scrim);
+    const err = scrim ? $("[data-err]", scrim) : null, go = scrim ? $("[data-go]", scrim) : null;
     if (err) err.textContent = "";
     if (go) go.disabled = true;
     let res;
     try { res = await AA.op(op, args); } catch (e) { res = { ok: false, text: "The supervisor did not answer: " + e.message }; }
     if (go) go.disabled = false;
-    if (!res.ok) { if (err) err.innerHTML = icon("triangle-alert", "sm") + esc(res.text); return false; }
+    if (!res.ok) {
+      if (err) err.innerHTML = icon("triangle-alert", "sm") + esc(res.text);
+      else toast(res.text || "That did not work", "triangle-alert");
+      return false;
+    }
     if (scrim) close(scrim);
     toast(okMsg || res.text, okIcon);
     document.dispatchEvent(new CustomEvent("aa-changed"));
@@ -438,8 +444,8 @@
     if (!s) return;
     if (name === "send") return sendDialog(s.name);
     if (name === "goal") return goalDialog(s, s.goal);
-    if (name === "wake") return run(null, "wake", { to: s.id }, `Typed a nudge into ${s.name}`, "zap").then((ok) => ok || toast(`Could not reach ${s.name}'s terminal`, "triangle-alert"));
-    if (name === "resume") return run(null, "resume", { session: s.id }, `Reopening ${s.name}`, "play").then((ok) => ok || toast(`Could not reopen ${s.name}`, "triangle-alert"));
+    if (name === "wake") return run(null, "wake", { to: s.id }, `Typed a nudge into ${s.name}`, "zap");
+    if (name === "resume") return run(null, "resume", { session: s.id }, `Reopening ${s.name}`, "play");
     const g = s.goal || s.last_goal || {};
     if (name === "pause") return run(null, "goal_pause", { session: s.id, reason: "from the dashboard" }, `Paused ${s.name}'s goal`, "pause");
     if (name === "unpause") return run(null, "goal_resume", { session: s.id, reason: "from the dashboard" }, `Resumed ${s.name}'s goal`, "play");
