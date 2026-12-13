@@ -241,6 +241,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		status := map[string]string{"goal_done": "done", "goal_blocked": "blocked", "goal_cancel": "cancelled"}[req.Op]
 		why := strings.TrimSpace(a["evidence"] + a["reason"])
 		g, _ := st.ActiveGoal(ctx, me.ID)
+		if g == nil && status != "blocked" {
+			g, _ = st.PausedGoal(ctx, me.ID) // one on hold can still be marked done or dropped
+		}
 		if g == nil {
 			return "No active goal.", nil
 		}
@@ -265,6 +268,43 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 				"The goal resumes when the human answers.", nil
 		}
 		return "Goal cancelled.", nil
+
+	// Hold and release, by the human: a paused goal is not checked, the session is not pushed
+	// or woken for it, and nothing but goal_resume brings it back.
+	case "goal_pause", "goal_resume":
+		me, err := s.target(ctx, req, a)
+		if err != nil {
+			return "", err
+		}
+		by := orNone(strings.TrimSpace(a["reason"]))
+		if req.Op == "goal_pause" {
+			g, err := st.PauseGoal(ctx, me.ID)
+			if err != nil {
+				return "", err
+			}
+			if g == nil {
+				if p, _ := st.PausedGoal(ctx, me.ID); p != nil {
+					return me.Name + "'s goal is already paused.", nil
+				}
+				return "", fmt.Errorf("%s has no goal to pause", me.Name)
+			}
+			st.Event(ctx, me.ID, "goal_paused", by)
+			return fmt.Sprintf("Paused %s's goal. It is not checked, pushed or woken for it until you resume it. "+
+				"Whatever it is doing right now, it finishes.", me.Name), nil
+		}
+		g, err := st.ResumeGoal(ctx, me.ID)
+		if err != nil {
+			return "", err
+		}
+		if g == nil {
+			return "", fmt.Errorf("%s has no paused goal", me.Name)
+		}
+		st.Event(ctx, me.ID, "goal_resumed", by)
+		if me.Status == "idle" { // sitting at its prompt: have the watchdog wake it now, not in a quarter of an hour
+			_ = st.Exec(ctx, `UPDATE goals SET recheck_at=now() WHERE id=$1`, g.ID)
+			return fmt.Sprintf("Resumed %s's goal: %s\nIt is idle, so it is woken in a moment.", me.Name, head(g.Text, 200)), nil
+		}
+		return fmt.Sprintf("Resumed %s's goal: %s\nIt is checked again the next time it stops.", me.Name, head(g.Text, 200)), nil
 
 	case "rename":
 		me, err := s.caller(ctx, req)
@@ -382,7 +422,9 @@ func (s *Server) describe(ctx context.Context, me *Session) string {
 		if g.Note != "" {
 			fmt.Fprintf(&b, "Progress notes:\n%s\n", g.Note)
 		}
-	} else if g, _ := s.st.LastGoal(ctx, me.ID); g != nil {
+	} else if g, _ := s.st.LastGoal(ctx, me.ID); g != nil && g.Status == "paused" {
+		fmt.Fprintf(&b, "Your goal is paused by the human, so you are not pushed to work on it: %s\n", head(g.Text, 200))
+	} else if g != nil {
 		fmt.Fprintf(&b, "No active goal (last one %s: %s)\n", g.Status, head(g.Text, 200))
 	} else {
 		b.WriteString("No goal.\n")

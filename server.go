@@ -270,7 +270,22 @@ func (s *Server) goalFromPrompt(ctx context.Context, sess *Session, text string)
 			s.st.Event(ctx, sess.ID, "goal_done", "by user")
 		}
 		return fromAA + " Goal marked done."
+	case "pause", "hold":
+		if g, _ := s.st.PauseGoal(ctx, sess.ID); g != nil {
+			s.st.Event(ctx, sess.ID, "goal_paused", "typed in the session")
+			return fromAA + " Goal paused. You are not pushed, checked or woken for it until the human resumes it (`goal: resume`)."
+		}
+		return fromAA + " There was no goal to pause."
+	case "resume", "unpause", "continue":
+		if g, _ := s.st.ResumeGoal(ctx, sess.ID); g != nil {
+			s.st.Event(ctx, sess.ID, "goal_resumed", "typed in the session")
+			return goalBrief(g)
+		}
+		return fromAA + " There was no paused goal."
 	case "", "?", "status":
+		if g, _ := s.st.PausedGoal(ctx, sess.ID); g != nil {
+			return fromAA + " Your goal is paused: " + g.Text
+		}
 		if g, _ := s.st.ActiveGoal(ctx, sess.ID); g != nil {
 			out := fmt.Sprintf("%s Active goal (nudge %d/%d): %s", fromAA, g.Nudges, g.MaxNudges, g.Text)
 			if g.CheckCmd != "" {
@@ -365,6 +380,9 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 		} else {
 			v = jv
 		}
+	}
+	if cur, _ := st.ActiveGoal(ctx, sess.ID); cur == nil || cur.ID != g.ID {
+		return idle() // paused, dropped or replaced while the judge was reading: nothing to act on
 	}
 	if v.Verdict == "done" && g.CheckCmd != "" { // the command outranks the opinion
 		v.Verdict, v.Reason = "continue", "the check command still fails"

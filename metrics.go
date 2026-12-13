@@ -167,7 +167,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	outcomes := map[string]int{"done": 0, "blocked": 0, "stalled": 0, "cancelled": 0, "active": 0}
 	var doneMins []float64
 	rows, err = db.Query(ctx, `SELECT session_id, status, extract(epoch FROM (updated_at - created_at)) / 60
-		FROM goals WHERE status='active' OR (status IN ('done','blocked','stalled','cancelled') AND updated_at >= $1)`, since)
+		FROM goals WHERE status IN ('active','paused') OR (status IN ('done','blocked','stalled','cancelled') AND updated_at >= $1)`, since)
 	if err != nil {
 		fail(err)
 		return
@@ -179,6 +179,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			rows.Close()
 			fail(err)
 			return
+		}
+		if status == "paused" {
+			status = "active" // on hold, and still open
 		}
 		outcomes[status]++
 		if status == "done" {

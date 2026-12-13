@@ -53,7 +53,7 @@
 <script src="assets/shell.js"></script>
 <script>
 (function () {
-  const { $, $$, esc, icon, rel, home, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, live, needsYou } = UI;
+  const { $, $$, esc, icon, rel, home, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, live, needsYou, paused } = UI;
   let filter = (location.hash || "").slice(1) || "live", q = "";
   const FILTERS = [
     ["live", "Live", "", (s) => s.status !== "dead" && s.status !== "ended"],
@@ -69,10 +69,13 @@
       const pct = Math.min(100, Math.round((g.nudges / Math.max(1, g.max_nudges)) * 100));
       const l = latestLine(s);
       return `<div class="gcell"><span class="gt truncate" title="${esc(g.text)}">${esc(g.text)}</span>
-        <span class="gm">${goalPill(g)}${checkChip(g)}<span class="meter" style="width:70px" title="${g.nudges} of ${g.max_nudges} nudges used"><i style="width:${pct}%;background:var(--${pct > 80 ? "bad" : pct > 50 ? "warn" : "run"})"></i></span><span class="num muted">${g.nudges}/${g.max_nudges} nudges</span>${g.stuck >= 2 ? `<span class="chip" style="color:var(--warn)" title="It has stopped in the same place ${g.stuck + 1} times">${icon("rotate-cw")}going in circles</span>` : ""}</span>
+        <span class="gm">${goalPill(g)}${checkChip(g)}<span class="mn"><span class="meter" style="width:70px" title="${g.nudges} of ${g.max_nudges} nudges used"><i style="width:${pct}%;background:var(--${pct > 80 ? "bad" : pct > 50 ? "warn" : "run"})"></i></span><span class="num muted">${g.nudges}/${g.max_nudges} nudges</span></span>${g.stuck >= 2 ? `<span class="chip" style="color:var(--warn)" title="It has stopped in the same place ${g.stuck + 1} times">${icon("rotate-cw")}going in circles</span>` : ""}<button class="gbtn" data-act="pause" data-id="${s.id}" title="Stop checking, pushing and waking it for this goal until you resume it">${icon("pause")}Pause</button></span>
         ${l ? `<span class="gp" title="${esc(l.text)}">${l.lead ? `<b>${l.lead}</b>` : ""}<span class="tx">${esc(l.text)}</span><time>${rel(l.at)}</time></span>` : ""}</div>`;
     }
     const lg = s.last_goal;
+    if (paused(s)) return `<div class="gcell"><span class="gt truncate muted" title="${esc(lg.text)}">${esc(lg.text)}</span>
+      <span class="gm">${goalPill(lg)}<button class="gbtn go" data-act="unpause" data-id="${s.id}" title="Check, push and wake it for this goal again">${icon("play")}Resume</button></span>
+      <span class="gp"><span class="tx">On hold: not checked, pushed or woken for this goal.</span><time>${rel(lg.updated_at)}</time></span></div>`;
     if (lg && lg.status !== "replaced") return `<div class="gcell"><span class="gt truncate muted" title="${esc(lg.text)}">${esc(lg.text)}</span><span class="gm">${goalPill(lg)}</span>${lg.note ? `<span class="gp" title="${esc(lg.note)}"><span class="tx">${esc((lg.note || "").split("\n").pop())}</span><time>${rel(lg.updated_at)}</time></span>` : ""}</div>`;
     return `<button class="btn sm ghost" data-act="goal" data-id="${s.id}">${icon("plus")}Set a goal</button>`;
   }
@@ -81,7 +84,7 @@
     const L = live(st), ny = needsYou(st);
     const working = L.filter((s) => s.status === "busy").length, idle = L.filter((s) => s.status === "idle").length;
     const activeGoals = st.goals.filter((g) => g.status === "active");
-    $("#facts").innerHTML = `<span><b>${L.length}</b> live</span><span><span class="eq" style="height:10px"><i></i><i></i><i></i></span> <b>${working}</b> working</span><span><b>${idle}</b> idle</span><span><b>${activeGoals.length}</b> with a goal</span>`;
+    $("#facts").innerHTML = `<span><b>${L.length}</b> live</span><span><span class="eq" style="height:10px"><i></i><i></i><i></i></span> <b>${working}</b> working</span><span><b>${idle}</b> idle</span><span><b>${activeGoals.length}</b> with a goal</span>${L.filter(paused).length ? `<span><b>${L.filter(paused).length}</b> paused</span>` : ""}`;
 
     // What needs a human, said once at the top, with the way out beside it.
     $("#attn").innerHTML = ny.map((s) => {

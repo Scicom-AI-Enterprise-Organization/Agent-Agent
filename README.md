@@ -68,6 +68,8 @@ From then on, each time that session stops, a small model (through your own `cla
 
 `goal: off` drops the goal, `goal: done` closes it, `goal: ?` shows it. A session can also set its own goal when you ask it to ("set a goal to…").
 
+**Pausing a goal.** When you want to work in a session yourself, or just want it left alone for a while, pause its goal: the **Pause** button on the Sessions page or the session's own page, `goal: pause` typed in the session, `/pause <session>` in Telegram, or `agent-agent goal <session> --pause`. A paused goal is not checked when the session stops, the session is not pushed back to work or woken for it, and typing in the session or a finished background job does not restart it. Only **Resume** does (`goal: resume`, `/resume <session>`, `--resume`). Messages are still delivered, and the session finishes whatever it was doing when you paused. Paused goals are listed in the daily digest so one is not forgotten.
+
 ### Check commands: done is an exit code
 
 Add a command, and the goal is done exactly when it exits 0:
@@ -146,6 +148,7 @@ You are told when a session needs you (with its question), when a goal stalls or
 /goal <session> <text>   set a goal (add " | check: <command>")
 /send <session|all> <text>
 /wake <session>   /done <session>   /drop <session>
+/pause <session>  /resume <session>
 /board                   facts and claimed resources
 /digest                  the last 24 hours
 ```
@@ -180,7 +183,7 @@ The pages are the ones in [`redesign/`](redesign), on the Scicom console design 
 ```bash
 agent-agent ls                        # sessions, status, goals, unread
 agent-agent goal <session> <text> [--check <command>]
-agent-agent goal <session> --done | --cancel
+agent-agent goal <session> --done | --cancel | --pause | --resume
 agent-agent goal <session|all> --suggest | --auto
 agent-agent send <session|all> <text> # message a session as yourself
 agent-agent wake <session> [text]     # type into its terminal now

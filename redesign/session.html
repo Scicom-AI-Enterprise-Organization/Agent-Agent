@@ -102,16 +102,17 @@
       return `<div class="card"><div class="card-head"><div><h2>${icon("target")}Goal</h2><p>Without a goal the supervisor leaves this session alone when it stops.</p></div></div>
         <div class="card-body"><div class="empty"><div class="ic">${icon("target")}</div><h3>No goal</h3><p>Give it a finish line and it is kept working until it gets there. You can also type <code>goal: …</code> in the session itself.</p><button class="btn primary" data-act="goal" data-id="${s.id}" style="margin-top:8px">${icon("plus")}Set a goal</button></div></div></div>`;
     }
-    const active = !!s.goal;
+    const active = !!s.goal, held = UI.paused(s);
     const pct = Math.min(100, Math.round((g.nudges / Math.max(1, g.max_nudges)) * 100));
     const notes = (g.note || "").split("\n").filter(Boolean);
     const state = {
       done: ["good", "circle-check", "Finished."], blocked: ["warn", "hand", "Paused: it needs you. Reply in the session (or send a message) and the goal picks up again."],
       stalled: ["bad", "triangle-alert", "Stopped pushing. Type in the session to re-arm it, or set the goal again."], cancelled: ["", "x", "Dropped."],
+      paused: ["", "pause", "<strong>On hold.</strong> The supervisor does not check this session when it stops, push it back to work or wake it for this goal. Typing in the session or a finished background job does not restart it: only Resume does. Messages are still delivered."],
     }[g.status];
     return `<div class="card">
-      <div class="card-head"><div><h2>${icon("target")}Goal ${goalPill(g)}</h2><p>${active ? "Each time the session stops, a small model reads its last message against this goal and decides: done, keep going, waiting on a job, or needs you." : `Last goal · ${rel(g.updated_at)}`}</p></div>
-        <div class="row">${active ? `<button class="btn sm" data-act="done" data-id="${s.id}">${icon("circle-check")}Mark done</button>` : ""}<button class="btn sm" data-act="goal" data-id="${s.id}">${icon(active ? "pencil" : "plus")}${active ? "Change" : "New goal"}</button></div></div>
+      <div class="card-head"><div><h2>${icon("target")}Goal ${goalPill(g)}</h2><p>${active ? "Each time the session stops, a small model reads its last message against this goal and decides: done, keep going, waiting on a job, or needs you." : held ? `Paused by you · ${rel(g.updated_at)}` : `Last goal · ${rel(g.updated_at)}`}</p></div>
+        <div class="row goal-acts">${held ? `<button class="btn sm primary" data-act="unpause" data-id="${s.id}" title="Check, push and wake it for this goal again">${icon("play")}Resume</button>` : ""}${UI.canPause(s) ? `<button class="btn sm" data-act="pause" data-id="${s.id}" title="Stop checking, pushing and waking it for this goal until you resume it">${icon("pause")}Pause</button>` : ""}${active || held ? `<button class="btn sm" data-act="done" data-id="${s.id}">${icon("circle-check")}Mark done</button>` : ""}<button class="btn sm" data-act="goal" data-id="${s.id}">${icon(active ? "pencil" : "plus")}${active ? "Change" : "New goal"}</button></div></div>
       <div class="card-body">
         <div class="goal-text">${esc(g.text)}</div>
         ${!active && state ? `<div class="notice ${state[0]}" style="margin-top:14px">${icon(state[1])}<div>${state[2]}</div></div>` : ""}

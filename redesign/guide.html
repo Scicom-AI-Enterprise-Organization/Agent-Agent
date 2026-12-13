@@ -35,6 +35,7 @@
             <li><b>Stalled</b>: it ran out of nudges, kept stopping without doing anything, or went round in circles.</li>
           </ul>
           <p><code>goal: off</code> drops the goal, <code>goal: done</code> closes it, <code>goal: ?</code> shows it.</p>
+          <p><b>Pause</b> puts a goal on hold when you want the session left alone: the Pause button on the Sessions page or the session's page, or <code>goal: pause</code> in the session. Nothing checks it, pushes the session or wakes it for the goal, and typing in the session does not restart it. Only <b>Resume</b> (or <code>goal: resume</code>) does. Messages are still delivered.</p>
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="list-checks"></i>Make done a fact, not an opinion</h2></div></div><div class="card-body guide">
           <p>Add a check command. The goal is done exactly when the command exits 0, whatever the session says about itself.</p>
@@ -98,7 +99,7 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="terminal"></i>Command line</h2></div></div><div class="card-body guide">
           <pre>agent-agent ls                        sessions, status, goals, unread
 agent-agent goal &lt;session&gt; &lt;text&gt; [--check &lt;command&gt;]
-agent-agent goal &lt;session&gt; --done | --cancel
+agent-agent goal &lt;session&gt; --done | --cancel | --pause | --resume
 agent-agent send &lt;session|all&gt; &lt;text&gt;
 agent-agent wake &lt;session&gt; [text]     type into its terminal now
 agent-agent resume &lt;session&gt;          reopen an exited session

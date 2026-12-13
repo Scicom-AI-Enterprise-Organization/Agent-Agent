@@ -27,6 +27,7 @@ type DigestSession struct {
 	Done       []DigestGoal `json:"done"`
 	Blocked    []DigestGoal `json:"blocked"`
 	Stalled    []DigestGoal `json:"stalled"`
+	Paused     []DigestGoal `json:"paused"`
 	Active     *DigestGoal  `json:"active"`
 	Progress   []string     `json:"progress"`
 	Nudges     int          `json:"nudges"`
@@ -43,6 +44,7 @@ type Digest struct {
 		Done       int `json:"done"`
 		Blocked    int `json:"blocked"`
 		Stalled    int `json:"stalled"`
+		Paused     int `json:"paused"`
 		Active     int `json:"active"`
 		Nudges     int `json:"nudges"`
 		Wakes      int `json:"wakes"`
@@ -61,14 +63,14 @@ func (s *Server) buildDigest(ctx context.Context, since, until time.Time) (*Dige
 		if x := by[id]; x != nil {
 			return x
 		}
-		x := &DigestSession{SessionID: id, Done: []DigestGoal{}, Blocked: []DigestGoal{}, Stalled: []DigestGoal{}, Progress: []string{}}
+		x := &DigestSession{SessionID: id, Done: []DigestGoal{}, Blocked: []DigestGoal{}, Stalled: []DigestGoal{}, Paused: []DigestGoal{}, Progress: []string{}}
 		_ = db.QueryRow(ctx, `SELECT name, machine, status FROM sessions WHERE id=$1`, id).Scan(&x.Name, &x.Machine, &x.Status)
 		by[id] = x
 		return x
 	}
 
 	rows, err := db.Query(ctx, `SELECT session_id, text, status, nudges, note FROM goals
-		WHERE status='active' OR (status IN ('done','blocked','stalled') AND updated_at >= $1 AND updated_at < $2)
+		WHERE status IN ('active','paused') OR (status IN ('done','blocked','stalled') AND updated_at >= $1 AND updated_at < $2)
 		ORDER BY updated_at`, since, until)
 	if err != nil {
 		return nil, err
@@ -93,6 +95,10 @@ func (s *Server) buildDigest(ctx context.Context, since, until time.Time) (*Dige
 		case "stalled":
 			x.Stalled = append(x.Stalled, g)
 			d.Totals.Stalled++
+		case "paused":
+			g.Note = ""
+			x.Paused = append(x.Paused, g)
+			d.Totals.Paused++
 		case "active":
 			g.Note = ""
 			x.Active = &g
@@ -172,7 +178,7 @@ func (s *Server) buildDigest(ctx context.Context, since, until time.Time) (*Dige
 			continue // the session was deleted
 		}
 		// an idle session with nothing to report stays out
-		if len(x.Done)+len(x.Blocked)+len(x.Stalled) == 0 && x.Active == nil && x.WorkingMin < 5 {
+		if len(x.Done)+len(x.Blocked)+len(x.Stalled)+len(x.Paused) == 0 && x.Active == nil && x.WorkingMin < 5 {
 			continue
 		}
 		d.Sessions = append(d.Sessions, x)
@@ -229,7 +235,11 @@ func (d *Digest) render() string {
 	if t.Stalled > 0 {
 		parts = append(parts, fmt.Sprintf("%d stalled", t.Stalled))
 	}
-	parts = append(parts, fmt.Sprintf("%d still going", t.Active), plural(t.Nudges, "nudge", "nudges"))
+	parts = append(parts, fmt.Sprintf("%d still going", t.Active))
+	if t.Paused > 0 {
+		parts = append(parts, fmt.Sprintf("%d paused", t.Paused))
+	}
+	parts = append(parts, plural(t.Nudges, "nudge", "nudges"))
 	if t.WorkingMin > 0 {
 		parts = append(parts, hm(t.WorkingMin)+" of agent work")
 	}
@@ -252,6 +262,9 @@ func (d *Digest) render() string {
 				fmt.Fprintf(&b, "   %s\n", head(g.Note, 200))
 			}
 		}
+		for _, g := range x.Paused {
+			fmt.Fprintf(&b, "⏸️ %s paused by you: %s\n", x.Name, head(g.Text, 140))
+		}
 		if x.Active != nil {
 			line := fmt.Sprintf("▶️ %s: %s", x.Name, head(x.Active.Text, 140))
 			var extra []string
@@ -268,7 +281,7 @@ func (d *Digest) render() string {
 			if len(x.Progress) > 0 {
 				fmt.Fprintf(&b, "   latest: %s\n", head(x.Progress[0], 200))
 			}
-		} else if len(x.Done)+len(x.Blocked)+len(x.Stalled) == 0 {
+		} else if len(x.Done)+len(x.Blocked)+len(x.Stalled)+len(x.Paused) == 0 {
 			fmt.Fprintf(&b, "· %s: %s working, no goal\n", x.Name, hm(x.WorkingMin))
 		}
 	}

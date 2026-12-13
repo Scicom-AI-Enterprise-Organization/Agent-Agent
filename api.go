@@ -178,7 +178,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 
 	latest := map[string]*latestJSON{}
 	rows, err = db.Query(ctx, `SELECT DISTINCT ON (session_id) session_id, kind, detail, created_at FROM events
-		WHERE session_id IS NOT NULL AND kind IN ('verdict','progress','goal_blocked','goal_stalled','goal_done','goal_reopened','limited')
+		WHERE session_id IS NOT NULL AND kind IN ('verdict','progress','goal_blocked','goal_stalled','goal_done','goal_reopened','goal_paused','goal_resumed','limited')
 		AND created_at > now() - interval '14 days' ORDER BY session_id, id DESC`)
 	if err != nil {
 		return nil, err

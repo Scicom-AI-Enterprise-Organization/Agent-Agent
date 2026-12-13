@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS goals (
   id          bigserial PRIMARY KEY,
   session_id  text NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   text        text NOT NULL,
-  status      text NOT NULL DEFAULT 'active',  -- active | done | blocked | stalled | cancelled | replaced
+  status      text NOT NULL DEFAULT 'active',  -- active | paused | done | blocked | stalled | cancelled | replaced
   nudges      int  NOT NULL DEFAULT 0,
   max_nudges  int  NOT NULL,
   note        text NOT NULL DEFAULT '',
@@ -526,7 +526,7 @@ func (st *Store) SetGoal(ctx context.Context, sessionID, text, check string, max
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `UPDATE goals SET status='replaced', updated_at=now()
-		WHERE session_id=$1 AND status='active'`, sessionID); err != nil {
+		WHERE session_id=$1 AND status IN ('active','paused')`, sessionID); err != nil {
 		return nil, err
 	}
 	g, err := scanGoal(tx.QueryRow(ctx, `INSERT INTO goals (session_id, text, max_nudges, check_cmd)
@@ -541,10 +541,12 @@ func (st *Store) SetGoal(ctx context.Context, sessionID, text, check string, max
 }
 
 // FinishGoal moves the active goal to a final status (done, blocked, stalled, cancelled).
+// A goal the human put on hold can still be marked done or dropped.
 func (st *Store) FinishGoal(ctx context.Context, sessionID, status, note string) (*Goal, error) {
-	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status=$2,
+	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status=$2::text,
 		note = CASE WHEN $3::text='' THEN note ELSE btrim(note || E'\n' || $3::text, E' \n') END, updated_at=now()
-		WHERE session_id=$1 AND status='active' RETURNING `+goalCols, sessionID, status, note))
+		WHERE session_id=$1 AND (status='active' OR (status='paused' AND $2::text IN ('done','cancelled')))
+		RETURNING `+goalCols, sessionID, status, note))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -552,12 +554,43 @@ func (st *Store) FinishGoal(ctx context.Context, sessionID, status, note string)
 }
 
 // ReopenGoal re-activates the latest blocked/stalled goal (e.g. after the human replies).
+// A paused goal is not touched: only ResumeGoal brings that one back.
 func (st *Store) ReopenGoal(ctx context.Context, sessionID string) (*Goal, error) {
-	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status='active', nudges=0, recheck_at=NULL,
+	return st.reactivate(ctx, sessionID, []string{"blocked", "stalled"})
+}
+
+// PauseGoal puts the session's goal on hold. Nothing checks it, pushes the session or wakes
+// it for the goal, and no prompt or finished job re-opens it, until ResumeGoal.
+func (st *Store) PauseGoal(ctx context.Context, sessionID string) (*Goal, error) {
+	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status='paused', recheck_at=NULL, updated_at=now()
+		WHERE id = (SELECT id FROM goals WHERE session_id=$1 ORDER BY id DESC LIMIT 1)
+		AND status IN ('active','blocked','stalled') RETURNING `+goalCols, sessionID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return g, err
+}
+
+// PausedGoal is the goal on hold, if the session's latest goal is.
+func (st *Store) PausedGoal(ctx context.Context, sessionID string) (*Goal, error) {
+	g, err := st.LastGoal(ctx, sessionID)
+	if err != nil || g == nil || g.Status != "paused" {
+		return nil, err
+	}
+	return g, nil
+}
+
+// ResumeGoal takes a paused goal off hold.
+func (st *Store) ResumeGoal(ctx context.Context, sessionID string) (*Goal, error) {
+	return st.reactivate(ctx, sessionID, []string{"paused"})
+}
+
+func (st *Store) reactivate(ctx context.Context, sessionID string, from []string) (*Goal, error) {
+	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status='active', nudges=0, stuck=0, recheck_at=NULL,
 		updated_at=now() WHERE id = (SELECT id FROM goals WHERE session_id=$1 ORDER BY id DESC LIMIT 1)
-		AND status IN ('blocked','stalled')
+		AND status = ANY($2)
 		AND NOT EXISTS (SELECT 1 FROM goals WHERE session_id=$1 AND status='active')
-		RETURNING `+goalCols, sessionID))
+		RETURNING `+goalCols, sessionID, from))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

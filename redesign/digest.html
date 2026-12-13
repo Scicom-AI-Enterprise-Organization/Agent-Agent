@@ -52,13 +52,14 @@
       s.blocked.forEach((g) => { out += line("warn", "hand", s, "needs you", g.note || g.text, esc(g.text)); });
       s.stalled.forEach((g) => { out += line("bad", "triangle-alert", s, "stalled", g.text, esc(g.note)); });
       s.done.forEach((g) => { out += line("good", "circle-check", s, "finished", g.text, esc(g.note)); });
+      (s.paused || []).forEach((g) => { out += line("", "pause", s, "paused by you", g.text, "not checked, pushed or woken until you resume it"); });
       if (s.active) {
         const bits = [];
         if (s.working_min) bits.push(hm(s.working_min) + " working");
         if (s.nudges) bits.push(`${s.nudges} nudge${s.nudges > 1 ? "s" : ""}`);
         if (s.progress.length) bits.push("latest: " + esc(s.progress[0]));
         out += line("run", "play", s, "still going", s.active.text, bits.join(" · "));
-      } else if (!s.blocked.length && !s.stalled.length && !s.done.length) {
+      } else if (!s.blocked.length && !s.stalled.length && !s.done.length && !(s.paused || []).length) {
         out += line("", "circle-dot", s, "no goal", `${hm(s.working_min)} of work without a goal`, "");
       }
       return out;

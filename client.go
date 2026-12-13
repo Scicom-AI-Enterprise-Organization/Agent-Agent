@@ -97,7 +97,7 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		out, err = callOp(cfg, "sessions", map[string]string{"all": strconv.FormatBool(all)})
 	case "goal":
 		if len(args) < 2 {
-			return errors.New("usage: agent-agent goal <session> <text> | --done | --cancel\n" +
+			return errors.New("usage: agent-agent goal <session> <text> | --done | --cancel | --pause | --resume\n" +
 				"       agent-agent goal <session|all> --suggest | --auto")
 		}
 		switch args[1] {
@@ -107,6 +107,10 @@ func runCLI(cfg Config, cmd string, args []string) error {
 			out, err = callOp(cfg, "goal_done", map[string]string{"session": args[0], "evidence": "marked done by user"})
 		case "--cancel":
 			out, err = callOp(cfg, "goal_cancel", map[string]string{"session": args[0], "reason": "cancelled by user"})
+		case "--pause":
+			out, err = callOp(cfg, "goal_pause", map[string]string{"session": args[0], "reason": "paused from the command line"})
+		case "--resume":
+			out, err = callOp(cfg, "goal_resume", map[string]string{"session": args[0], "reason": "resumed from the command line"})
 		default:
 			text, check := args[1:], ""
 			for i, a := range text {

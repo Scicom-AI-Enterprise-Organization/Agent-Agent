@@ -51,11 +51,13 @@
   const { $, esc, icon, rel, goalPill } = UI;
   let filter = "all", q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
   $("#q").value = q;
-  const FILTERS = [["all", "All", ""], ["active", "Active", "run"], ["blocked", "Waiting on you", "warn"], ["stalled", "Stalled", "bad"], ["done", "Done", "good"], ["cancelled", "Cancelled", ""]];
+  const FILTERS = [["all", "All", ""], ["active", "Active", "run"], ["paused", "Paused", ""], ["blocked", "Waiting on you", "warn"], ["stalled", "Stalled", "bad"], ["done", "Done", "good"], ["cancelled", "Cancelled", ""]];
   UI.page((st) => {
     const G = st.goals.filter((g) => g.status !== "replaced").sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1) || new Date(b.updated_at) - new Date(a.updated_at));
     const n = (k) => G.filter((g) => k === "all" || g.status === k).length;
-    $("#facts").innerHTML = `<span><b>${n("active")}</b> active</span><span><b>${n("blocked")}</b> waiting on you</span><span><b>${n("stalled")}</b> stalled</span><span><b>${n("done")}</b> done</span>`;
+    // only a session's newest goal can be resumed
+    const latest = (g) => st.sessions.some((s) => s.id === g.session_id && s.last_goal && s.last_goal.id === g.id);
+    $("#facts").innerHTML = `<span><b>${n("active")}</b> active</span>${n("paused") ? `<span><b>${n("paused")}</b> paused</span>` : ""}<span><b>${n("blocked")}</b> waiting on you</span><span><b>${n("stalled")}</b> stalled</span><span><b>${n("done")}</b> done</span>`;
     $("#chips").innerHTML = FILTERS.map((f) => `<button class="fchip" data-f="${f[0]}" aria-pressed="${filter === f[0]}">${f[2] ? `<span class="d ${f[2]}"></span>` : ""}${f[1]}<span class="n">${n(f[0])}</span></button>`).join("");
     const rows = G.filter((g) => filter === "all" || g.status === filter).filter((g) => !q || (g.text + " " + g.session).toLowerCase().includes(q));
     $("#totals").innerHTML = `<b>${rows.length}</b> of ${G.length} goals`;
@@ -68,7 +70,7 @@
         <td>${goalPill(g)}</td>
         <td class="r"><span class="num">${g.nudges}</span><span class="muted num">/${g.max_nudges}</span><span class="meter" style="width:64px;margin:5px 0 0 auto"><i style="width:${pct}%;background:var(--${pct > 80 ? "bad" : pct > 50 ? "warn" : "run"})"></i></span></td>
         <td><span title="${esc(g.updated_at)}">${rel(g.updated_at)}</span><span class="s">set ${rel(g.created_at)}</span></td>
-        <td class="acts">${g.status === "active" ? `<div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Actions">${icon("ellipsis")}</button><div class="menu" hidden style="right:0;top:calc(100% + 4px)"><button data-act="done" data-id="${g.session_id}">${icon("circle-check")}Mark done</button><button data-act="goal" data-id="${g.session_id}">${icon("pencil")}Change the goal</button><button data-act="cancel" data-id="${g.session_id}">${icon("x")}Drop the goal</button></div></div>` : ""}</td>
+        <td class="acts">${g.status === "active" || (g.status === "paused" && latest(g)) ? `<div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Actions">${icon("ellipsis")}</button><div class="menu" hidden style="right:0;top:calc(100% + 4px)">${g.status === "paused" ? `<button data-act="unpause" data-id="${g.session_id}">${icon("play")}Resume the goal</button>` : `<button data-act="pause" data-id="${g.session_id}">${icon("pause")}Pause the goal</button>`}<button data-act="done" data-id="${g.session_id}">${icon("circle-check")}Mark done</button><button data-act="goal" data-id="${g.session_id}">${icon("pencil")}Change the goal</button><button data-act="cancel" data-id="${g.session_id}">${icon("x")}Drop the goal</button></div></div>` : ""}</td>
       </tr>`;
     }).join("") || `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("target")}</div><h3>${G.length ? "No goal matches" : "No goals yet"}</h3><p>${G.length ? "Clear the search or pick another filter." : "Type <code>goal: …</code> in a session, or set one from the Sessions page."}</p></div></td></tr>`;
   });

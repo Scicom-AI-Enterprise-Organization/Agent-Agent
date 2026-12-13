@@ -208,3 +208,18 @@
 .addr:first-child { border-top: 0; }
 .addr .link { border: 0; background: none; padding: 0; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
 .addr .muted { font-size: 12.5px; }
+
+/* ── Goal on hold ── */
+.pill.hold { gap: 4px; padding-left: 7px; color: var(--text-2); }
+.pill.hold svg { width: 11px; height: 11px; }
+.gbtn { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 22px; padding: 0 8px 0 6px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text-2); font: 500 12px/1 var(--font); cursor: pointer; }
+.gbtn svg { width: 12px; height: 12px; }
+.gbtn:hover { background: var(--surface-2); color: var(--text); border-color: var(--border-strong, var(--border)); }
+.gbtn.go { color: var(--run); border-color: color-mix(in srgb, var(--run) 40%, var(--border)); }
+.gbtn.go:hover { background: var(--run-soft); color: var(--run); }
+.gbtn:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.gcell .gm { flex-wrap: wrap; row-gap: 6px; }
+.gcell .gm .meter { flex: none; }
+.gcell .gm .num { white-space: nowrap; }
+.gcell .gm .mn { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.goal-acts { flex: none; flex-wrap: nowrap; }

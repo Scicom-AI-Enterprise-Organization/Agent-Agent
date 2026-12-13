@@ -69,13 +69,18 @@
     if (l.kind === "verdict") { const i = text.indexOf(": "); if (i > 0 && VERDICT[text.slice(0, i)]) { lead = VERDICT[text.slice(0, i)]; text = text.slice(i + 2); } }
     else if (l.kind === "progress") lead = "Note";
     else if (l.kind === "goal_reopened") lead = "Re-opened";
+    else if (l.kind === "goal_resumed") lead = "Resumed";
+    else if (l.kind === "goal_paused") lead = "Paused";
     return { lead, text, at: l.at };
   }
   const GOAL = {
     active: ["run", "Active"], done: ["good", "Done"], blocked: ["warn", "Waiting on you"],
     stalled: ["bad", "Stalled"], cancelled: ["", "Cancelled"], replaced: ["", "Replaced"],
   };
+  // On hold by the human: the supervisor leaves the session alone for this goal until it is resumed.
+  const paused = (s) => !s.goal && s.last_goal && s.last_goal.status === "paused";
   const goalPill = (g) => {
+    if (g.status === "paused") return `<span class="pill no-dot hold" title="On hold: not checked, pushed or woken for this goal until you resume it">${icon("pause")}Paused</span>`;
     if (g.status === "active" && g.recheck_at) return `<span class="pill violet" title="Waiting on an external job. Next check ${rel(g.recheck_at)}">Waiting on a job</span>`;
     const [c, t] = GOAL[g.status] || ["", g.status];
     return `<span class="pill ${c}">${t}</span>`;
@@ -87,7 +92,7 @@
     claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
-    goal_suggested: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"],
+    goal_suggested: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
     progress: ["flag", ""], restored: ["history", "good"], resumed: ["refresh-cw", "good"], dead: ["power", "bad"],
     start: ["play", ""], end: ["power", ""], revived: ["history", "good"], renamed: ["pencil", ""], judge_error: ["triangle-alert", "warn"], stop_failure: ["wifi-off", "warn"],
   };
@@ -410,13 +415,18 @@
 
   const resumeCmd = (s) => `cd ${JSON.stringify(s.cwd)} && claude --resume ${s.id}${s.mode && s.mode !== "default" ? " --permission-mode " + s.mode : ""}`;
 
+  // A goal that is running can be put on hold, and so can one that would re-arm by itself when
+  // you type in the session (waiting on you, stalled).
+  const canPause = (s) => !!s.goal || (!!s.last_goal && ["blocked", "stalled"].includes(s.last_goal.status));
   // The ⋯ menu of one session (list row and detail page share it).
   function sessionMenu(s) {
     const alive = s.status !== "dead" && s.status !== "ended";
     return `<div class="menu" hidden style="right:0;top:calc(100% + 4px)">
       <button data-act="send" data-id="${s.id}">${icon("send")}Send a message</button>
-      <button data-act="goal" data-id="${s.id}">${icon("target")}${s.goal ? "Change the goal" : "Set a goal"}</button>
-      ${s.goal ? `<button data-act="done" data-id="${s.id}">${icon("circle-check")}Mark goal done</button><button data-act="cancel" data-id="${s.id}">${icon("x")}Drop the goal</button>` : ""}
+      <button data-act="goal" data-id="${s.id}">${icon("target")}${s.goal ? "Change the goal" : paused(s) ? "Set a new goal" : "Set a goal"}</button>
+      ${paused(s) ? `<button data-act="unpause" data-id="${s.id}" title="Check, push and wake it for this goal again">${icon("play")}Resume the goal</button>` : ""}
+      ${canPause(s) ? `<button data-act="pause" data-id="${s.id}" title="Stop checking, pushing and waking it for this goal until you resume it">${icon("pause")}Pause the goal</button>` : ""}
+      ${s.goal || paused(s) ? `<button data-act="done" data-id="${s.id}">${icon("circle-check")}Mark goal done</button><button data-act="cancel" data-id="${s.id}">${icon("x")}Drop the goal</button>` : ""}
       <hr>
       ${alive ? `<button data-act="wake" data-id="${s.id}" title="Type a continue prompt into its terminal">${icon("zap")}Nudge it now</button>` : `<button data-act="resume" data-id="${s.id}">${icon("play")}Reopen the session</button>`}
       <button data-copy="${esc(resumeCmd(s))}" data-copy-label="Resume command copied">${icon("terminal")}Copy resume command</button>
@@ -430,8 +440,11 @@
     if (name === "goal") return goalDialog(s, s.goal);
     if (name === "wake") return run(null, "wake", { to: s.id }, `Typed a nudge into ${s.name}`, "zap").then((ok) => ok || toast(`Could not reach ${s.name}'s terminal`, "triangle-alert"));
     if (name === "resume") return run(null, "resume", { session: s.id }, `Reopening ${s.name}`, "play").then((ok) => ok || toast(`Could not reopen ${s.name}`, "triangle-alert"));
-    if (name === "done") return confirm({ title: `Mark ${s.name}'s goal done?`, body: esc(s.goal.text), action: "Mark done", icon: "circle-check", onConfirm: () => run(null, "goal_done", { session: s.id, evidence: "marked done from the dashboard" }, "Goal marked done", "circle-check") });
-    if (name === "cancel") return confirm({ title: `Drop ${s.name}'s goal?`, body: "The session stops being pushed to finish it. " + esc(s.goal.text), action: "Drop goal", danger: true, onConfirm: () => run(null, "goal_cancel", { session: s.id, reason: "dropped from the dashboard" }, "Goal dropped", "x") });
+    const g = s.goal || s.last_goal || {};
+    if (name === "pause") return run(null, "goal_pause", { session: s.id, reason: "from the dashboard" }, `Paused ${s.name}'s goal`, "pause");
+    if (name === "unpause") return run(null, "goal_resume", { session: s.id, reason: "from the dashboard" }, `Resumed ${s.name}'s goal`, "play");
+    if (name === "done") return confirm({ title: `Mark ${s.name}'s goal done?`, body: esc(g.text), action: "Mark done", icon: "circle-check", onConfirm: () => run(null, "goal_done", { session: s.id, evidence: "marked done from the dashboard" }, "Goal marked done", "circle-check") });
+    if (name === "cancel") return confirm({ title: `Drop ${s.name}'s goal?`, body: "The session stops being pushed to finish it. " + esc(g.text), action: "Drop goal", danger: true, onConfirm: () => run(null, "goal_cancel", { session: s.id, reason: "dropped from the dashboard" }, "Goal dropped", "x") });
   }
 
   function closeMenus(except) { $$(".menu").forEach((m) => { if (m !== except) m.hidden = true; }); }
@@ -493,7 +506,7 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

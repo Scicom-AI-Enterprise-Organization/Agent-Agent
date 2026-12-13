@@ -204,3 +204,9 @@
 @media (max-width: 720px) and (display-mode: standalone) {
   .topbar { background: color-mix(in srgb, var(--bg) 90%, transparent); }
 }
+
+/* Pause and Resume on a goal: big enough for a thumb */
+@media (max-width: 720px) {
+  .gbtn { height: 30px; padding: 0 12px 0 10px; font-size: 13px; }
+  .gbtn svg { width: 14px; height: 14px; }
+}

@@ -163,6 +163,8 @@ Or start a message with a session's name:  budgie: use the tokens, not raw hex
 /goal <session> <text>   give a session a goal (add " | check: <command>" to verify it)
 /send <session|all> <text>
 /wake <session>          nudge it now
+/pause <session>         put its goal on hold: no checks, pushes or wake-ups
+/resume <session>        take it off hold
 /done <session>          mark its goal done
 /drop <session>          drop its goal
 /board                   shared facts and claimed resources
@@ -231,7 +233,7 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 		first, more, _ := strings.Cut(rest, " ")
 		more = strings.TrimSpace(more)
 		switch cmd {
-		case "/goal", "/send", "/wake", "/done", "/drop":
+		case "/goal", "/send", "/wake", "/done", "/drop", "/pause", "/resume":
 			got(first)
 		default:
 			got("")
@@ -259,6 +261,14 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 		case "/wake":
 			if need("/wake <session>", first != "") {
 				say(human("wake", map[string]string{"to": first, "text": more}))
+			}
+		case "/pause":
+			if need("/pause <session>", first != "") {
+				say(human("goal_pause", map[string]string{"session": first, "reason": "paused from Telegram"}))
+			}
+		case "/resume":
+			if need("/resume <session>", first != "") {
+				say(human("goal_resume", map[string]string{"session": first, "reason": "resumed from Telegram"}))
 			}
 		case "/done":
 			if need("/done <session>", first != "") {
@@ -339,6 +349,8 @@ func (s *Server) tgSessions(ctx context.Context) string {
 			line += " · " + state + ": " + head(g.Text, 70)
 		} else if g, _ := s.st.LastGoal(ctx, x.ID); g != nil && g.Status == "blocked" {
 			line = "✋ " + x.Name + " · waiting on you: " + head(lastLine(g.Note), 90)
+		} else if g != nil && g.Status == "paused" {
+			line += " · goal paused: " + head(g.Text, 70)
 		} else if x.Status == "waiting" {
 			line += " · at a permission prompt"
 		}
