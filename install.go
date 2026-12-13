@@ -4,7 +4,9 @@ import (
 	"archive/zip"
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,13 +15,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-//go:embed vscode-extension/package.json vscode-extension/extension.js menubar/AgentAgentMenu.swift
+//go:embed vscode-extension/package.json vscode-extension/extension.js menubar/AgentAgentMenu.swift menubar/AppIcon.png
 var extraFS embed.FS
 
 const (
@@ -579,10 +582,35 @@ func installMenubar(cfg Config, home string) error {
 	if err != nil {
 		return err
 	}
+	iconPNG, _ := extraFS.ReadFile("menubar/AppIcon.png")
+	apps := filepath.Join(home, "Applications")
+	dst := filepath.Join(apps, appName)
+	run := func() error {
+		_ = exec.Command("pkill", "-x", "AgentAgentMenu").Run()
+		return loadAgent(menuLabel, []string{filepath.Join(dst, "Contents", "MacOS", "AgentAgentMenu")}, nil, "", false)
+	}
+	// Built from the same source already: keep the app as it is. A rebuild gives it a new
+	// signature, and macOS may then ask again whether it is allowed to show notifications.
+	sum := sha256.Sum256(append(append([]byte(version+"\n"), src...), iconPNG...))
+	stamp := hex.EncodeToString(sum[:])
+	if have, _ := os.ReadFile(filepath.Join(dst, "Contents", "Resources", "build.stamp")); string(have) == stamp {
+		return run()
+	}
 	build := filepath.Join(cfg.Home, "build")
 	app := filepath.Join(build, appName)
 	_ = os.RemoveAll(app)
 	if err := os.MkdirAll(filepath.Join(app, "Contents", "MacOS"), 0o755); err != nil {
+		return err
+	}
+	res := filepath.Join(app, "Contents", "Resources")
+	if err := os.MkdirAll(res, 0o755); err != nil {
+		return err
+	}
+	iconKey := ""
+	if makeIcns(iconPNG, build, filepath.Join(res, "AppIcon.icns")) == nil {
+		iconKey = "\n  <key>CFBundleIconFile</key><string>AppIcon</string>"
+	}
+	if err := os.WriteFile(filepath.Join(res, "build.stamp"), []byte(stamp), 0o644); err != nil {
 		return err
 	}
 	srcPath := filepath.Join(build, "AgentAgentMenu.swift")
@@ -590,13 +618,14 @@ func installMenubar(cfg Config, home string) error {
 		return err
 	}
 	exe := filepath.Join(app, "Contents", "MacOS", "AgentAgentMenu")
-	if out, err := exec.Command(swiftc, "-O", "-o", exe, srcPath, "-framework", "AppKit").CombinedOutput(); err != nil {
+	if out, err := exec.Command(swiftc, "-O", "-o", exe, srcPath, "-framework", "AppKit", "-framework", "UserNotifications").CombinedOutput(); err != nil {
 		return fmt.Errorf("swiftc: %s", tail(strings.TrimSpace(string(out)), 600))
 	}
 	plist := `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>Agent-Agent</string>
+  <key>CFBundleDisplayName</key><string>Agent-Agent</string>` + iconKey + `
   <key>CFBundleIdentifier</key><string>com.scicom.agent-agent.menu</string>
   <key>CFBundleExecutable</key><string>AgentAgentMenu</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -609,16 +638,46 @@ func installMenubar(cfg Config, home string) error {
 		return err
 	}
 	_ = exec.Command("codesign", "-s", "-", "--force", app).Run()
-	apps := filepath.Join(home, "Applications")
 	if err := os.MkdirAll(apps, 0o755); err != nil {
 		return err
 	}
 	_ = exec.Command("pkill", "-x", "AgentAgentMenu").Run()
-	dst := filepath.Join(apps, appName)
 	_ = os.RemoveAll(dst)
 	if out, err := exec.Command("cp", "-R", app, dst).CombinedOutput(); err != nil {
 		return fmt.Errorf("copy: %s", out)
 	}
+	// have macOS read the bundle again, so notifications show the icon straight away
+	_ = exec.Command("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-f", dst).Run()
 	_ = os.RemoveAll(filepath.Join(apps, "Claude Sessions.app")) // the csr menu bar app this replaces
-	return loadAgent(menuLabel, []string{filepath.Join(dst, "Contents", "MacOS", "AgentAgentMenu")}, nil, "", false)
+	return run()
+}
+
+// makeIcns turns the 1024 px app icon into the .icns a Mac bundle wants.
+func makeIcns(png []byte, tmp, out string) error {
+	if len(png) == 0 {
+		return errors.New("no icon")
+	}
+	set := filepath.Join(tmp, "AppIcon.iconset")
+	_ = os.RemoveAll(set)
+	if err := os.MkdirAll(set, 0o755); err != nil {
+		return err
+	}
+	defer os.RemoveAll(set)
+	src := filepath.Join(tmp, "AppIcon.png")
+	if err := os.WriteFile(src, png, 0o644); err != nil {
+		return err
+	}
+	for _, n := range []int{16, 32, 128, 256, 512} {
+		for _, scale := range []int{1, 2} {
+			name := fmt.Sprintf("icon_%dx%d.png", n, n)
+			if scale == 2 {
+				name = fmt.Sprintf("icon_%dx%d@2x.png", n, n)
+			}
+			px := strconv.Itoa(n * scale)
+			if err := exec.Command("sips", "-z", px, px, src, "--out", filepath.Join(set, name)).Run(); err != nil {
+				return err
+			}
+		}
+	}
+	return exec.Command("iconutil", "-c", "icns", "-o", out, set).Run()
 }

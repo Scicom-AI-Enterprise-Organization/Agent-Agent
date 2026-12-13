@@ -241,6 +241,7 @@ While the database is unreachable (the Mac is asleep, say), the other machines' 
 - **Hooks** (`SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`) report every session to the supervisor. The `Stop` hook is where a goal is enforced: its answer can block the stop. `PostToolUse` and `UserPromptSubmit` are where messages are injected. If the supervisor is down, the hooks do nothing and Claude carries on.
 - **The watchdog** runs every 15 seconds. It reopens sessions from before a reboot, marks dead ones, finds `claude` processes the hooks never reported, resumes sessions stuck on a network error or a usage limit, wakes idle sessions that have unread messages or an unfinished goal, frees expired claims, samples what every session is doing once a minute, and writes the daily digest.
 - **Typing into a session** is only done when it is idle at its prompt. In VS Code this goes through the extension (job files in `~/.agent-agent/send` and `~/.agent-agent/pending`); Terminal.app and iTerm are driven with AppleScript, tmux with `send-keys`.
+- **Mac notifications** are posted by the menu bar app, so they carry Agent-Agent's name and icon, and a click opens the session's page. macOS asks once whether Agent-Agent may show notifications; until you allow it they fall back to `osascript`, which shows Script Editor's icon.
 - **Postgres** tables: `sessions`, `goals`, `messages`, `events`, `board`, `locks`, `samples`, `notifications`, `digests`, `machines`, `commands`.
 
 ### After a restart

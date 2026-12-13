@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -206,16 +207,39 @@ end tell`, asQuote(tty), asQuote(text))
 	return errors.New("don't know how to type into this terminal (run claude in tmux, Terminal.app, iTerm or VS Code)")
 }
 
-func notify(title, msg string) {
-	if len(msg) > 200 {
-		msg = msg[:200] + "…"
-	}
+// notify shows a desktop notification. On a Mac it is posted by the menu bar app, so it carries
+// Agent-Agent's name and icon and a click opens url; without that app (or before macOS has been
+// told it may notify) it goes through osascript, which shows Script Editor's icon.
+func notify(title, msg, url string) {
+	msg = head(msg, 220)
 	if isLinux() {
 		if p, err := exec.LookPath("notify-send"); err == nil {
 			go exec.Command(p, title, msg).Run()
 		}
 		return
 	}
-	go exec.Command("osascript", "-e",
-		fmt.Sprintf("display notification %s with title %s", asQuote(msg), asQuote(title))).Run()
+	go func() {
+		if bin := menuBinary(); bin != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			if exec.CommandContext(ctx, bin, "--notify", title, msg, url).Run() == nil {
+				return
+			}
+		}
+		_ = exec.Command("osascript", "-e",
+			fmt.Sprintf("display notification %s with title %s", asQuote(msg), asQuote("Agent-Agent: "+title))).Run()
+	}()
+}
+
+// menuBinary is the installed menu bar app's executable, or "" when it is not installed.
+func menuBinary() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	p := filepath.Join(home, "Applications", appName, "Contents", "MacOS", "AgentAgentMenu")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
 }

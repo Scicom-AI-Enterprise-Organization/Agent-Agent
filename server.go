@@ -451,14 +451,14 @@ func (s *Server) finishWith(ctx context.Context, sess *Session, status, why, las
 		return
 	}
 	s.st.Event(ctx, sess.ID, "goal_"+status, head(why, 300))
-	icon := map[string]string{"done": "✅", "blocked": "✋", "stalled": "⚠️"}[status]
-	if s.mine(sess) {
-		notify("agent-agent: "+sess.Name, fmt.Sprintf("%s %s: %s", icon, status, why))
-	}
 	title := map[string]string{"done": sess.Name + " finished its goal", "blocked": sess.Name + " needs you",
 		"stalled": sess.Name + " stalled"}[status]
 	if title == "" {
 		return // cancelled by the human: they know
+	}
+	if s.mine(sess) {
+		icon := map[string]string{"done": "✅", "blocked": "✋", "stalled": "⚠️"}[status]
+		notify(icon+" "+title, why, "http://"+dialAddr(s.c().Addr)+"/session.html?id="+sess.ID)
 	}
 	body := why
 	if status != "blocked" {

@@ -1,10 +1,15 @@
 // Agent-Agent menu bar app: a glance at every Claude Code session, and the door to the dashboard.
 // It holds no state of its own: everything comes from the supervisor daemon (GET /api/state)
 // and every action goes back to it (POST /op, POST /api/settings).
+//
+// The daemon also runs this binary as `AgentAgentMenu --notify <title> <body> [url]` to post a
+// notification: sent from this bundle it carries this app's name and icon, and a click on it
+// comes back here and opens the url.
 import AppKit
 import UniformTypeIdentifiers
+import UserNotifications
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
     let home = FileManager.default.homeDirectoryForCurrentUser.path
     var item: NSStatusItem!
     let menu = NSMenu()
@@ -29,6 +34,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in self?.refresh() }
+        // macOS asks once whether Agent-Agent may show notifications
+        let nc = UNUserNotificationCenter.current()
+        nc.delegate = self
+        nc.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    // MARK: notifications
+
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        if let u = r.notification.request.content.userInfo["url"] as? String, let url = URL(string: u) {
+            NSWorkspace.shared.open(url)
+        }
+        done()
+    }
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list, .sound])
     }
 
     // MARK: daemon
@@ -143,10 +166,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let goal = s["goal"] as? [String: Any]
         let lastGoal = s["last_goal"] as? [String: Any]
         let blocked = goal == nil && (lastGoal?["status"] as? String) == "blocked"
+        let paused = goal == nil && (lastGoal?["status"] as? String) == "paused"
         let dot = ["busy": "🟢", "idle": "🔵", "waiting": "🟠", "restoring": "🟣"][status] ?? "⚪️"
         var title = "\(blocked ? "🟠" : dot) \(s["name"] as? String ?? "?")"
         if status == "waiting" { title += "  · needs permission" }
         else if blocked { title += "  · waiting on you" }
+        else if paused { title += "  · goal paused" }
         else if let g = goal {
             let waiting = !(g["recheck_at"] is NSNull) && g["recheck_at"] != nil
             title += waiting ? "  · waiting on a job" : "  · goal \(g["nudges"] as? Int ?? 0)/\(g["max_nudges"] as? Int ?? 0)"
@@ -163,7 +188,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(sub, "Open in dashboard", #selector(openSession(_:)), rep: id)
         add(sub, "Send a message…", #selector(sendTo(_:)), rep: s)
         add(sub, goal == nil ? "Set a goal…" : "Change the goal…", #selector(setGoal(_:)), rep: s)
-        if goal != nil {
+        if paused { add(sub, "Resume the goal", #selector(goalResume(_:)), rep: id) }
+        if goal != nil { add(sub, "Pause the goal", #selector(goalPause(_:)), rep: id) }
+        if goal != nil || paused {
             add(sub, "Mark goal done", #selector(goalDone(_:)), rep: id)
             add(sub, "Drop the goal", #selector(goalCancel(_:)), rep: id)
         }
@@ -217,6 +244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func wake(_ i: NSMenuItem) { op("wake", ["to": i.representedObject as? String ?? ""]) }
     @objc func reopen(_ i: NSMenuItem) { op("resume", ["session": i.representedObject as? String ?? ""]) }
     @objc func goalDone(_ i: NSMenuItem) { op("goal_done", ["session": i.representedObject as? String ?? "", "evidence": "marked done from the menu bar"]) }
+    @objc func goalPause(_ i: NSMenuItem) { op("goal_pause", ["session": i.representedObject as? String ?? "", "reason": "from the menu bar"]) }
+    @objc func goalResume(_ i: NSMenuItem) { op("goal_resume", ["session": i.representedObject as? String ?? "", "reason": "from the menu bar"]) }
     @objc func goalCancel(_ i: NSMenuItem) { op("goal_cancel", ["session": i.representedObject as? String ?? "", "reason": "dropped from the menu bar"]) }
     @objc func sendTo(_ i: NSMenuItem) {
         guard let s = i.representedObject as? [String: Any], let name = s["name"] as? String else { return }
@@ -279,6 +308,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let t = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
     }
+}
+
+// --notify <title> <body> [url]: post one notification and leave. Exit 3 means macOS has not
+// (yet) been told this app may notify; the daemon then falls back to a plain notification.
+if let i = CommandLine.arguments.firstIndex(of: "--notify") {
+    let a = Array(CommandLine.arguments[(i + 1)...])
+    let nc = UNUserNotificationCenter.current()
+    nc.getNotificationSettings { s in
+        guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else { exit(3) }
+        let c = UNMutableNotificationContent()
+        c.title = a.count > 0 ? a[0] : "Agent-Agent"
+        c.body = a.count > 1 ? a[1] : ""
+        if a.count > 2 { c.userInfo = ["url": a[2]] }
+        c.sound = .default
+        nc.add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)) { err in exit(err == nil ? 0 : 4) }
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(8))
+    exit(5)
 }
 
 let app = NSApplication.shared
