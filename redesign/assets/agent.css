@@ -195,9 +195,10 @@
 .chart text.day { font: 500 12px var(--font-sans); fill: var(--text-2); }
 .chart text.tot { font: 600 12px var(--font-sans); fill: var(--text); font-variant-numeric: tabular-nums; }
 .chart-host .legend b { margin-left: 2px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
-.pager { display: flex; align-items: center; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--text-3); }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--text-3); }
 .pager b { font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .pager .sp { flex: 1; }
+.pager .pg-btns { display: inline-flex; gap: 8px; }
 .notes details > summary { padding: 8px 0; font-size: 12.5px; color: var(--text-3); cursor: pointer; border-bottom: 1px solid var(--border); }
 .notes details > summary:hover { color: var(--text); }
 .notes details .n:last-child { border-bottom: 1px solid var(--border); }

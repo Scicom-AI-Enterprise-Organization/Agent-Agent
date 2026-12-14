@@ -288,6 +288,18 @@ try:
         ok(refused and get(7799, "/api/state")["daemon"]["version"], "turned off, the network cannot connect and this machine still can")
     post(7799, "/api/phone", {"action": "disable"})
 
+    print("activity pages")
+    sql("insert into events (session_id, kind, detail, created_at) select '%s', case when i %% 2 = 0 then 'nudge' else 'verdict' end, 'page test row ' || i, now() - (i || ' seconds')::interval from generate_series(1, 130) i" % A)
+    d = get(7799, "/api/events?q=page+test+row&limit=50")
+    ok(d["total"] == 130 and len(d["events"]) == 50 and d["events"][0]["detail"] == "page test row 1", "the first page is the newest fifty of everything that matches", (d["total"], len(d["events"])))
+    d = get(7799, "/api/events?q=page+test+row&limit=50&offset=100")
+    ok(len(d["events"]) == 30 and d["events"][-1]["detail"] == "page test row 130", "the last page has the rest", len(d["events"]))
+    d = get(7799, "/api/events?q=page+test+row&kinds=nudge,wake&limit=50")
+    ok(d["total"] == 65 and d["all"] == 130 and d["kinds"] == {"nudge": 65, "verdict": 65} and all(e["kind"] == "nudge" for e in d["events"]), "a kind filter narrows the pages, and each kind is counted for the chips", (d["total"], d["all"], d["kinds"]))
+    d = get(7799, "/api/events?q=PROJA&kinds=verdict&limit=5")
+    ok(d["total"] >= 65 and get(7799, "/api/events?q=no+such+thing+100%25")["total"] == 0, "the search reads the session name too, in any case, and a % is only a %", d["total"])
+    sql("delete from events where detail like 'page test row %'")
+
     print("digest and metrics")
     sql("insert into samples (at, session_id, machine, status, has_goal) select date_trunc('minute', now()) - (i || ' minutes')::interval, '%s', 'laptop', case when i %% 3 = 0 then 'idle' else 'busy' end, true from generate_series(1, 240) i" % A)
     r = op(7799, "digest")

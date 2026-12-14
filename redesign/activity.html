@@ -32,7 +32,7 @@
         <div class="row wrap" id="chips"></div>
         <span class="totals" id="totals"></span>
       </div>
-      <div class="card"><div class="tl" id="tl"></div></div>
+      <div class="card"><div class="tl" id="tl"></div><div id="pager"></div></div>
     </main>
   </div>
 </div>
@@ -47,18 +47,44 @@
   $("#q").value = q;
   const GROUPS = { all: null, nudges: ["nudge", "wake", "wake_planned", "wake_failed", "verdict", "check", "stuck"], goals: ["goal_set", "goal_done", "goal_blocked", "goal_stalled", "goal_cancelled", "goal_reopened", "goal_paused", "goal_resumed", "goal_suggested", "progress"], messages: ["message", "delivered"], board: ["board", "claimed", "released"], lifecycle: ["start", "end", "dead", "restored", "revived", "resumed", "renamed", "stop_failure", "judge_error", "judge_model", "limited", "restore_failed", "digest"], telegram: ["telegram", "telegram_sent", "telegram_received", "telegram_failed"] };
   const LABEL = { all: "All", nudges: "Nudges & checks", goals: "Goals", messages: "Messages", board: "Board", lifecycle: "Restarts & lifecycle", telegram: "Telegram" };
+  const PER = 50;
+  let page = 0, sig = "", at = 0, seq = 0, timer = 0;
+  const kindsOf = (k) => (GROUPS[k] ? GROUPS[k].join(",") : "");
+  const n = (x) => Number(x || 0).toLocaleString("en-US");
+  const row = (e) => { const [ic, tone] = EVENT[e.kind] || ["circle-dot", ""]; return `<div class="ev"><span class="ic ${tone}">${icon(ic)}</span><div>${e.session_id ? `<a class="tag" href="session.html?id=${e.session_id}">${esc(e.session || "—")}</a>` : `<span class="tag">supervisor</span>`} <span class="k">${esc(e.kind.replace(/_/g, " "))}</span> <span class="d">${esc(e.detail)}</span></div><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`; };
+
+  // One page of events, filtered on the server: the whole history can be paged and searched, not only the newest few hundred.
+  function load() {
+    const mine = ++seq, want = page;
+    AA.events({ kinds: kindsOf(filter), q, offset: want * PER, limit: PER }).then((d) => {
+      if (mine !== seq) return; // a newer search or page was asked for meanwhile
+      const pages = Math.max(1, Math.ceil(d.total / PER));
+      if (want >= pages) { page = pages - 1; return load(); }
+      const s2 = JSON.stringify([filter, q, want, d.total, d.all, d.events.map((e) => e.id)]);
+      if (s2 === sig && Date.now() - at < 30000) return; // nothing new: leave the page alone
+      sig = s2; at = Date.now();
+      const kinds = d.kinds || {}, inGroup = (k) => (GROUPS[k] ? GROUPS[k].reduce((t, x) => t + (kinds[x] || 0), 0) : d.all);
+      $("#chips").innerHTML = Object.keys(GROUPS).map((k) => `<button class="fchip" data-f="${k}" aria-pressed="${filter === k}">${LABEL[k]}<span class="n">${n(inGroup(k))}</span></button>`).join("");
+      $("#totals").innerHTML = `<b>${n(d.total)}</b> event${d.total === 1 ? "" : "s"}`;
+      const from = d.total ? want * PER + 1 : 0, to = want * PER + d.events.length;
+      $("#tl").innerHTML = d.events.map(row).join("")
+        || `<div class="empty" style="border:0"><div class="ic">${icon("activity")}</div><h3>Nothing here</h3><p>${q || filter !== "all" ? "No event matches. Clear the search or choose All." : "Events appear as sessions start, stop, get nudged and exchange messages."}</p></div>`;
+      $("#pager").innerHTML = d.total > PER ? `<div class="pager"><span><b>${n(from)}–${n(to)}</b> of <b>${n(d.total)}</b></span><span class="sp"></span><span>Page ${n(want + 1)} of ${n(pages)}</span><span class="pg-btns">${want > 1 ? `<button class="btn sm" data-pg="first" title="Back to the newest events">${icon("chevron-left", "sm")}Newest</button>` : ""}<button class="btn sm" data-pg="-1" ${want ? "" : "disabled"}>${icon("chevron-left", "sm")}Newer</button><button class="btn sm" data-pg="1" ${want < pages - 1 ? "" : "disabled"}>Older${icon("chevron-right", "sm")}</button></span></div>` : "";
+    }).catch((e) => { if (mine === seq) { sig = ""; $("#tl").innerHTML = `<div class="card-empty">Activity is not available: ${esc(e.message)}</div>`; $("#pager").innerHTML = ""; } });
+  }
+  const again = () => { page = 0; sig = ""; load(); };
   UI.page((st) => {
-    const E = st.events;
-    const inG = (k, e) => !GROUPS[k] || GROUPS[k].includes(e.kind);
-    $("#facts").innerHTML = `<span><b>${st.stats.nudges_24h}</b> nudges · 24 h</span><span><b>${st.stats.wakes_24h}</b> wake-ups · 24 h</span><span>showing the latest <b>${E.length}</b> events</span>`;
-    $("#chips").innerHTML = Object.keys(GROUPS).map((k) => `<button class="fchip" data-f="${k}" aria-pressed="${filter === k}">${LABEL[k]}<span class="n">${E.filter((e) => inG(k, e)).length}</span></button>`).join("");
-    const rows = E.filter((e) => inG(filter, e)).filter((e) => !q || (e.session + " " + e.kind + " " + e.detail).toLowerCase().includes(q));
-    $("#totals").innerHTML = `<b>${rows.length}</b> events`;
-    $("#tl").innerHTML = rows.map((e) => { const [ic, tone] = EVENT[e.kind] || ["circle-dot", ""]; return `<div class="ev"><span class="ic ${tone}">${icon(ic)}</span><div>${e.session_id ? `<a class="tag" href="session.html?id=${e.session_id}">${esc(e.session || "—")}</a>` : `<span class="tag">supervisor</span>`} <span class="k">${esc(e.kind.replace(/_/g, " "))}</span> <span class="d">${esc(e.detail)}</span></div><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`; }).join("")
-      || `<div class="empty" style="border:0"><div class="ic">${icon("activity")}</div><h3>Nothing here</h3><p>Events appear as sessions start, stop, get nudged and exchange messages.</p></div>`;
+    $("#facts").innerHTML = `<span><b>${st.stats.nudges_24h}</b> nudges · 24 h</span><span><b>${st.stats.wakes_24h}</b> wake-ups · 24 h</span><span>kept for <b>90</b> days</span>`;
+    load();
   });
-  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
-  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); clearTimeout(timer); timer = setTimeout(again, 250); });
+  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; again(); });
+  $("#pager").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pg]"); if (!b || b.disabled) return;
+    page = b.dataset.pg === "first" ? 0 : Math.max(0, page + +b.dataset.pg); sig = "";
+    load();
+    $("main.page").scrollIntoView({ block: "start" });
+  });
 })();
 </script>
 </body>

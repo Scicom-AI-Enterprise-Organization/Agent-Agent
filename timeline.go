@@ -5,6 +5,7 @@ package main
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -30,15 +31,46 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 	fail := func(err error) { http.Error(w, err.Error(), http.StatusServiceUnavailable) }
-	var total int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM events WHERE ($1::text = '' OR session_id = $1::text)`, sid).Scan(&total); err != nil {
+	// kinds: only these kinds of event (comma separated). q: text in the session name, the kind or the detail.
+	var kinds []string
+	for _, k := range strings.Split(q.Get("kinds"), ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			kinds = append(kinds, k)
+		}
+	}
+	text := strings.ToLower(strings.TrimSpace(q.Get("q")))
+	const where = ` FROM events e LEFT JOIN sessions s ON s.id=e.session_id
+		WHERE ($1::text = '' OR e.session_id = $1::text)
+		AND ($2::text = '' OR position($2::text in lower(COALESCE(s.name,'supervisor') || ' ' || e.kind || ' ' || replace(e.kind,'_',' ') || ' ' || e.detail)) > 0)`
+	// how many of each kind match the session and the text: the page's filter chips, and the total
+	counts, all := map[string]int{}, 0
+	crow, err := db.Query(ctx, `SELECT e.kind, count(*)`+where+` GROUP BY e.kind`, sid, text)
+	if err != nil {
 		fail(err)
 		return
 	}
-	rows, err := db.Query(ctx, `SELECT e.id, e.created_at, COALESCE(e.session_id,''), COALESCE(s.name,''), e.kind, e.detail
-		FROM events e LEFT JOIN sessions s ON s.id=e.session_id
-		WHERE ($1::text = '' OR e.session_id = $1::text)
-		ORDER BY e.created_at DESC, e.id DESC LIMIT $2 OFFSET $3`, sid, limit, offset)
+	for crow.Next() {
+		var k string
+		var n int
+		if err := crow.Scan(&k, &n); err != nil {
+			crow.Close()
+			fail(err)
+			return
+		}
+		counts[k] = n
+		all += n
+	}
+	crow.Close()
+	total := all
+	if kinds != nil {
+		total = 0
+		for _, k := range kinds {
+			total += counts[k]
+		}
+	}
+	rows, err := db.Query(ctx, `SELECT e.id, e.created_at, COALESCE(e.session_id,''), COALESCE(s.name,''), e.kind, e.detail`+where+`
+		AND ($3::text[] IS NULL OR e.kind = ANY($3))
+		ORDER BY e.created_at DESC, e.id DESC LIMIT $4 OFFSET $5`, sid, text, kinds, limit, offset)
 	if err != nil {
 		fail(err)
 		return
@@ -54,7 +86,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		events = append(events, e)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, map[string]any{"total": total, "offset": offset, "limit": limit, "events": events})
+	writeJSON(w, map[string]any{"total": total, "all": all, "kinds": counts, "offset": offset, "limit": limit, "events": events})
 }
 
 type hoursRun struct {

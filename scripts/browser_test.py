@@ -101,6 +101,18 @@ try:
     ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed", "Pause and Resume in the goal cell work", (v, events(), log))
     v, log = browse("index.html", click(".tbl .menu", "pause"), click(".tbl .menu", "unpause"), click(".tbl .menu", "cancel"), CONFIRM)
     ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed,goal_paused,goal_resumed,goal_cancelled", "so do the row menu's Pause, Resume and Drop", (v, events(), log))
+
+    print("activity page")
+    sql("delete from events; insert into events (session_id, kind, detail, created_at) select '%s', case when i %% 2 = 0 then 'nudge' else 'verdict' end, 'row ' || i, now() - (i || ' seconds')::interval from generate_series(1, 130) i" % SID)
+    PAGE = "(() => [document.querySelectorAll('#tl .ev').length, (document.querySelector('#tl .ev .d') || {}).textContent, (document.querySelector('#pager .pager') || {}).textContent].join(' / '))()"
+    def pg(which):
+        return "(() => { const b = document.querySelector('#pager [data-pg=\"%s\"]'); if (!b || b.disabled) return 'no button'; b.click(); return 'clicked'; })()" % which
+    CHIP = "(() => { document.querySelector('#chips [data-f=\"nudges\"]').click(); return 'clicked'; })()"
+    v, log = browse("activity.html", PAGE, pg("1"), PAGE, pg("1"), PAGE, pg("first"), PAGE, CHIP, PAGE)
+    ok("EXCEPTION" not in log and v[0].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[0], "the Activity page shows fifty events and a pager", (v, log))
+    ok(v[2].startswith("50 / row 51 / 51–100 of 130") and v[4].startswith("30 / row 101 / 101–130 of 130"), "Older goes through the pages to the last one", v)
+    ok(v[6].startswith("50 / row 1 / 1–50 of 130"), "Newest goes back to the first", v)
+    ok(v[8].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[8], "a filter starts again from its first page", v)
 finally:
     daemon.terminate()
     subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], stderr=subprocess.DEVNULL)

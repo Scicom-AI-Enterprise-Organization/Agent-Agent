@@ -188,7 +188,7 @@ or **Open dashboard** in the menu bar.
 | **Board** | claimed resources and shared facts |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
 | **Digest** | the daily summary, and the last 24 hours on demand |
-| **Activity** | the full event log, including what was sent to and received from Telegram |
+| **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram |
 | **Settings** | everything below, plus Telegram and the list of machines |
 
 The pages are the ones in [`redesign/`](redesign), on the Scicom console design system: opened from disk they show mock data, served by the supervisor they show live data.
