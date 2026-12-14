@@ -26,19 +26,29 @@
           <div class="page-title"><h1>Goals</h1></div>
           <div class="facts" id="facts"></div>
         </div>
+        <div class="actions"><button class="btn" id="suggest" title="Read each session's history and propose its goal"><i data-icon="sparkles"></i>Set goals from history</button></div>
       </div>
-      <div class="toolbar" style="margin-top:20px">
+
+      <div class="sits" id="sits" role="group" aria-label="Where every goal stands. Press one to show only those goals."></div>
+
+      <div class="card" style="margin-top:16px">
+        <div class="card-head">
+          <div><h2><i data-icon="activity"></i>What each goal's session was doing</h2><p id="lanes-sub"></p></div>
+          <div class="seg" id="range" role="group" aria-label="Time range"><button data-r="24h" aria-pressed="true">24 hours</button><button data-r="7d" aria-pressed="false">7 days</button></div>
+        </div>
+        <div class="card-body"><div id="lanes"></div></div>
+      </div>
+
+      <div class="toolbar" style="margin-top:22px">
         <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search goal or session"></label>
-        <div class="row wrap" id="chips"></div>
         <span class="totals" id="totals"></span>
       </div>
-      <div class="tbl-card">
-        <table class="tbl gtbl">
-          <thead><tr><th style="width:46%">Goal</th><th>Session</th><th>Status</th><th class="r" title="Times the supervisor sent the session back to work">Nudges</th><th>Updated</th><th class="acts"></th></tr></thead>
-          <tbody id="rows"></tbody>
-        </table>
+      <div class="goalcs" id="open"></div>
+      <div id="done-wrap" hidden>
+        <div class="sub-head"><div><h3>Finished<span class="n" id="done-n"></span></h3><p>Goals that were done or dropped, newest first.</p></div></div>
+        <div class="gdones" id="done"></div>
       </div>
-      <p class="hint" style="margin-top:12px">A session has one active goal at a time. Setting a new one replaces it. <b>Waiting on you</b> re-opens by itself when you reply in that session.</p>
+      <p class="hint" style="margin-top:14px">A session has one open goal at a time: setting a new one replaces it. Each time the session stops, the supervisor reads its last message and decides: keep going, wait for a job, ask you, or done.</p>
     </main>
   </div>
 </div>
@@ -46,37 +56,154 @@
 <script src="assets/icons.js"></script>
 <script src="assets/data.js"></script>
 <script src="assets/shell.js"></script>
+<script src="assets/charts.js"></script>
 <script>
 (function () {
-  const { $, esc, icon, rel, goalPill } = UI;
-  let filter = "all", q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
+  const { $, $$, esc, icon, rel, clock, checkChip, latestLine } = UI;
+  let filter = "", q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
+  let range = "24h", VIEW = null, viewAt = 0, drawn = "";
   $("#q").value = q;
-  const FILTERS = [["all", "All", ""], ["active", "Active", "run"], ["paused", "Paused", ""], ["blocked", "Waiting on you", "warn"], ["stalled", "Stalled", "bad"], ["done", "Done", "good"], ["cancelled", "Cancelled", ""]];
+  const hhmm = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const hm = (min) => { min = Math.round(min); if (min < 60) return min + " min"; const h = Math.floor(min / 60), m = min % 60; return h >= 48 ? Math.round(h / 24) + " days" : m && h < 10 ? `${h} h ${m} min` : `${h} h`; };
+  const until = (t) => { const m = Math.round((new Date(t) - Date.now()) / 6e4); return m <= 0 ? "due now" : "in " + hm(m); };
+  const goDur = (s) => { let ms = 0; String(s || "").replace(/([\d.]+)(h|m|s)/g, (_, n, u) => { ms += n * (u === "h" ? 36e5 : u === "m" ? 6e4 : 1e3); }); return ms; }; // "15m", "1h30m"
+  const css = (v) => `var(${v})`;
+
+  // Where a goal stands, in the five groups the tiles show.
+  const SITS = [
+    ["working", "Working now", "activity", "run", "The session is on it right now."],
+    ["waiting", "Waiting", "hourglass", "violet", "Stopped until a job finishes, or until the next check."],
+    ["you", "Needs you", "hand", "warn", "Cannot go on until you answer, decide or allow something."],
+    ["hold", "On hold", "pause", "", "Paused by you, or its session is not running."],
+    ["done", "Finished", "circle-check", "good", "Done, or dropped."],
+  ];
+  const ORDER = Object.fromEntries(SITS.map((x, i) => [x[0], i]));
+  function stand(g, s, st, mine) {
+    if (g.status === "done") return { key: "done", pill: ["good", "Done"] };
+    if (g.status !== "active" && g.status !== "cancelled" && !mine) return { key: "done", pill: ["", "Replaced"] }; // its session has a newer goal
+    if (g.status === "cancelled") return { key: "done", pill: ["", "Dropped"] };
+    if (g.status === "paused") return { key: "hold", pill: ["", "Paused"], now: `Paused ${rel(g.updated_at)}. It is not checked, pushed or woken for this goal until you resume it.` };
+    if (g.status === "blocked") return { key: "you", pill: ["warn", "Needs you"], now: `It stopped to ask you something ${rel(g.updated_at)}. Reply in the session, or send it a message, and the goal carries on.` };
+    if (g.status === "stalled") return { key: "you", pill: ["bad", "Stalled"], now: `The supervisor stopped pushing after <b>${g.nudges} nudges</b> without the goal being finished. Change the goal to start again.` };
+    if (!s || s.status === "dead" || s.status === "ended") return { key: "hold", pill: ["bad", "Session not running"], now: "Its session is not running, so nothing is being done for this goal. Reopen the session to carry on." };
+    if (s.limited_until) return { key: "hold", pill: ["violet", "Usage limit"], now: `It hit a usage limit. It is left alone until <b>${hhmm(s.limited_until)}</b>, then resumed by itself.` };
+    if (s.status === "waiting") return { key: "you", pill: ["warn", "Needs permission"], now: "The session is at a permission prompt. Answer it in its terminal and it carries on." };
+    if (s.status === "busy") return { key: "working", pill: ["run pulse", "Working now"], now: "The session is working on it right now." };
+    if (g.recheck_at) return { key: "waiting", pill: ["violet", "Waiting on a job"], next: { at: g.recheck_at, text: g.wake_msg || "Checked again: sent back to work unless the goal is done." },
+      now: `It stopped to wait for a job. Next check at <b>${hhmm(g.recheck_at)}</b> (${until(g.recheck_at)}).${g.wake_msg ? `<span class="told">Then it is told: ${esc(g.wake_msg)}</span>` : ""}` };
+    const at = s.idle_since ? +new Date(s.idle_since) + goDur(st.settings.AA_IDLE_WAKE) : 0;
+    return { key: "waiting", pill: ["", "Stopped"], next: at > Date.now() ? { at: new Date(at).toISOString(), text: "If it is still idle, the supervisor reads where it left off and sends it back to work." } : null,
+      now: `It stopped ${s.idle_since ? rel(s.idle_since) : "a moment ago"}. ${at > Date.now() ? `If it is still idle at <b>${hhmm(at)}</b>, the supervisor reads where it left off and sends it back to work.` : "The supervisor is looking at where it left off."}` };
+  }
+
+  function card(g, s, w, v, mine) {
+    const last = (g.note || "").split("\n").filter(Boolean).pop() || "";
+    const l = mine && s && g.status === "active" ? latestLine(s) : null;
+    const latest = l ? `<div class="nowline"><span class="lbl">Latest</span><span class="tx">${l.lead ? `<b>${esc(l.lead)}.</b> ` : ""}${esc(l.text)}</span><time title="${esc(clock(l.at))}">${rel(l.at)}</time></div>`
+      : last ? `<div class="nowline"><span class="lbl">${g.status === "blocked" ? "It asks" : "Latest"}</span><span class="tx" title="${esc(g.note)}">${esc(last)}</span><time title="${esc(clock(g.updated_at))}">${rel(g.updated_at)}</time></div>` : "";
+    const id = g.session_id, dead = !s || s.status === "dead" || s.status === "ended";
+    const main = !mine ? "" : dead ? `<button class="btn sm" data-act="resume" data-id="${id}">${icon("play")}Reopen the session</button>`
+      : g.status === "paused" ? `<button class="btn sm primary" data-act="unpause" data-id="${id}">${icon("play")}Resume</button>`
+      : g.status === "blocked" ? `<button class="btn sm primary" data-act="send" data-id="${id}">${icon("send")}Answer it</button>`
+      : g.status === "stalled" ? `<button class="btn sm" data-act="goal" data-id="${id}">${icon("pencil")}Change the goal</button>`
+      : `<button class="btn sm" data-act="pause" data-id="${id}">${icon("pause")}Pause</button>`;
+    const menu = !mine ? "" : `<div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="More actions">${icon("ellipsis")}</button><div class="menu" hidden style="right:0;top:calc(100% + 4px)">
+        ${g.status === "active" || g.status === "paused" ? `<button data-act="done" data-id="${id}">${icon("circle-check")}Mark done</button>` : ""}
+        ${g.status === "blocked" || g.status === "stalled" ? `<button data-act="pause" data-id="${id}">${icon("pause")}Pause the goal</button>` : ""}
+        ${g.status !== "stalled" ? `<button data-act="goal" data-id="${id}">${icon("pencil")}${g.status === "active" ? "Change the goal" : "Set a new goal"}</button>` : ""}
+        ${g.status !== "blocked" && !dead ? `<button data-act="send" data-id="${id}">${icon("send")}Send a message</button>` : ""}
+        ${g.status === "active" || g.status === "paused" ? `<button data-act="cancel" data-id="${id}">${icon("x")}Drop the goal</button>` : ""}
+        <a href="session.html?id=${id}">${icon("arrow-right")}Open the session</a>
+      </div></div>`;
+    const pct = Math.min(100, Math.round((g.nudges / Math.max(1, g.max_nudges)) * 100));
+    const sum = v ? v.working_min + v.idle_min + v.held_min : 0;
+    const part = (n, c, word) => (n ? `<span><i style="background:${css(c)}"></i><b>${hm(n)}</b> ${word}</span>` : "");
+    const time = !v ? `<div class="v">…</div>` : !sum ? `<div class="v">Nothing recorded yet. A sample is taken once a minute.</div>`
+      : `<div class="segbar" role="img" aria-label="Working ${hm(v.working_min)}, stopped ${hm(v.idle_min)}, held up ${hm(v.held_min)}">${[[v.working_min, "--s-work"], [v.idle_min, "--s-idle"], [v.held_min, "--s-held"]].filter((x) => x[0]).map((x) => `<i style="flex:${x[0]} 0 0;background:${css(x[1])}"></i>`).join("")}</div>
+         <div class="v">${part(v.working_min, "--s-work", "working")}${part(v.idle_min, "--s-idle", "stopped")}${part(v.held_min, "--s-held", "held up")}</div>`;
+    return `<article class="goalc" id="g-${g.id}">
+      <div class="gh"><span class="pill ${w.pill[0]}">${w.pill[1]}</span><a class="who" href="session.html?id=${id}" title="Open the session">${esc(g.session)}</a><span class="set" title="${esc(clock(g.created_at))}">set ${rel(g.created_at)}</span>${checkChip(g)}
+        <div class="acts">${main}${menu}</div></div>
+      <div class="gtxt" title="Click to show all of it">${esc(g.text)}</div>
+      ${w.now ? `<div class="nowline"><span class="lbl">Now</span><span class="tx">${w.now}</span></div>` : ""}
+      ${latest}
+      <div class="gstats">
+        <div class="gs wide"><div class="k">Where the time went since it was set</div>${time}</div>
+        <div class="gs" title="Each time the session stopped with the goal unfinished and was sent back to work. The supervisor stops pushing at ${g.max_nudges} in a row."><div class="k">Nudges in a row</div><div class="v"><span><b>${g.nudges}</b> of ${g.max_nudges}</span></div><span class="meter"><i style="width:${pct}%;background:var(--${pct > 80 ? "bad" : pct > 50 ? "warn" : "run"})"></i></span></div>
+        <div class="gs" title="Each time the session sat idle and the supervisor typed into it"><div class="k">Wake-ups</div><div class="v"><span><b>${v ? v.wakes : "…"}</b></span></div></div>
+        <div class="gs" title="Each time the session stopped and its last message was read to decide what happens next"><div class="k">Checks</div><div class="v"><span><b>${v ? v.checks : "…"}</b></span></div></div>
+      </div>
+    </article>`;
+  }
+
+  function drawLanes(list) {
+    if (!VIEW) return;
+    const by = Object.fromEntries(VIEW.goals.map((v) => [v.id, v]));
+    const rows = list.filter((x) => by[x.g.id]).map((x) => ({ name: x.g.session, sub: x.w.pill[1], href: "#g-" + x.g.id, from: by[x.g.id].from, to: by[x.g.id].to, runs: by[x.g.id].runs, marks: by[x.g.id].marks, next: x.w.next || null }));
+    const sig = JSON.stringify([VIEW.until, range, $("#lanes").clientWidth, document.documentElement.dataset.theme, rows.map((r) => [r.name, r.sub, r.next && r.next.at])]);
+    if (sig === drawn) return;
+    drawn = sig;
+    $("#lanes-sub").textContent = `A lane for each goal, over the last ${range === "24h" ? "24 hours" : "7 days"}. The colour is what its session was doing, a shape above the lane is the supervisor pushing it, and the ring ahead of now is the next planned check.`;
+    Charts.lanes($("#lanes"), {
+      label: "What each goal's session was doing over time, with every nudge and wake-up",
+      rowName: "Goal of",
+      states: [
+        { key: "working", name: "Working", color: css("--s-work") },
+        { key: "idle_goal", name: "Stopped, goal open", color: css("--s-idle") },
+        { key: "held", name: "Held up (permission or usage limit)", color: css("--s-held") },
+        { key: "idle", name: "Idle, goal not open", color: css("--s-off") },
+      ],
+      marks: [
+        { key: "nudge", name: "Nudge (a stop sent back to work)", color: css("--s-nudge"), shape: "tri" },
+        { key: "wake", name: "Wake-up (typed into while idle)", color: css("--s-wake"), shape: "dot" },
+      ],
+      nextName: "Next check", nextColor: css("--s-wake"), totalName: range === "24h" ? "Worked, 24 h" : "Worked, 7 d",
+      rows, since: VIEW.since, until: VIEW.until, ahead: (range === "24h" ? 2 : 8) * 36e5,
+      emptyText: "No goal was open in this window.",
+    });
+  }
+  async function loadView() {
+    viewAt = Date.now();
+    try { VIEW = await AA.goalview(range); } catch (e) { if (!VIEW) $("#lanes").innerHTML = `<div class="chart-none">The timeline is not available: ${esc(e.message)}</div>`; return; }
+    drawn = "";
+    document.dispatchEvent(new CustomEvent("aa-changed"));
+  }
+
   UI.page((st) => {
-    const G = st.goals.filter((g) => g.status !== "replaced").sort((a, b) => (a.status === "active" ? 0 : 1) - (b.status === "active" ? 0 : 1) || new Date(b.updated_at) - new Date(a.updated_at));
-    const n = (k) => G.filter((g) => k === "all" || g.status === k).length;
-    // only a session's newest goal can be resumed
-    const latest = (g) => st.sessions.some((s) => s.id === g.session_id && s.last_goal && s.last_goal.id === g.id);
-    $("#facts").innerHTML = `<span><b>${n("active")}</b> active</span>${n("paused") ? `<span><b>${n("paused")}</b> paused</span>` : ""}<span><b>${n("blocked")}</b> waiting on you</span><span><b>${n("stalled")}</b> stalled</span><span><b>${n("done")}</b> done</span>`;
-    $("#chips").innerHTML = FILTERS.map((f) => `<button class="fchip" data-f="${f[0]}" aria-pressed="${filter === f[0]}">${f[2] ? `<span class="d ${f[2]}"></span>` : ""}${f[1]}<span class="n">${n(f[0])}</span></button>`).join("");
-    const rows = G.filter((g) => filter === "all" || g.status === filter).filter((g) => !q || (g.text + " " + g.session).toLowerCase().includes(q));
-    $("#totals").innerHTML = `<b>${rows.length}</b> of ${G.length} goals`;
-    $("#rows").innerHTML = rows.map((g) => {
-      const pct = Math.min(100, Math.round((g.nudges / Math.max(1, g.max_nudges)) * 100));
-      const last = (g.note || "").split("\n").filter(Boolean).pop() || "";
-      return `<tr data-href="session.html?id=${g.session_id}">
-        <td><span class="t" style="font-weight:500">${esc(g.text)}</span>${last ? `<span class="s" title="${esc(g.note)}">${esc(last)}</span>` : ""}</td>
-        <td><a class="link" href="session.html?id=${g.session_id}">${esc(g.session)}</a></td>
-        <td>${goalPill(g)}</td>
-        <td class="r"><span class="num">${g.nudges}</span><span class="muted num">/${g.max_nudges}</span><span class="meter" style="width:64px;margin:5px 0 0 auto"><i style="width:${pct}%;background:var(--${pct > 80 ? "bad" : pct > 50 ? "warn" : "run"})"></i></span></td>
-        <td><span title="${esc(g.updated_at)}">${rel(g.updated_at)}</span><span class="s">set ${rel(g.created_at)}</span></td>
-        <td class="acts">${g.status === "active" || (g.status === "paused" && latest(g)) ? `<div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Actions">${icon("ellipsis")}</button><div class="menu" hidden style="right:0;top:calc(100% + 4px)">${g.status === "paused" ? `<button data-act="unpause" data-id="${g.session_id}">${icon("play")}Resume the goal</button>` : `<button data-act="pause" data-id="${g.session_id}">${icon("pause")}Pause the goal</button>`}<button data-act="done" data-id="${g.session_id}">${icon("circle-check")}Mark done</button><button data-act="goal" data-id="${g.session_id}">${icon("pencil")}Change the goal</button><button data-act="cancel" data-id="${g.session_id}">${icon("x")}Drop the goal</button></div></div>` : ""}</td>
-      </tr>`;
-    }).join("") || `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("target")}</div><h3>${G.length ? "No goal matches" : "No goals yet"}</h3><p>${G.length ? "Clear the search or pick another filter." : "Type <code>goal: …</code> in a session, or set one from the Sessions page."}</p></div></td></tr>`;
+    if (Date.now() - viewAt > 60000) loadView();
+    const sess = Object.fromEntries(st.sessions.map((s) => [s.id, s]));
+    const all = st.goals.filter((g) => g.status !== "replaced").map((g) => { const s = sess[g.session_id]; const mine = !!s && ((s.goal && s.goal.id === g.id) || (s.last_goal && s.last_goal.id === g.id)); return { g, s, w: stand(g, s, st, mine), mine }; })
+      .sort((a, b) => ORDER[a.w.key] - ORDER[b.w.key] || new Date(b.g.updated_at) - new Date(a.g.updated_at));
+    const n = (k) => all.filter((x) => x.w.key === k).length;
+    $("#facts").innerHTML = `<span>A goal keeps a session working until it is finished.</span><span><b>${all.length - n("done")}</b> open</span><span><b>${n("done")}</b> finished</span>`;
+    $("#sits").innerHTML = SITS.map(([k, name, ic, tone, say]) => `<button class="sit ${tone}" data-f="${k}" aria-pressed="${filter === k}" title="${filter === k ? "Show every goal again" : "Show only these"}"><span class="k">${icon(ic)}${name}</span><span class="v${n(k) ? "" : " zero"}">${n(k)}</span><span class="s">${say}</span></button>`).join("");
+    const shown = all.filter((x) => !filter || x.w.key === filter).filter((x) => !q || (x.g.text + " " + x.g.session + " " + (x.g.note || "")).toLowerCase().includes(q));
+    $("#totals").innerHTML = `<b>${shown.length}</b> of ${all.length} goals${filter ? ` · only <b>${SITS.find((x) => x[0] === filter)[1].toLowerCase()}</b> <button class="btn sm ghost" id="clear" style="height:22px;padding:0 6px">Show all</button>` : ""}`;
+    const views = VIEW ? Object.fromEntries(VIEW.goals.map((v) => [v.id, v])) : {};
+    const cards = shown.filter((x) => x.w.key !== "done"), done = shown.filter((x) => x.w.key === "done");
+    const wide = $$("#open .gtxt.all").map((el) => el.closest(".goalc").id);
+    $("#open").innerHTML = cards.map((x) => card(x.g, x.s, x.w, VIEW ? views[x.g.id] || { working_min: 0, idle_min: 0, held_min: 0, wakes: 0, checks: 0 } : null, x.mine)).join("")
+      || (done.length ? "" : `<div class="empty"><div class="ic">${icon("target")}</div><h3>${all.length ? "No goal matches" : "No goals yet"}</h3><p>${all.length ? "Clear the search, or press the selected tile again." : "Type <code>goal: …</code> in a session, or press Set goals from history."}</p></div>`);
+    wide.forEach((id) => document.getElementById(id)?.querySelector(".gtxt").classList.add("all"));
+    $("#done-wrap").hidden = !done.length;
+    $("#done-n").textContent = done.length;
+    $("#done").innerHTML = done.map(({ g, w }) => {
+      const took = Math.max(0, (new Date(g.updated_at) - new Date(g.created_at)) / 6e4), last = (g.note || "").split("\n").filter(Boolean).pop() || "";
+      return `<a class="gdone" id="g-${g.id}" href="session.html?id=${g.session_id}"><span class="pill ${w.pill[0]}">${w.pill[1]}</span>
+        <div class="tx"><div class="t" title="${esc(g.text)}">${esc(g.text)}</div>${last ? `<div class="s" title="${esc(g.note)}">${esc(last)}</div>` : ""}</div>
+        <div class="m">${esc(g.session)}<span>${g.status === "done" ? "took" : g.status === "cancelled" ? "dropped after" : "open for"} ${hm(took)} · ${g.nudges} nudge${g.nudges === 1 ? "" : "s"}</span></div>
+        <time title="${esc(clock(g.updated_at))}">${rel(g.updated_at)}</time></a>`;
+    }).join("");
+    drawLanes(all.filter((x) => !filter || x.w.key === filter));
   });
   $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
-  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; document.dispatchEvent(new CustomEvent("aa-changed")); });
-  $("#rows").addEventListener("click", (e) => { if (e.target.closest("button, a, .menu")) return; const tr = e.target.closest("tr[data-href]"); if (tr) location.href = tr.dataset.href; });
+  $("#sits").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = filter === b.dataset.f ? "" : b.dataset.f; document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#totals").addEventListener("click", (e) => { if (!e.target.closest("#clear")) return; filter = ""; document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#open").addEventListener("click", (e) => { const t = e.target.closest(".gtxt"); if (t) t.classList.toggle("all"); });
+  $("#range").addEventListener("click", (e) => { const b = e.target.closest("[data-r]"); if (!b) return; range = b.dataset.r; $$("#range button").forEach((x) => x.setAttribute("aria-pressed", x === b)); loadView(); });
+  $("#suggest").addEventListener("click", () => UI.suggestDialog());
+  let rz = 0;
+  window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => document.dispatchEvent(new CustomEvent("aa-changed")), 200); });
 })();
 </script>
 </body>

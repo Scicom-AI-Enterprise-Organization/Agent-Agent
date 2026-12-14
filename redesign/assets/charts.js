@@ -362,5 +362,181 @@
     host.appendChild(d);
   }
 
-  window.Charts = { columns, hbars, split, hours, num };
+  /* A lane per row on one shared time axis: what each was doing (segments), each time it was
+     pushed (shapes above its lane), and what is planned next (a ring past the "now" line). A lane
+     only spans the time its row existed, so where it starts and ends is information too.
+     opt: { label, states:[{key,name,color}], main, marks:[{key,name,color,shape:"tri"|"dot"}], nextName, nextColor,
+            rows:[{name, sub, href, from, to, runs:[{from,to,state}], marks:[{at,kind,detail}], next:{at,text}}], totalName, rowName,
+            since, until, ahead (ms of future drawn after now), emptyText } */
+  function lanes(host, opt) {
+    host.textContent = "";
+    host.classList.add("chart-host");
+    const states = opt.states, main = opt.main || states[0].key, kinds = opt.marks || [];
+    const byKey = Object.fromEntries(states.map((s) => [s.key, s])), byKind = Object.fromEntries(kinds.map((k) => [k.key, k]));
+    const rows = opt.rows || [];
+    if (!rows.length) { host.appendChild(h("div", "chart-none", opt.emptyText || "Nothing to show yet")); return; }
+    const t0 = +new Date(opt.since), now = +new Date(opt.until), t1 = now + (opt.ahead || 0), span = t1 - t0;
+    const hhmm = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const dayOf = (t) => { const d = new Date(t), n = new Date(now); return d.toDateString() === n.toDateString() ? "Today" : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }); };
+    const dur = (ms) => { const m = Math.round(ms / 6e4); if (m < 60) return m + " min"; const hh = Math.floor(m / 60), r = m % 60; return r ? `${hh} h ${r} min` : `${hh} h`; };
+    const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+    const lg = h("div", "legend");
+    states.forEach((s) => { const it = h("span"), sw = h("i"); sw.style.background = s.color; it.append(sw, document.createTextNode(s.name)); lg.appendChild(it); });
+    kinds.forEach((k) => { const it = h("span"), sw = h("i", k.shape); sw.style.background = k.color; it.append(sw, document.createTextNode(k.name)); lg.appendChild(it); });
+    if (opt.nextName) { const it = h("span"), sw = h("i", "ring"); sw.style.borderColor = opt.nextColor; it.append(sw, document.createTextNode(opt.nextName)); lg.appendChild(it); }
+    host.appendChild(lg);
+
+    // drawn at the width it is shown at; on a narrow screen a lane's name moves above it
+    const W = Math.max(300, Math.round(host.clientWidth) || 920), narrow = W < 620;
+    const L = narrow ? 6 : 176, R = narrow ? 10 : 92, T = 22, B = 26, barH = 14, rowH = narrow ? 62 : 46;
+    const markY = narrow ? 18 : 8, barY = narrow ? 28 : 18;
+    const pw = W - L - R, H = T + rows.length * rowH + B;
+    const x = (t) => L + (pw * (Math.min(Math.max(+new Date(t), t0), t1) - t0)) / span;
+    const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label, tabindex: 0 });
+    svg.style.touchAction = "pan-y";
+    host.appendChild(svg);
+
+    // the axis: hours for a day or so, days beyond that
+    const tick = (t, text) => {
+      const tx = x(t);
+      svg.appendChild(el("line", { class: "grid", x1: tx, x2: tx, y1: T - 4, y2: H - B }));
+      if (Math.abs(tx - x(now)) > 34 || !opt.ahead) svg.appendChild(el("text", { class: "axis", x: tx, y: H - B + 16, "text-anchor": tx > W - R - 20 ? "end" : "middle" }, text));
+    };
+    if (span <= 40 * 36e5) {
+      const step = (narrow ? 6 : 3) * 36e5, d = new Date(t0); d.setMinutes(0, 0, 0);
+      for (let t = +d; t <= t1; t += 36e5) { const hr = new Date(t).getHours(); if (t >= t0 && hr % (step / 36e5) === 0) tick(t, hr === 0 ? new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : String(hr).padStart(2, "0") + ":00"); }
+    } else {
+      const d = new Date(t0); d.setHours(24, 0, 0, 0);
+      for (let i = 0; +d <= t1; d.setDate(d.getDate() + 1), i++) if (!narrow || i % 2 === 0) tick(+d, d.toLocaleDateString("en-GB", narrow ? { day: "numeric", month: "short" } : { weekday: "short", day: "numeric" }));
+    }
+    const nx = x(now);
+    svg.appendChild(el("text", { class: "axis", x: nx, y: H - B + 16, "text-anchor": opt.ahead ? "middle" : "end" }, "now"));
+    if (!narrow) svg.appendChild(el("text", { class: "axis", x: W - R + 14, y: 10 }, opt.totalName || byKey[main].name));
+
+    const flat = [];
+    rows.forEach((row, i) => {
+      const y = T + i * rowH, by = y + barY, my = y + markY, a = +new Date(row.from), b = Math.min(+new Date(row.to), now);
+      row.y = by;
+      const work = (row.runs || []).reduce((n, r) => n + (r.state === main ? Math.max(0, +new Date(r.to) - Math.max(+new Date(r.from), t0)) : 0), 0);
+      row.work = work;
+      const name = (cls, text, attrs) => { const tx = el("text", Object.assign({ class: cls }, attrs), text); if (row.href && cls === "day") { const link = el("a", { href: row.href }); link.appendChild(tx); svg.appendChild(link); } else svg.appendChild(tx); };
+      if (narrow) {
+        name("day", cut(row.name, 30), { x: L, y: y + 11 });
+        svg.appendChild(el("text", { class: work ? "tot" : "axis", x: W - R, y: y + 11, "text-anchor": "end" }, work ? dur(work) : "—"));
+      } else {
+        name("day", cut(row.name, 24), { x: L - 14, y: by + 5, "text-anchor": "end" });
+        if (row.sub) svg.appendChild(el("text", { class: "axis", x: L - 14, y: by + 19, "text-anchor": "end" }, cut(row.sub, 28)));
+        svg.appendChild(el("text", { class: work ? "tot" : "axis", x: W - R + 14, y: by + barH - 3 }, work ? dur(work) : "—"));
+      }
+      if (b > a) svg.appendChild(el("rect", { class: "trk", x: x(a), y: by, width: Math.max(2, x(b) - x(a)), height: barH, rx: 4 }));
+      (row.runs || []).forEach((r) => {
+        const ra = Math.max(+new Date(r.from), t0), rb = Math.min(+new Date(r.to), now);
+        if (rb <= ra || !byKey[r.state]) return;
+        let sx = x(ra), w = Math.max(1.5, x(rb) - x(ra));
+        if (w > 6) { sx += 1; w -= 2; } // the gap between neighbours
+        svg.appendChild(el("rect", { x: sx, y: by, width: w, height: barH, rx: Math.min(3, w / 2), fill: byKey[r.state].color }));
+        flat.push({ row, type: "seg", a: ra, b: rb, state: r.state, x: sx, w, cx: sx + w / 2 });
+      });
+      // pushes that would land on top of each other are drawn as one shape that says how many it stands for
+      const open = {}, groups = [];
+      (row.marks || []).map((m) => ({ t: +new Date(m.at), kind: m.kind, detail: m.detail })).filter((m) => byKind[m.kind] && m.t >= t0 && m.t <= now).sort((p, q) => p.t - q.t).forEach((m) => {
+        const mx = x(m.t), g = open[m.kind];
+        if (g && mx - g.x0 < 11) { g.n++; g.x1 = mx; g.t1 = m.t; g.detail = m.detail; }
+        else groups.push(open[m.kind] = { kind: m.kind, n: 1, x0: mx, x1: mx, t: m.t, t1: m.t, detail: m.detail });
+      });
+      groups.forEach((g) => {
+        const k = byKind[g.kind], cx = (g.x0 + g.x1) / 2, cy = my + 5;
+        svg.appendChild(k.shape === "tri"
+          ? el("path", { class: "mk", d: `M${cx - 5} ${cy - 4.5}L${cx + 5} ${cy - 4.5}L${cx} ${cy + 4.5}Z`, fill: k.color })
+          : el("circle", { class: "mk", cx, cy, r: 4.5, fill: k.color }));
+        flat.push({ row, type: "mark", t: g.t, t1: g.t1, n: g.n, kind: g.kind, detail: g.detail, cx, cy });
+      });
+      if (row.next && row.next.at) {
+        const t = Math.max(+new Date(row.next.at), now), cx = Math.min(Math.max(x(t), nx + 9), W - R - 5), cy = by + barH / 2;
+        svg.appendChild(el("line", { class: "plan", x1: nx, x2: cx - 5, y1: cy, y2: cy }));
+        svg.appendChild(el("circle", { class: "ring", cx, cy, r: 4.5, stroke: opt.nextColor }));
+        flat.push({ row, type: "next", t: +new Date(row.next.at), text: row.next.text, cx, cy });
+      }
+    });
+    if (narrow) rows.forEach((row) => svg.appendChild(el("line", { class: "now", x1: nx, x2: nx, y1: row.y - 12, y2: row.y + barH + 4 })));
+    else svg.appendChild(el("line", { class: "now", x1: nx, x2: nx, y1: T - 6, y2: H - B + 2 }));
+    const order = { seg: 0, mark: 0, next: 0 };
+    flat.sort((p, q) => rows.indexOf(p.row) - rows.indexOf(q.row) || p.cx - q.cx || order[p.type] - order[q.type]);
+    const hi = el("rect", { class: "seg-hi", rx: 4 });
+    hi.style.display = "none";
+    svg.appendChild(hi);
+
+    const tip = tooltip(host);
+    let cur = -1;
+    function show(i) {
+      cur = i;
+      if (i < 0) { hi.style.display = "none"; tip.hidden = true; return; }
+      const it = flat[i], box = it.type === "seg" ? { x: it.x - 2, y: it.row.y - 2, w: it.w + 4, hh: barH + 4, r: 4 } : { x: it.cx - 8, y: it.cy - 8, w: 16, hh: 16, r: 8 };
+      hi.setAttribute("x", box.x); hi.setAttribute("y", box.y); hi.setAttribute("width", box.w); hi.setAttribute("height", box.hh); hi.setAttribute("rx", box.r); hi.style.display = "";
+      tip.textContent = "";
+      const line = (color, cls, strong, text) => { const r = h("div", "ctip-r"), key = h("i", cls); if (cls === "ring") key.style.borderColor = color; else key.style.background = color; r.append(key, h("b", "", strong), h("span", "", text)); tip.appendChild(r); };
+      if (it.type === "seg") {
+        tip.appendChild(h("div", "ctip-h", `${it.row.name} · ${dayOf(it.a)}, ${hhmm(it.a)}–${hhmm(it.b)}`));
+        line(byKey[it.state].color, "", dur(it.b - it.a), byKey[it.state].name);
+      } else if (it.type === "mark") {
+        tip.appendChild(h("div", "ctip-h", `${it.row.name} · ${dayOf(it.t)}, ${hhmm(it.t)}${it.n > 1 ? "–" + hhmm(it.t1) : ""}`));
+        line(byKind[it.kind].color, byKind[it.kind].shape, it.n > 1 ? `${it.n} × ` + byKind[it.kind].name : byKind[it.kind].name, "");
+        if (it.detail) tip.appendChild(h("div", "ctip-note", (it.n > 1 ? "The last one: " : "") + it.detail));
+      } else {
+        tip.appendChild(h("div", "ctip-h", `${it.row.name} · ${it.t < now ? "due now" : "planned for " + hhmm(it.t)}`));
+        line(opt.nextColor, "ring", opt.nextName || "Next check", "");
+        if (it.text) tip.appendChild(h("div", "ctip-note", it.text));
+      }
+      tip.hidden = false;
+      const sb = svg.getBoundingClientRect(), hb = host.getBoundingClientRect(), k = sb.width / W;
+      const px = it.cx * k + (sb.left - hb.left);
+      tip.style.left = Math.min(Math.max(8, px - tip.offsetWidth / 2), hb.width - tip.offsetWidth - 8) + "px";
+      tip.style.top = (sb.top - hb.top + (it.row.y + barH + 10) * k) + "px";
+    }
+    const point = (e) => {
+      const sb = svg.getBoundingClientRect();
+      const px = ((e.clientX - sb.left) / sb.width) * W, py = ((e.clientY - sb.top) / sb.height) * H;
+      const row = rows[Math.floor((py - T) / rowH)];
+      if (!row) return show(-1);
+      let best = -1, gap = 9;
+      flat.forEach((it, i) => { if (it.row !== row || it.type === "seg") return; const g = Math.abs(px - it.cx); if (g < gap) { gap = g; best = i; } });
+      if (best < 0) { gap = 4; flat.forEach((it, i) => { if (it.row !== row || it.type !== "seg") return; const g = px < it.x ? it.x - px : px > it.x + it.w ? px - it.x - it.w : 0; if (g < gap) { gap = g; best = i; } }); }
+      show(best);
+    };
+    svg.addEventListener("pointermove", point);
+    svg.addEventListener("pointerdown", point);
+    svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") show(-1); });
+    svg.addEventListener("blur", () => show(-1));
+    svg.addEventListener("focus", () => { if (cur < 0 && flat.length) show(flat.length - 1); });
+    svg.addEventListener("keydown", (e) => {
+      if (!flat.length) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); show(Math.max(0, (cur < 0 ? flat.length : cur) - 1)); }
+      if (e.key === "ArrowRight") { e.preventDefault(); show(Math.min(flat.length - 1, cur + 1)); }
+      if (e.key === "Escape") show(-1);
+    });
+
+    // the same numbers as a table
+    const d = h("details", "tview");
+    d.appendChild(h("summary", "", "Show as a table"));
+    const wrap = h("div", "tview-scroll"), t = h("table", "tbl"), hr = h("tr");
+    hr.appendChild(h("th", "", opt.rowName || "Row"));
+    states.forEach((s) => hr.appendChild(h("th", "r", s.name)));
+    kinds.forEach((k) => hr.appendChild(h("th", "r", k.name)));
+    if (opt.nextName) hr.appendChild(h("th", "r", opt.nextName));
+    const thead = h("thead"); thead.appendChild(hr); t.appendChild(thead);
+    const tb = h("tbody");
+    rows.forEach((row) => {
+      const tr = h("tr");
+      tr.appendChild(h("td", "", row.name));
+      states.forEach((s) => { const ms = flat.reduce((n, it) => n + (it.row === row && it.type === "seg" && it.state === s.key ? it.b - it.a : 0), 0); tr.appendChild(h("td", "r num", ms ? dur(ms) : "—")); });
+      kinds.forEach((k) => tr.appendChild(h("td", "r num", String(flat.reduce((n, it) => n + (it.row === row && it.type === "mark" && it.kind === k.key ? it.n : 0), 0)))));
+      if (opt.nextName) tr.appendChild(h("td", "r num", row.next && row.next.at ? hhmm(row.next.at) : "—"));
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb); wrap.appendChild(t); d.appendChild(wrap);
+    host.appendChild(d);
+  }
+
+  window.Charts = { columns, hbars, split, hours, lanes, num };
 })();

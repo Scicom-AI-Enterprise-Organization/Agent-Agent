@@ -123,6 +123,26 @@ try:
     v, log = browse("index.html", click(".tbl .menu", "pause"), click(".tbl .menu", "unpause"), click(".tbl .menu", "cancel"), CONFIRM)
     ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed,goal_paused,goal_resumed,goal_cancelled", "so do the row menu's Pause, Resume and Drop", (v, events(), log))
 
+    print("goals page")
+    fresh_goal()
+    sql("insert into samples (at, session_id, machine, status, has_goal) select date_trunc('minute', now()) - (i || ' minutes')::interval, '%s', 'browsertest', case when i %% 4 = 0 then 'idle' else 'busy' end, true from generate_series(1, 120) i" % SID)
+    sql("insert into events (session_id, kind, detail, created_at) values ('%s', 'nudge', '1/25', now() - interval '50 minutes'), ('%s', 'wake', 'goal', now() - interval '20 minutes')" % (SID, SID))
+    sql("update goals set created_at = now() - interval '2 hours'")
+    LOOK = "(() => [document.querySelectorAll('#sits .sit').length, [...document.querySelectorAll('#sits .sit .v')].map((x) => x.textContent).join(','), document.querySelectorAll('#lanes svg.chart rect[fill]').length > 3, document.querySelectorAll('#lanes svg.chart .mk').length, document.querySelectorAll('#open .goalc').length, (document.querySelector('#open .goalc .pill') || {}).textContent, (document.querySelector('#open .gstats .v') || {}).textContent].join(' / '))()"
+    TILE = "(() => { document.querySelector('#sits [data-f=\"done\"]').click(); return 'clicked'; })()"
+    COUNT = "(() => document.querySelectorAll('#open .goalc').length + ' cards, ' + document.querySelectorAll('#done .gdone').length + ' finished, ' + document.querySelector('#totals').textContent)()"
+    v, log = browse("goals.html", LOOK, click("#open .goalc", "pause"), LOOK, click("#open .goalc", "unpause"), TILE, COUNT)
+    ok("EXCEPTION" not in log and v[0].startswith("5 / 1,0,0,0,0 / true / 2 / 1 / Working now / "), "the Goals page: five tiles, a lane with what the session did and each push, and a card for the goal", (v, log))
+    ok("1 h 30 min working" in v[0] and "min stopped" in v[0], "the card says where the time went", v[0])
+    ok(v[2].startswith("5 / 0,0,0,1,0 / ") and "/ Paused /" in v[2] and events() == "goal_paused,goal_resumed", "Pause and Resume on the card work, and the tiles follow", (v, events()))
+    ok(v[5:6] == ["0 cards, 0 finished, 0 of 1 goals · only finished Show all"], "a tile filters the page", v)
+
+    print("messages page")
+    MSG = "(() => [document.querySelectorAll('#tiles .stat').length, (document.querySelector('#tiles .stat .v') || {}).textContent, document.querySelectorAll('#perday svg.chart').length, [...document.querySelectorAll('#pairs .hb-name')].map((x) => x.textContent).join(','), (document.querySelector('#feed .msg .hd') || {}).textContent.includes('read after')].join(' / '))()"
+    sql("update messages set delivered_at = created_at + interval '5 seconds'")
+    v, log = browse("messages.html", MSG)
+    ok("EXCEPTION" not in log and v[:1] == ["4 / 1 / 1 / you \u2192 %s / true" % name], "the Messages page has its tiles, the per-day chart and who writes to whom", (v, log))
+
     print("activity page")
     sql("delete from events; insert into events (session_id, kind, detail, created_at) select '%s', case when i %% 2 = 0 then 'nudge' else 'verdict' end, 'row ' || i, now() - (i || ' seconds')::interval from generate_series(1, 130) i" % SID)
     PAGE = "(() => [document.querySelectorAll('#tl .ev').length, (document.querySelector('#tl .ev .d') || {}).textContent, (document.querySelector('#pager .pager') || {}).textContent].join(' / '))()"

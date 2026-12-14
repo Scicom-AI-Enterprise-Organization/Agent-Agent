@@ -184,7 +184,8 @@ or **Open dashboard** in the menu bar.
 | --- | --- |
 | **Sessions** | every session, its status, its goal and the latest progress line; **Set all goals**; what needs you |
 | a session's own page | its goal and notes, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
-| **Goals**, **Messages** | all goals with their state; every message relayed between sessions |
+| **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; a card per open goal saying in words what is happening now and what happens next, with where the time went since it was set |
+| **Messages** | messages a day, who writes to whom, how long a message waits to be read, and every message relayed between sessions |
 | the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
 | **Board** | claimed resources and shared facts |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
@@ -330,13 +331,13 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | --- | --- |
 | `server.go` | hook handling: registering sessions, goal enforcement on `Stop`, message injection |
 | `judge.go`, `check.go` | the done / continue / waiting / needs-you decision; check commands and going-in-circles detection |
-| `infer.go` | proposing a goal from a session's transcript |
+| `infer.go`, `draft.go` | proposing a goal from a session's transcript; writing out a message from a note |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go` | shared facts and resource claims |
 | `telegram.go`, `digest.go` | the bot, notifications, the daily digest |
 | `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
-| `metrics.go`, `timeline.go`, `api.go` | the dashboard API and the embedded pages |
+| `metrics.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |
 | `ops.go`, `client.go` | the operations behind the MCP tools, CLI, dashboard, menu bar and Telegram |
 | `store.go` | Postgres schema and queries |
 | `install.go` | installer, launchd, extension packaging, menu bar build |

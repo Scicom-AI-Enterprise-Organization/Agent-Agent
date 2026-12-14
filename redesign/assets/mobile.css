@@ -160,11 +160,6 @@
   .card-foot > .icon { flex: none; }
   .card-foot > span { flex: 1 1 0; min-width: 0; }
   .card-foot > .link { margin-left: auto; }
-  .gtbl td:nth-child(4), .gtbl td:nth-child(5) { justify-content: flex-start; gap: 0; align-items: center; }
-  .gtbl td:nth-child(4)::before, .gtbl td:nth-child(5)::before { margin-right: auto; }
-  .gtbl td:nth-child(4) .meter { margin: 0 0 0 10px !important; }
-  .gtbl td:nth-child(5) .s { margin-left: 8px; }
-  .gtbl td:nth-child(5) .s::before { content: "· "; }
 
   /* ── charts ── */
   .chart-host .legend { gap: 6px 14px; font-size: 12.5px; }
@@ -211,4 +206,19 @@
   .gbtn svg { width: 14px; height: 14px; }
   .pager .pg-btns { display: flex; width: 100%; }
   .pager .pg-btns .btn { flex: 1; justify-content: center; }
+  .hbars.pairs .hb { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  /* ── goals page ── */
+  .sits { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .sit { padding: 11px 12px; }
+  .sit:last-child { grid-column: 1 / -1; }
+  .sit .v { font-size: 22px; }
+  .goalc { padding: 14px; }
+  .goalc .gh .acts { margin-left: 0; width: 100%; }
+  .gstats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 14px; }
+  .gstats .gs.wide { grid-column: 1 / -1; }
+  .gdone { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 12px 14px; }
+  .gdone > .pill { grid-row: 1; justify-self: start; }
+  .gdone > time { grid-row: 1; grid-column: 2; }
+  .gdone > .tx, .gdone > .m { grid-column: 1 / -1; }
+  .gdone .t { white-space: normal; }
 }

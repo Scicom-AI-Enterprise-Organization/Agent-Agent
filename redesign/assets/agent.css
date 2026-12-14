@@ -241,3 +241,63 @@
 .dd-menu button[aria-selected="true"] .icon { visibility: visible; }
 .dd-menu button:focus-visible { outline: none; box-shadow: none; border-radius: 6px; background: var(--surface-3); }
 .pick .hint { font-size: 12px; }
+
+/* ── Goals page ──
+   Five tiles say where every goal stands (and filter the page), a lane per goal shows what its
+   session was doing, and each open goal is a card in plain words. */
+.sits { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+.sit { display: grid; gap: 3px; align-content: start; padding: 13px 15px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sit:hover { border-color: var(--border-strong); }
+.sit[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.sit .k { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.sit .k svg { width: 14px; height: 14px; color: var(--tone, var(--text-3)); }
+.sit .v { font-size: 26px; font-weight: 650; line-height: 1.2; letter-spacing: -.012em; }
+.sit .v.zero { color: var(--text-3); font-weight: 500; }
+.sit .s { font-size: 12px; line-height: 1.4; color: var(--text-3); }
+.sit.run { --tone: var(--run); } .sit.violet { --tone: var(--violet); } .sit.warn { --tone: var(--warn); } .sit.good { --tone: var(--good); }
+@media (max-width: 1100px) { .sits { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.goalcs { display: grid; gap: 12px; margin-top: 14px; }
+.goalc { padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); scroll-margin-top: 76px; }
+.goalc:target, .gdone:target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.goalc .gh { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
+.goalc .gh .who { font-weight: 600; color: var(--text); }
+.goalc .gh .who:hover { color: var(--accent-text); }
+.goalc .gh .set { font-size: 12.5px; color: var(--text-3); }
+.goalc .gh .acts { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.goalc .gtxt { margin-top: 10px; font-size: 15px; font-weight: 600; line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; cursor: default; }
+.goalc .gtxt.all { display: block; }
+.goalc .nowline { margin-top: 12px; }
+.goalc .nowline + .nowline { margin-top: 6px; }
+.goalc .nowline .tx b { font-weight: 650; }
+.goalc .nowline .told { display: block; margin-top: 3px; color: var(--text-2); }
+.gstats { display: grid; grid-template-columns: minmax(0, 2.4fr) repeat(3, minmax(0, 1fr)); gap: 14px 24px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.gs .k { font-size: 12px; font-weight: 550; color: var(--text-3); }
+.gs .v { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-top: 5px; font-size: 13px; color: var(--text-2); }
+.gs .v b { font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.gs .v i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }
+.gs .segbar { margin-top: 8px; }
+.gs .meter { display: block; margin-top: 9px; max-width: 110px; }
+.gdones { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.gdone { display: grid; grid-template-columns: 84px minmax(0, 1fr) minmax(130px, 210px) 88px; gap: 14px; align-items: start; padding: 12px 16px; color: inherit; text-decoration: none; scroll-margin-top: 76px; }
+.gdone + .gdone { border-top: 1px solid var(--border); }
+.gdone:hover { background: var(--surface-2); }
+.gdone .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gdone .s { margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: var(--text-3); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.gdone .m { font-size: 12.5px; color: var(--text-2); }
+.gdone .m span { display: block; margin-top: 2px; color: var(--text-3); }
+.gdone time { font-size: 12.5px; color: var(--text-3); text-align: right; white-space: nowrap; }
+/* lanes chart: shapes for the pushes, a ring for what is planned */
+.legend i.tri, .ctip-r i.tri { border-radius: 0; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.legend i.dot, .ctip-r i.dot { border-radius: 50%; }
+.legend i.ring, .ctip-r i.ring { box-sizing: border-box; border: 2px solid; border-radius: 50%; background: none; }
+.ctip-r i.tri, .ctip-r i.dot, .ctip-r i.ring { width: 10px; height: 10px; }
+.chart .mk { stroke: var(--surface); stroke-width: 2; paint-order: stroke; }
+.chart .ring { fill: var(--surface); stroke-width: 2; }
+.chart .plan { stroke: var(--text-3); stroke-width: 1.5; stroke-dasharray: 2 3; }
+.chart a:hover text.day { fill: var(--accent-text); }
+.card-head .seg { flex: none; }
+/* ── Messages page: who writes to whom needs room for two names ── */
+.hbars.pairs .hb { grid-template-columns: minmax(0, 52%) minmax(0, 1fr); }
+.hbars.pairs .hb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stat .v.names { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.stat .v.names small { margin: 0 2px; }

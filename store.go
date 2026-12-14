@@ -135,6 +135,7 @@ CREATE TABLE IF NOT EXISTS samples (
   has_goal    boolean NOT NULL DEFAULT false
 );
 CREATE INDEX IF NOT EXISTS samples_at ON samples(at);
+CREATE INDEX IF NOT EXISTS samples_session ON samples(session_id, at);
 
 -- things worth telling the human; the supervisor that has Telegram delivers them
 CREATE TABLE IF NOT EXISTS notifications (
