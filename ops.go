@@ -301,7 +301,7 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		st.Event(ctx, me.ID, "goal_resumed", by)
 		if me.Status == "idle" { // sitting at its prompt: have the watchdog wake it now, not in a quarter of an hour
-			_ = st.Exec(ctx, `UPDATE goals SET recheck_at=now() WHERE id=$1`, g.ID)
+			_ = st.Exec(ctx, `UPDATE goals SET recheck_at=now(), wake_msg='' WHERE id=$1`, g.ID)
 			return fmt.Sprintf("Resumed %s's goal: %s\nIt is idle, so it is woken in a moment.", me.Name, head(g.Text, 200)), nil
 		}
 		return fmt.Sprintf("Resumed %s's goal: %s\nIt is checked again the next time it stops.", me.Name, head(g.Text, 200)), nil
@@ -457,7 +457,7 @@ func (s *Server) table(ctx context.Context, all bool, me *Session) (string, erro
 		if g, _ := s.st.ActiveGoal(ctx, x.ID); g != nil {
 			goal = fmt.Sprintf("[%d/%d] %s", g.Nudges, g.MaxNudges, head(g.Text, 60))
 			if g.RecheckAt != nil {
-				goal = "[waiting] " + head(g.Text, 55)
+				goal = "[waiting, check " + g.RecheckAt.Local().Format("15:04") + "] " + head(g.Text, 44)
 			}
 		} else if g, _ := s.st.LastGoal(ctx, x.ID); g != nil && g.Status != "replaced" {
 			goal = fmt.Sprintf("(%s) %s", g.Status, head(g.Text, 55))

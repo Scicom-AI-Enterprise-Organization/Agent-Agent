@@ -344,7 +344,7 @@ func (s *Server) tgSessions(ctx context.Context) string {
 		if g, _ := s.st.ActiveGoal(ctx, x.ID); g != nil {
 			state := fmt.Sprintf("goal %d/%d", g.Nudges, g.MaxNudges)
 			if g.RecheckAt != nil {
-				state = "waiting on a job"
+				state = "waiting on a job, next check " + g.RecheckAt.Local().Format("15:04")
 			}
 			line += " · " + state + ": " + head(g.Text, 70)
 		} else if g, _ := s.st.LastGoal(ctx, x.ID); g != nil && g.Status == "blocked" {

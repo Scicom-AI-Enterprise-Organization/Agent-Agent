@@ -28,6 +28,8 @@ type Server struct {
 	tgErr   string // last Telegram error, shown on the settings page
 	lastDay string // day of the last housekeeping pass
 
+	deciding sync.Map // sessions whose idle check is running (see decideIdle)
+
 	lnMu   sync.Mutex // the listener can move between loopback and all interfaces while we run
 	ln     net.Listener
 	lnAddr string
@@ -313,7 +315,7 @@ func goalBrief(g *Goal) string {
 	}
 	return fmt.Sprintf(`%s Your goal for this session: %s
 
-agent-agent will keep you working until it is done: when you stop, it checks the goal and sends you back to work if it isn't finished. So don't stop to ask "should I continue?". Continue. When the goal is fully done and verified, call the agent-agent goal_done tool with the evidence. Call goal_blocked only if you need something only the human can give (a decision, a credential, approval for something risky). If you are waiting on a long job, say so and stop: you will be woken later to check on it. Use goal_progress to record milestones.`, fromAA, text)
+agent-agent will keep you working until it is done: when you stop, it checks the goal and sends you back to work if it isn't finished. So don't stop to ask "should I continue?". Continue. When the goal is fully done and verified, call the agent-agent goal_done tool with the evidence. Call goal_blocked only if you need something only the human can give (a decision, a credential, approval for something risky). If you are waiting on a long job, say what you are waiting for and roughly how long it will take, then stop: you will be woken around then to check on it. Use goal_progress to record milestones.`, fromAA, text)
 }
 
 func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[string]any, error) {
@@ -374,7 +376,7 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 		v.Reason = "the check command still fails"
 	}
 	if cfg.Judge == "claude" {
-		if jv, err := judge(ctx, cfg, g, last, s.earlierVerdicts(ctx, g), checkOut); err != nil {
+		if jv, err := judge(ctx, cfg, g, judgeIn{Last: last, Earlier: s.earlierVerdicts(ctx, g), CheckOut: checkOut}); err != nil {
 			log.Printf("judge %s: %v", sess.Name, err)
 			st.Event(ctx, sess.ID, "judge_error", head(err.Error(), 300))
 		} else {
@@ -397,8 +399,7 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 		s.finishAsk(ctx, sess, v.Reason, last)
 		return idle()
 	case "waiting":
-		_ = st.Exec(ctx, `UPDATE goals SET recheck_at=now() + $2::interval, stuck=0, updated_at=now() WHERE id=$1`,
-			g.ID, fmt.Sprintf("%d seconds", int(cfg.Recheck.Seconds())))
+		s.waitFor(ctx, sess, g, v)
 		return idle()
 	}
 
@@ -414,7 +415,7 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 		s.finish(ctx, sess, "stalled", "going in circles: "+orNone(v.Reason))
 		return idle()
 	}
-	_ = st.Exec(ctx, `UPDATE goals SET nudges=nudges+1, recheck_at=NULL, stuck=$2, last_sig=$3, updated_at=now() WHERE id=$1`,
+	_ = st.Exec(ctx, `UPDATE goals SET nudges=nudges+1, recheck_at=NULL, wake_msg='', stuck=$2, last_sig=$3, updated_at=now() WHERE id=$1`,
 		g.ID, stuck, sig)
 	_ = st.SetStatus(ctx, sess.ID, "busy")
 	st.Event(ctx, sess.ID, "nudge", fmt.Sprintf("%d/%d", g.Nudges+1, g.MaxNudges))

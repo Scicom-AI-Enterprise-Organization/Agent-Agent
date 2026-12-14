@@ -81,7 +81,7 @@
   const paused = (s) => !s.goal && s.last_goal && s.last_goal.status === "paused";
   const goalPill = (g) => {
     if (g.status === "paused") return `<span class="pill no-dot hold" title="On hold: not checked, pushed or woken for this goal until you resume it">${icon("pause")}Paused</span>`;
-    if (g.status === "active" && g.recheck_at) return `<span class="pill violet" title="Waiting on an external job. Next check ${rel(g.recheck_at)}">Waiting on a job</span>`;
+    if (g.status === "active" && g.recheck_at) return `<span class="pill violet" title="${esc(`Waiting on an external job. Next check ${rel(g.recheck_at)}${g.wake_msg ? ". Then it is told: " + g.wake_msg : ""}`)}">Waiting on a job</span>`;
     const [c, t] = GOAL[g.status] || ["", g.status];
     return `<span class="pill ${c}">${t}</span>`;
   };
@@ -90,7 +90,7 @@
   const EVENT = {
     check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""],
     claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
-    nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_failed: ["triangle-alert", "bad"],
+    nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
     goal_suggested: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
     progress: ["flag", ""], restored: ["history", "good"], resumed: ["refresh-cw", "good"], dead: ["power", "bad"],

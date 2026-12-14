@@ -79,6 +79,7 @@ type goalJSON struct {
 	MaxNudges int        `json:"max_nudges"`
 	Note      string     `json:"note"`
 	RecheckAt *time.Time `json:"recheck_at"`
+	WakeMsg   string     `json:"wake_msg"` // what it is told at recheck_at
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
 	Check     string     `json:"check"`
@@ -93,7 +94,7 @@ func toGoalJSON(g *Goal) *goalJSON {
 		return nil
 	}
 	return &goalJSON{ID: g.ID, SessionID: g.SessionID, Text: g.Text, Status: g.Status, Nudges: g.Nudges,
-		MaxNudges: g.MaxNudges, Note: g.Note, RecheckAt: g.RecheckAt, CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt}
+		MaxNudges: g.MaxNudges, Note: g.Note, RecheckAt: g.RecheckAt, WakeMsg: g.WakeMsg, CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt}
 }
 
 // latestJSON is the newest thing known about a session's progress: what the last check of
@@ -141,7 +142,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	goals := []*goalJSON{}
 	active, last := map[string]*goalJSON{}, map[string]*goalJSON{}
 	rows, err := db.Query(ctx, `SELECT g.id, g.session_id, s.name, g.text, g.status, g.nudges, g.max_nudges,
-		g.note, g.recheck_at, g.created_at, g.updated_at, g.check_cmd, g.check_ok, g.check_out, g.check_at, g.stuck
+		g.note, g.recheck_at, g.created_at, g.updated_at, g.check_cmd, g.check_ok, g.check_out, g.check_at, g.stuck, g.wake_msg
 		FROM goals g JOIN sessions s ON s.id=g.session_id ORDER BY g.id DESC LIMIT 300`)
 	if err != nil {
 		return nil, err
@@ -149,7 +150,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	for rows.Next() {
 		g := &goalJSON{}
 		if err := rows.Scan(&g.ID, &g.SessionID, &g.Session, &g.Text, &g.Status, &g.Nudges, &g.MaxNudges,
-			&g.Note, &g.RecheckAt, &g.CreatedAt, &g.UpdatedAt, &g.Check, &g.CheckOK, &g.CheckOut, &g.CheckAt, &g.Stuck); err != nil {
+			&g.Note, &g.RecheckAt, &g.CreatedAt, &g.UpdatedAt, &g.Check, &g.CheckOK, &g.CheckOut, &g.CheckAt, &g.Stuck, &g.WakeMsg); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -344,6 +345,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		"AA_JUDGE": cfg.Judge, "AA_JUDGE_MODEL": cfg.JudgeModel,
 		"AA_MAX_NUDGES": itoa(cfg.MaxNudges), "AA_MAX_WAKES": itoa(cfg.MaxWakes),
 		"AA_IDLE_WAKE": shortDur(cfg.IdleWake), "AA_RECHECK": shortDur(cfg.Recheck), "AA_MSG_WAKE": shortDur(cfg.MsgWake),
+		"AA_SMART_WAKE": bool01(cfg.SmartWake), "AA_WAKE_MAX": shortDur(cfg.WakeMax),
 		"AA_RESTORE": bool01(cfg.Restore), "AA_TARGET": cfg.Target, "AA_VSCODE_WORKSPACE": cfg.Workspace,
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
 		"AA_CHECK_TIMEOUT": shortDur(cfg.CheckTime), "AA_DIGEST_AT": cfg.DigestAt,
@@ -377,6 +379,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		case "AA_IDLE_WAKE", "AA_RECHECK", "AA_MSG_WAKE":
 			if d, err := time.ParseDuration(v); err != nil || d < 5*time.Second {
 				writeJSON(w, opResp{OK: false, Text: k + ": use a duration like 15m or 1h"})
+				return
+			}
+		case "AA_WAKE_MAX":
+			if d, err := time.ParseDuration(v); err != nil || d < time.Minute {
+				writeJSON(w, opResp{OK: false, Text: k + ": use a duration of a minute or more, like 2h"})
 				return
 			}
 		case "AA_MAX_NUDGES", "AA_MAX_WAKES":

@@ -85,7 +85,10 @@ func (s *Server) sweep(ctx context.Context) error {
 		if err != nil || g == nil {
 			continue
 		}
-		due := (g.RecheckAt != nil && now.After(*g.RecheckAt)) || (g.RecheckAt == nil && idleFor >= cfg.IdleWake)
+		// planned: a check found it waiting on a job and said when to look again. Otherwise
+		// nobody checked it when it stopped, and it is looked at once it has sat idle a while.
+		planned := g.RecheckAt != nil
+		due := (planned && now.After(*g.RecheckAt)) || (!planned && idleFor >= cfg.IdleWake)
 		if !due {
 			continue
 		}
@@ -93,9 +96,19 @@ func (s *Server) sweep(ctx context.Context) error {
 			s.finish(ctx, sess, "stalled", fmt.Sprintf("woken %d times in a row and it never answered", sess.Wakes))
 			continue
 		}
-		_ = st.Exec(ctx, `UPDATE goals SET recheck_at=NULL WHERE id=$1`, g.ID)
-		s.wake(ctx, sess, fmt.Sprintf("%s Continue your goal: %s. Check on anything you were waiting for, then keep going until it is done.",
-			fromAA, head(g.Text, 300)), "goal", true)
+		switch {
+		case planned && g.WakeMsg != "" && cfg.SmartWake:
+			// the wait is over: say what it was waiting for, not the goal all over again
+			_ = st.Exec(ctx, `UPDATE goals SET recheck_at=NULL WHERE id=$1`, g.ID)
+			s.wake(ctx, sess, checkBack(now, idleFor, g.WakeMsg), "check back: "+head(g.WakeMsg, 200), true)
+		case !planned && sess.Wakes == 0 && cfg.SmartWake && cfg.Judge == "claude":
+			// read its last message first, then tell it what is next, or leave it alone
+			s.decideIdle(ctx, sess, g)
+		default:
+			// working it out is off, the model call failed, or the last wake-up went unanswered
+			_ = st.Exec(ctx, `UPDATE goals SET recheck_at=NULL WHERE id=$1`, g.ID)
+			s.wake(ctx, sess, fixedWake(g), "goal", true)
+		}
 	}
 	return nil
 }

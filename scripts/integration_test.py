@@ -307,7 +307,136 @@ try:
     ok(not r["ok"], "a bad digest time is refused", r)
     r = post(7799, "/api/settings", {"AA_TELEGRAM_CHAT": "999"})
     ok(get(7799, "/api/state")["telegram"]["paired"] and "999" not in open(os.path.join(WORK, "home", ".agent-agent", "env")).read(), "the chat cannot be set from the dashboard, only by pairing")
+
+    print("waking at the right time, with the right words")
+    if not shutil.which("tmux"):
+        print("  skip (no tmux to type into)")
+    else:
+        # a third supervisor whose judge is a stand-in, and "sessions" that are a process called
+        # claude in a tmux pane, so the watchdog's own typing is what is checked
+        fakebin, procdir, tmuxdir = (os.path.join(WORK, d) for d in ("fakebin", "proc", "tmux"))
+        for d in (fakebin, procdir, tmuxdir):
+            os.makedirs(d)
+        shutil.copy(os.path.join(HERE, "fake_judge.py"), os.path.join(fakebin, "claude"))
+        os.symlink(shutil.which("sleep"), os.path.join(procdir, "claude"))  # a copy of a system binary is killed on macOS
+        JLOG = os.path.join(WORK, "judge.log")
+        tenv = dict(os.environ, TMUX_TMPDIR=tmuxdir)
+        tenv.pop("TMUX", None)
+        def tm(*a):
+            return subprocess.run(["tmux"] + list(a), env=tenv, capture_output=True, text=True).stdout
+        base.pop("TMUX", None)
+        start("smart", 7796, {"AA_JUDGE": "claude", "AA_TICK": "1s", "AA_IDLE_WAKE": "4s", "AA_RECHECK": "10m", "AA_WAKE_MAX": "2h",
+                              "PATH": fakebin + os.pathsep + os.environ["PATH"], "TMUX_TMPDIR": tmuxdir, "AA_JUDGE_LOG": JLOG})
+        time.sleep(2.5)
+        made = [0]
+        def session(last=""):
+            """A live session: its id, pane and transcript. `last` is the newest message in the transcript."""
+            made[0] += 1
+            n = made[0]
+            sid = "77777777-0000-0000-0000-%012d" % n
+            tm("new-session", "-d", "-s", "w%d" % n, "-x", "250", "-y", "50", "cat")
+            pane = tm("list-panes", "-t", "w%d" % n, "-F", "#{pane_id}").strip()
+            proc = subprocess.Popen([os.path.join(procdir, "claude"), "900"])
+            procs.append(proc)
+            tr = os.path.join(WORK, "w%d.jsonl" % n)
+            open(tr, "w").write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": last}]}}) + "\n")
+            def h(ev, **kw):
+                inp = dict(hook_event_name=ev, session_id=sid, cwd="/tmp/w%d" % n, transcript_path=tr, **kw)
+                return post(7796, "/hook", {"input": inp, "pid": proc.pid, "pane": pane})
+            h("SessionStart", source="startup")
+            return sid, pane, h
+        def screen(pane):
+            return " ".join(tm("capture-pane", "-p", "-J", "-t", pane).split())
+        def typed(pane, needle, secs=15):
+            end = time.time() + secs
+            while time.time() < end:
+                if needle in screen(pane):
+                    return True
+                time.sleep(0.5)
+            return False
+        def goal(sid):
+            return sql("select status || '|' || coalesce(round(extract(epoch from recheck_at - now()) / 60)::text, '-') || '|' || wake_msg from goals where session_id='%s' order by id desc limit 1" % sid).split("|", 2)
+        def events(sid, kind):
+            return sql("select detail from events where session_id='%s' and kind='%s' order by id" % (sid, kind))
+
+        # 1. a job with an ETA: left alone until then, then told what it was waiting for
+        W1, p1, h1 = session()
+        h1("UserPromptSubmit", prompt="goal: beat 8.1 WER on the test set")
+        out = h1("Stop", last_assistant_message="[[ETA2H]] Training started on box 1023, about two hours. Waiting for it.")
+        st_, mins, msg = goal(W1)
+        ok(out.get("decision") is None and st_ == "active" and 118 <= int(mins) <= 121, "a session waiting on a two-hour job is checked in two hours, not in ten minutes", (out, st_, mins))
+        ok(msg == "The training run you started on box 1023 should be finished: read the eval and push the model if it beats 8.1.", "what it will be told is kept with the goal", msg)
+        ok("in 2 h (its own estimate)" in events(W1, "wake_planned"), "the plan is in the activity log", events(W1, "wake_planned"))
+        me = [x for x in get(7796, "/api/state")["sessions"] if x["id"] == W1][0]
+        ok(me["goal"]["wake_msg"] == msg and me["goal"]["recheck_at"], "the dashboard is given the time and the message", me["goal"])
+        prompt1 = open(JLOG).read()
+        ok("The time now is " in prompt1 and "It just stopped." in prompt1 and '"wake_in"' in prompt1, "the judge is told the time and asked how long to wait")
+        time.sleep(7)  # well past the 4 s idle limit
+        ok("[agent-agent]" not in screen(p1) and events(W1, "wake") == "", "until then it is not typed into at all", screen(p1))
+        sql("update goals set recheck_at = now() - interval '1 second' where session_id='%s' and status='active'" % W1)
+        ok(typed(p1, "since you stopped to wait. The training run you started on box 1023 should be finished: read the eval"), "when the time comes it is told what it was waiting for", screen(p1))
+        ok("Continue your goal" not in screen(p1) and "beat 8.1 WER on the test set" not in screen(p1), "…and not the goal text all over again", screen(p1))
+        ok(events(W1, "wake").startswith("check back: The training run"), "the wake-up in the activity log says what was typed", events(W1, "wake"))
+        h1("UserPromptSubmit", prompt="[agent-agent] It is 12:44, 2 h since you stopped to wait. The training run you started on box 1023 should be finished.")
+        ok(sql("select wakes from sessions where id='%s'" % W1) == "0", "a wake-up it answers is not counted against it")
+        open(JLOG, "w").close()
+        h1("Stop", last_assistant_message="[[ETA9H]] It is at epoch 3 of 30, nine more hours. Waiting.")
+        st_, mins, msg = goal(W1)
+        ok(st_ == "active" and 118 <= int(mins) <= 121 and msg.startswith("Check that the training run is still alive"), "a nine-hour wait is cut to the ceiling, with a new message", (st_, mins, msg))
+        ok("THE LAST WAKE-UP IT WAS SENT" in open(JLOG).read() and "should be finished: read the eval" in open(JLOG).read(), "the judge sees the last wake-up, so it does not repeat it")
+        op(7796, "goal_cancel", {"session": W1})
+
+        # 2. no estimate: the fixed interval, but still not the goal text
+        W2, p2, h2 = session()
+        h2("UserPromptSubmit", prompt="goal: ship the new build to staging")
+        h2("Stop", last_assistant_message="[[NOETA]] Started the deploy. Waiting for the rollout.")
+        st_, mins, msg = goal(W2)
+        ok(st_ == "active" and 9 <= int(mins) <= 10 and msg == "You stopped to wait: a deploy is rolling out. Check on it now and carry on from the result.", "with nothing to estimate from, the usual interval is used", (st_, mins, msg))
+        op(7796, "goal_cancel", {"session": W2})
+
+        # 3. it ended on a question for the human: told, and never woken
+        W3, p3, h3 = session()
+        h3("UserPromptSubmit", prompt="goal: deploy the service")
+        h3("Stop", last_assistant_message="[[ASK]] Which region should I deploy to, ap-southeast-1 or us-east-1?")
+        time.sleep(7)
+        ok(goal(W3)[0] == "blocked" and "[agent-agent]" not in screen(p3) and events(W3, "wake") == "", "a session that asked you a question is not woken", (goal(W3), screen(p3)))
+
+        # 4. idle and never checked (interrupted): read first, then told its next step
+        W4, p4, h4 = session("[[HALF]] Ran the first half of the tests, 3 fail.")
+        h4("UserPromptSubmit", prompt="goal: all the tests pass")
+        open(JLOG, "w").close()
+        h4("Notification", notification_type="idle_prompt", message="Claude is waiting for your input")
+        ok(typed(p4, "and your goal is not done: only half of the tests were run. Next step: run the other half of the tests and fix what fails"), "an idle, unchecked session is read and told its next step", screen(p4))
+        ok("has sat at its prompt since" in open(JLOG).read() and "Continue your goal" not in screen(p4), "…by the judge, who is told it has been sitting idle", screen(p4))
+        ok(sql("select wakes from sessions where id='%s'" % W4) == "1" and events(W4, "verdict") == "continue: only half of the tests were run.", "that wake-up counts until it is answered", events(W4, "verdict"))
+        op(7796, "goal_cancel", {"session": W4})
+
+        # 5. the model call fails: the old fixed line
+        W5, p5, h5 = session("[[BOOM]] Half way through the refactor.")
+        h5("UserPromptSubmit", prompt="goal: finish the refactor")
+        h5("Notification", notification_type="idle_prompt", message="Claude is waiting for your input")
+        ok(typed(p5, "Continue your goal: finish the refactor. Check on anything you were waiting for"), "when the judge cannot be reached, the fixed wake-up is used", screen(p5))
+        ok(events(W5, "judge_error") != "", "…and the failure is logged", events(W5, "judge_error"))
+        op(7796, "goal_cancel", {"session": W5})
+
+        # 6. switched off: fixed interval, fixed line
+        r = post(7796, "/api/settings", {"AA_WAKE_MAX": "10s"})
+        ok(not r["ok"], "a ceiling under a minute is refused", r)
+        r = post(7796, "/api/settings", {"AA_SMART_WAKE": "0"})
+        time.sleep(2.5)
+        ok(r["ok"] and get(7796, "/api/state")["settings"]["AA_SMART_WAKE"] == "0", "it can be switched off in the settings", r)
+        W6, p6, h6 = session()
+        h6("UserPromptSubmit", prompt="goal: train the small model")
+        h6("Stop", last_assistant_message="[[ETA2H]] Training started, about two hours. Waiting for it.")
+        st_, mins, msg = goal(W6)
+        ok(st_ == "active" and 9 <= int(mins) <= 10 and msg == "", "switched off, a waiting session is checked at the fixed interval", (st_, mins, msg))
+        sql("update goals set recheck_at = now() - interval '1 second' where session_id='%s' and status='active'" % W6)
+        ok(typed(p6, "Continue your goal: train the small model. Check on anything you were waiting for"), "…and woken with the fixed line", screen(p6))
+        op(7796, "goal_cancel", {"session": W6})
+        post(7796, "/api/settings", {"AA_SMART_WAKE": "1"})
 finally:
+    if os.path.isdir(os.path.join(WORK, "tmux")):  # the panes the wake-up test typed into
+        subprocess.run(["tmux", "kill-server"], env=dict(os.environ, TMUX_TMPDIR=os.path.join(WORK, "tmux")), stderr=subprocess.DEVNULL)
     for p in procs:
         p.terminate()
     time.sleep(0.5)

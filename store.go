@@ -84,6 +84,7 @@ ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_out text NOT NULL DEFAULT ''
 ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_at  timestamptz;
 ALTER TABLE goals    ADD COLUMN IF NOT EXISTS stuck     int  NOT NULL DEFAULT 0;   -- stops in a row with no progress
 ALTER TABLE goals    ADD COLUMN IF NOT EXISTS last_sig  text NOT NULL DEFAULT '';
+ALTER TABLE goals    ADD COLUMN IF NOT EXISTS wake_msg  text NOT NULL DEFAULT '';   -- what to say at recheck_at
 
 -- every supervisor that shares this database
 CREATE TABLE IF NOT EXISTS machines (
@@ -206,6 +207,7 @@ type Goal struct {
 	CheckAt           *time.Time
 	Stuck             int
 	LastSig           string
+	WakeMsg           string // what the session is told when RecheckAt comes; empty = the fixed line
 }
 
 type Message struct {
@@ -232,13 +234,13 @@ func scanSession(r pgx.Row) (*Session, error) {
 }
 
 const goalCols = `id, session_id, text, status, nudges, max_nudges, note, recheck_at, created_at, updated_at,
-  check_cmd, check_ok, check_out, check_at, stuck, last_sig`
+  check_cmd, check_ok, check_out, check_at, stuck, last_sig, wake_msg`
 
 func scanGoal(r pgx.Row) (*Goal, error) {
 	var g Goal
 	err := r.Scan(&g.ID, &g.SessionID, &g.Text, &g.Status, &g.Nudges, &g.MaxNudges, &g.Note,
 		&g.RecheckAt, &g.CreatedAt, &g.UpdatedAt,
-		&g.CheckCmd, &g.CheckOK, &g.CheckOut, &g.CheckAt, &g.Stuck, &g.LastSig)
+		&g.CheckCmd, &g.CheckOK, &g.CheckOut, &g.CheckAt, &g.Stuck, &g.LastSig, &g.WakeMsg)
 	if err != nil {
 		return nil, err
 	}
@@ -562,7 +564,7 @@ func (st *Store) ReopenGoal(ctx context.Context, sessionID string) (*Goal, error
 // PauseGoal puts the session's goal on hold. Nothing checks it, pushes the session or wakes
 // it for the goal, and no prompt or finished job re-opens it, until ResumeGoal.
 func (st *Store) PauseGoal(ctx context.Context, sessionID string) (*Goal, error) {
-	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status='paused', recheck_at=NULL, updated_at=now()
+	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status='paused', recheck_at=NULL, wake_msg='', updated_at=now()
 		WHERE id = (SELECT id FROM goals WHERE session_id=$1 ORDER BY id DESC LIMIT 1)
 		AND status IN ('active','blocked','stalled') RETURNING `+goalCols, sessionID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -586,7 +588,7 @@ func (st *Store) ResumeGoal(ctx context.Context, sessionID string) (*Goal, error
 }
 
 func (st *Store) reactivate(ctx context.Context, sessionID string, from []string) (*Goal, error) {
-	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status='active', nudges=0, stuck=0, recheck_at=NULL,
+	g, err := scanGoal(st.db.QueryRow(ctx, `UPDATE goals SET status='active', nudges=0, stuck=0, recheck_at=NULL, wake_msg='',
 		updated_at=now() WHERE id = (SELECT id FROM goals WHERE session_id=$1 ORDER BY id DESC LIMIT 1)
 		AND status = ANY($2)
 		AND NOT EXISTS (SELECT 1 FROM goals WHERE session_id=$1 AND status='active')

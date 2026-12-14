@@ -15,13 +15,25 @@ import (
 )
 
 type Verdict struct {
-	Verdict string `json:"verdict"` // done | continue | needs_user | waiting
-	Reason  string `json:"reason"`
-	Next    string `json:"next"`
-	Stuck   bool   `json:"stuck"` // failing the same way as in the earlier checks
+	Verdict string  `json:"verdict"` // done | continue | needs_user | waiting
+	Reason  string  `json:"reason"`
+	Next    string  `json:"next"`
+	Stuck   bool    `json:"stuck"`   // failing the same way as in the earlier checks
+	WakeIn  minutes `json:"wake_in"` // waiting: how long until it is worth looking again
+	Wake    string  `json:"wake"`    // waiting: what to tell the agent then
 }
 
-const judgePrompt = `You supervise a Claude Code coding agent. It just stopped. Decide if it should keep working.
+// judgeIn is what the judge is shown besides the goal.
+type judgeIn struct {
+	Last     string        // the agent's last message
+	Earlier  string        // what earlier checks of this goal concluded
+	CheckOut string        // output of the goal's check command, when it has one and it failed
+	Idle     time.Duration // > 0: nobody checked it when it stopped, and it has sat idle this long
+	Now      time.Time
+}
+
+const judgePrompt = `You supervise a Claude Code coding agent. %s Decide if it should keep working.
+The time now is %s.
 
 GOAL:
 %s
@@ -40,24 +52,21 @@ THE AGENT'S LAST MESSAGE (when it stopped):
 """
 
 Reply with ONLY one JSON object, no prose:
-{"verdict":"done|continue|needs_user|waiting","reason":"<one short sentence>","next":"<the concrete next step, if continue>","stuck":true|false}
+{"verdict":"done|continue|needs_user|waiting","reason":"<one short sentence>","next":"<the concrete next step, if continue>","stuck":true|false,"wake_in":<minutes, if waiting>,"wake":"<what to tell the agent then, if waiting>"}
 
 - done: the whole GOAL, as written above, is achieved AND verified (tests/commands actually run, not merely planned or partly done). Judge this against the GOAL text, never against a reply: finishing what "the user answered" asked for (a commit, a push, an upload, a write-up) settles that reply and leaves the GOAL where it was.
 - An open-ended GOAL has no finish line that can be checked: "make it better", "make it 100x", "state of the art", "keep improving" and the like. It is NOT done because a round of work ended, a result was reported, or the user's latest instruction was carried out. For such a goal answer continue, and make "next" the most promising further improvement the agent can start by itself. Answer done for it only when the newest "the user answered" line says to stop or that it is good enough.
 - needs_user: it genuinely needs something only the human can give: a decision between real options, a credential, access, a payment, or approval for something risky/irreversible. Decide this from THE AGENT'S LAST MESSAGE alone: answer needs_user only when that message itself stops to ask the human, or says it cannot go on without them. A question from an earlier check or an earlier pause is not a reason. If the user has answered since, it is settled; if the last message does not raise it again, the agent has moved on and so do you.
-- waiting: it started a long external job (training, CI, deploy, download, a remote run) and there is nothing useful to do until it finishes.
+- waiting: it started a long external job (training, CI, deploy, download, a remote run) and there is nothing useful to do until it finishes. Then also answer two more things:
+  "wake_in": whole minutes from now until it is worth looking again. Work it out from what the agent said: an ETA ("about 2 hours", "done by 14:30", "6 minutes per build"), or its progress so far (epoch 3 of 10 after 30 minutes means about 70 more). Aim for just after the job should have finished, or the next point where a look would change what the agent does. When it gave nothing to go on, use your best guess for that kind of job: a build or a CI run 5 to 15, a deploy 10, a download 15 to 30, a training or evaluation run 30 to 60. When the earlier checks show it has already waited for this same job, wait longer than last time, never shorter, unless it gave a new ETA.
+  "wake": the message it is sent at that time, written to the agent, one or two sentences. Name the job it was waiting for and what to do with the result, for example: "The eval of checkpoint 12 that you started at 10:40 should be finished: read the WER, and push the model if it beats 8.1." Never just repeat the GOAL. If a wake-up was already sent (shown above), do not send the same words again: say what to look at now, and when the job is overdue, to check that it is still running.
 - continue: anything else. Work remains that it can do itself. This includes stopping to ask "should I continue?", "want me to…?", summarising partial progress, listing next steps instead of doing them, or giving up after one failed attempt.
 - stuck: true only when the earlier checks show it failing the SAME way again, or reporting the same state with no real progress. A first failure, or a new and different problem, is not stuck. When stuck, make "next" a different approach from what it has been trying.`
 
 // judge asks a small model (through the local claude CLI, so it uses the user's own login)
 // whether the goal is done. Hooks and MCP are disabled for that call so it doesn't recurse.
-// checkOut is the output of the goal's check command when it has one and it failed.
-func judge(ctx context.Context, cfg Config, g *Goal, last, earlier, checkOut string) (Verdict, error) {
-	check := ""
-	if g.CheckCmd != "" {
-		check = fmt.Sprintf("\nTHE GOAL HAS A CHECK COMMAND, AND IT JUST FAILED, so the goal is NOT done (never answer done):\n$ %s\n%s\n", g.CheckCmd, orNone(tail(checkOut, 1500)))
-	}
-	prompt := fmt.Sprintf(judgePrompt, g.Text, orNone(tail(judgeNotes(g.Note), 2500)), orNone(earlier), check, tail(last, 6000))
+func judge(ctx context.Context, cfg Config, g *Goal, in judgeIn) (Verdict, error) {
+	prompt := judgeText(g, in)
 	var v Verdict
 	if err := askClaude(ctx, cfg.JudgeModel, prompt, 90*time.Second, &v); err != nil {
 		return Verdict{}, fmt.Errorf("judge: %w", err)
@@ -68,6 +77,26 @@ func judge(ctx context.Context, cfg Config, g *Goal, last, earlier, checkOut str
 		v.Verdict = "continue"
 	}
 	return v, nil
+}
+
+// judgeText is the prompt the judge reads.
+func judgeText(g *Goal, in judgeIn) string {
+	if in.Now.IsZero() {
+		in.Now = time.Now()
+	}
+	when := "It just stopped."
+	if in.Idle > 0 {
+		when = fmt.Sprintf("It stopped %s ago and has sat at its prompt since. Nobody checked it at the time.", roughDur(in.Idle))
+	}
+	extra := ""
+	if g.CheckCmd != "" {
+		extra = fmt.Sprintf("\nTHE GOAL HAS A CHECK COMMAND, AND IT JUST FAILED, so the goal is NOT done (never answer done):\n$ %s\n%s\n", g.CheckCmd, orNone(tail(in.CheckOut, 1500)))
+	}
+	if g.WakeMsg != "" {
+		extra += fmt.Sprintf("\nTHE LAST WAKE-UP IT WAS SENT, after an earlier check found it waiting on a job:\n%s\n", g.WakeMsg)
+	}
+	return fmt.Sprintf(judgePrompt, when, in.Now.Format("Mon 2 Jan 15:04"), g.Text, orNone(tail(judgeNotes(g.Note), 2500)),
+		orNone(in.Earlier), extra, tail(in.Last, 6000))
 }
 
 var noteStamp = regexp.MustCompile(`^\d\d-\d\d \d\d:\d\d `)

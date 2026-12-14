@@ -63,7 +63,7 @@ From then on, each time that session stops, a small model (through your own `cla
 | --- | --- |
 | **continue** | The stop is blocked. The session gets the reason and the next step, and keeps working. |
 | **done** | The goal is closed. You are told. |
-| **waiting on a job** | Training, CI or a deploy is running. The session is left idle, then woken after 10 minutes to check. |
+| **waiting on a job** | Training, CI or a deploy is running. The session is left idle until the job should be done, then woken to check. |
 | **needs you** | It needs a decision, a credential or approval. The goal pauses and resumes when you reply. |
 
 `goal: off` drops the goal, `goal: done` closes it, `goal: ?` shows it. A session can also set its own goal when you ask it to ("set a goal to…").
@@ -89,6 +89,16 @@ For sessions already under way you do not have to write the goals. The superviso
 - **Command line:** `agent-agent goal all --suggest` proposes and sets nothing; `--auto` also sets the ones with work left.
 
 Setting a goal on an idle session wakes it, so it starts working right away.
+
+### When a session is woken, and with what
+
+A session is only typed into while it sits idle at its prompt. When and what is worked out from the session itself, by the same model call that checks the goal, so it costs nothing extra:
+
+- **Waiting on a job.** The session said what it is waiting for (`training started, about 2 hours`, `CI takes 6 minutes`, `done by 14:30`). It is woken just after the job should be done, and told what it was waiting for and what to do with the result: *It is 12:44, 2 h since you stopped to wait. The eval of checkpoint 12 should be finished: read the WER, and push the model if it beats 8.1.* If the job is still running, the next wait is worked out again from what the session says then. No wait is longer than `AA_WAKE_MAX` (2 hours), so a job that hung is noticed. The session's page shows the time and the message.
+- **Idle and unchecked.** You interrupted it, or it was just reopened, so nobody looked at it when it stopped. After `AA_IDLE_WAKE` its last message is read and it is told its next step, left to wait, or its goal is closed.
+- **Waiting on you.** It ended on a question for you, or needs a credential or an approval. It is not woken. The goal pauses and you are told.
+
+The old behaviour is the fallback: the goal text again (`Continue your goal: …`), every `AA_RECHECK` for a waiting job. It is used when the session gave nothing to estimate from, when the model call fails, when a wake-up went unanswered, and always when **Work out when to wake a session** is off in Settings (`AA_SMART_WAKE=0`) or the judge is off.
 
 ### When it stops pushing
 
@@ -263,8 +273,10 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_CHECK_TIMEOUT` | `2m` | how long a goal's check command may run |
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
 | `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
-| `AA_IDLE_WAKE` | `15m` | idle this long with a goal, then woken |
-| `AA_RECHECK` | `10m` | how long a "waiting on a job" session is left alone |
+| `AA_IDLE_WAKE` | `15m` | idle this long with a goal and unchecked, then looked at and woken |
+| `AA_SMART_WAKE` | `1` | work out from the session when to wake it and what to say; `0` = the goal text at fixed intervals |
+| `AA_WAKE_MAX` | `2h` | longest a waiting session is left before it is looked at again |
+| `AA_RECHECK` | `10m` | how long a "waiting on a job" session is left alone when nothing says how long the job takes |
 | `AA_RESTORE` | `1` | reopen sessions after a restart |
 | `AA_TARGET` | `terminal` (`tmux` on Linux) | `vscode`, `terminal` or `tmux` |
 | `AA_VSCODE_WORKSPACE` | | workspace to open before restoring |

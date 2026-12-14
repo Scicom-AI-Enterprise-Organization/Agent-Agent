@@ -30,7 +30,7 @@
           <p>From then on, every time that session stops, the supervisor checks the goal. Not done: the session is sent straight back to work with the reason and the next step. It ends in one of four ways:</p>
           <ul>
             <li><b>Done</b>: verified finished. You are told.</li>
-            <li><b>Waiting on a job</b>: training, CI or a deploy is running. The session is left idle and woken later to check.</li>
+            <li><b>Waiting on a job</b>: training, CI or a deploy is running. The session is left idle until the job should be done, going by what the session said about it (<i>about 2 hours</i>, <i>done by 14:30</i>), and is then told what it was waiting for and what to do with the result. Its page shows when, and what it will be told.</li>
             <li><b>Waiting on you</b>: it needs a decision, a credential or approval. It resumes when you reply.</li>
             <li><b>Stalled</b>: it ran out of nudges, kept stopping without doing anything, or went round in circles.</li>
           </ul>

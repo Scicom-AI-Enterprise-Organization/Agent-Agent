@@ -180,3 +180,83 @@ func TestListenAddr(t *testing.T) {
 		t.Fatal("deviceName")
 	}
 }
+
+func TestMinutes(t *testing.T) {
+	for in, want := range map[string]int{
+		`{"wake_in":120}`: 120, `{"wake_in":"45"}`: 45, `{"wake_in":7.6}`: 8, `{"wake_in":"90m"}`: 90,
+		`{"wake_in":"1h30m"}`: 90, `{"wake_in":"2 hours"}`: 120, `{"wake_in":"20 minutes"}`: 20,
+		`{"wake_in":null}`: 0, `{"wake_in":""}`: 0, `{"wake_in":"soon"}`: 0, `{"wake_in":-5}`: 0, `{}`: 0,
+	} {
+		var v Verdict
+		if err := json.Unmarshal([]byte(in), &v); err != nil {
+			t.Errorf("%s: %v", in, err)
+		} else if int(v.WakeIn) != want {
+			t.Errorf("%s: got %d, want %d", in, v.WakeIn, want)
+		}
+	}
+}
+
+func TestWakeAfter(t *testing.T) {
+	cfg := Config{SmartWake: true, Recheck: 10 * time.Minute, WakeMax: 2 * time.Hour}
+	for _, c := range []struct {
+		in      minutes
+		want    time.Duration
+		planned bool
+	}{
+		{0, 10 * time.Minute, false}, // no estimate: the fixed interval
+		{6, 6 * time.Minute, true},
+		{120, 2 * time.Hour, true},
+		{600, 2 * time.Hour, true}, // the ceiling: a hung job is still noticed
+	} {
+		if d, p := wakeAfter(Verdict{WakeIn: c.in}, cfg); d != c.want || p != c.planned {
+			t.Errorf("wake_in %d: got %v %v, want %v %v", c.in, d, p, c.want, c.planned)
+		}
+	}
+	cfg.SmartWake = false // switched off: always the fixed interval
+	if d, p := wakeAfter(Verdict{WakeIn: 120}, cfg); d != 10*time.Minute || p {
+		t.Errorf("switched off: got %v %v", d, p)
+	}
+}
+
+func TestWakeText(t *testing.T) {
+	if m := wakeMsg(Verdict{Wake: "The eval should be done:\n read the WER.", Reason: "x"}); m != "The eval should be done: read the WER." {
+		t.Errorf("wake message: %q", m)
+	}
+	if m := wakeMsg(Verdict{Reason: "the training run takes two hours."}); !strings.Contains(m, "the training run takes two hours. Check on it now") {
+		t.Errorf("wake message from the reason: %q", m)
+	}
+	if m := wakeMsg(Verdict{}); m != "" {
+		t.Errorf("nothing to say: %q", m)
+	}
+	now := time.Date(2026, 12, 14, 12, 44, 0, 0, time.Local)
+	got := checkBack(now, 125*time.Minute, "The eval should be done: read the WER.")
+	if got != "[agent-agent] It is 12:44, 2 h 05 min since you stopped to wait. The eval should be done: read the WER." {
+		t.Errorf("check back: %q", got)
+	}
+	g := &Goal{Text: "make it 100x"}
+	if strings.Contains(got, g.Text) || !strings.Contains(fixedWake(g), g.Text) {
+		t.Errorf("a planned wake-up is not the goal text again; the fallback is")
+	}
+	c := carryOn(16*time.Minute, Verdict{Reason: "the tests were never run.", Next: "run pytest -q and fix what fails"})
+	if c != "[agent-agent] You stopped 16 min ago and your goal is not done: the tests were never run. Next step: run pytest -q and fix what fails" {
+		t.Errorf("carry on: %q", c)
+	}
+}
+
+func TestJudgeText(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 40, 0, 0, time.Local)
+	g := &Goal{Text: "beat 8.1 WER", WakeMsg: "The eval should be finished."}
+	p := judgeText(g, judgeIn{Last: "training started, about 2 hours", Now: now})
+	for _, want := range []string{"It just stopped.", "The time now is Mon 14 Dec 10:40.", "THE LAST WAKE-UP IT WAS SENT", "The eval should be finished.", `"wake_in"`, "training started, about 2 hours"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the judge is not shown %q", want)
+		}
+	}
+	if strings.Contains(p, "%!") {
+		t.Errorf("bad format in the prompt: %s", p)
+	}
+	p = judgeText(&Goal{Text: "x"}, judgeIn{Last: "y", Idle: 16 * time.Minute, Now: now})
+	if !strings.Contains(p, "It stopped 16 min ago and has sat at its prompt since.") || strings.Contains(p, "THE LAST WAKE-UP") {
+		t.Errorf("idle check prompt: %s", head(p, 300))
+	}
+}
