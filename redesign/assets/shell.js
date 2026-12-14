@@ -153,7 +153,7 @@
     claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], judge_model: ["sparkles", ""], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
-    goal_suggested: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
+    goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
     progress: ["flag", ""], restored: ["history", "good"], resumed: ["refresh-cw", "good"], dead: ["power", "bad"],
     start: ["play", ""], end: ["power", ""], revived: ["history", "good"], renamed: ["pencil", ""], judge_error: ["triangle-alert", "warn"], stop_failure: ["wifi-off", "warn"],
   };
@@ -312,7 +312,7 @@
   }
 
   /* ── Dialogs ── */
-  const close = (m) => { const s = typeof m === "string" ? document.getElementById(m) : m; if (s && !s.dataset.busy) { s.hidden = true; if (s.dataset.temp) s.remove(); } };
+  const close = (m) => { const s = typeof m === "string" ? document.getElementById(m) : m; if (s && !s.dataset.busy) { s.hidden = true; if (s.dataset.temp) s.remove(); const f = s.onclosed; if (f) { s.onclosed = null; f(); } } };
   function modal(html, wide) {
     const s = document.createElement("div");
     s.className = "scrim"; s.dataset.temp = "1";
@@ -363,15 +363,30 @@
   }
   const errRow = '<div class="hint" data-err style="color:var(--bad);display:flex;gap:6px;align-items:flex-start;margin-right:auto;text-align:left"></div>';
 
-  function sendDialog(to) {
+  // The Send dialog is part of the address, as ?send=<session name, or all>: the open dialog can be
+  // linked to and survives a reload, and Back closes it. Opened by a click it adds a history entry;
+  // opened from the address (a link, a reload, Forward) it reuses the entry it came from.
+  const sendParam = () => new URLSearchParams(location.search).get("send");
+  function sendUrl(v) {
+    const u = new URL(location.href);
+    if (v == null) u.searchParams.delete("send"); else u.searchParams.set("send", v);
+    return u.pathname + u.search + u.hash;
+  }
+  const address = (how, v, state) => { try { history[how](state === undefined ? history.state : state, "", sendUrl(v)); } catch (e) { /* a page that may not rewrite its address */ } };
+  function sendDialog(to, fromAddress) {
+    const was = $(".scrim[data-send]");
+    if (was) return was;
     const st = STATE || { sessions: [] };
     const L = live(st);
+    const gone = to && to !== "all" && !L.some((x) => x.name === to);
     const s = modal(`<div class="modal-head"><h2>Send a message</h2><p>It lands in the session's context: a working session reads it after its next tool call, an idle one is woken up to read it.</p></div>
       <div class="modal-body">
         <div class="field"><span class="lbl">To</span>
-          ${dropdown({ attrs: 'id="sd-to"', value: to && L.some((x) => x.name === to) ? to : "all", label: "To", width: "100%", options: [["all", `All live sessions (${L.length})`]].concat(L.map((x) => [x.name, `${x.name} · ${(SESSION[x.status] || ["", x.status])[1]}`])) })}</div>
-        <div class="field" style="margin-top:12px"><label for="sd-body">Message</label>
-          <textarea class="input" id="sd-body" rows="5" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="Self-contained: the session reads this without your context."></textarea></div>
+          ${dropdown({ attrs: 'id="sd-to"', value: to && L.some((x) => x.name === to) ? to : "all", label: "To", width: "100%", options: [["all", `All live sessions (${L.length})`]].concat(L.map((x) => [x.name, `${x.name} · ${(SESSION[x.status] || ["", x.status])[1]}`])) })}
+          ${gone ? `<span class="hint" style="color:var(--warn)">${esc(to)} is not running, so this is set to every live session. Pick someone else if that is not what you want.</span>` : ""}</div>
+        <div class="field" style="margin-top:12px"><div class="row" style="justify-content:space-between"><label for="sd-body" style="font-size:12.5px;font-weight:550;color:var(--text-2)">Message</label><button class="btn sm ghost" id="sd-ai" type="button" title="Jot a few words, and Claude writes the message out using what the session is working on. Nothing is sent until you press Send.">${icon("sparkles")}Write it with Claude</button></div>
+          <textarea class="input" id="sd-body" rows="5" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="Self-contained: the session reads this without your context. Or jot a few words and let Claude write it out."></textarea>
+          <span class="hint" id="sd-hint"></span></div>
       </div>
       <div class="modal-foot">${errRow}<button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon("send")}Send</button></div>`);
     $("[data-go]", s).addEventListener("click", () => {
@@ -379,8 +394,41 @@
       if (!body) { $("[data-err]", s).innerHTML = icon("triangle-alert", "sm") + "Write a message first."; return; }
       run(s, "send", { to: target, message: body }, target === "all" ? "Sent to every live session" : `Sent to ${target}`, "send");
     });
+    s.dataset.send = "1";
+    const pick = $("#sd-to", s);
+    // Claude writes the message out from the note in the box. It only fills the box: sending stays a click on Send.
+    $("#sd-ai", s).addEventListener("click", async (e) => {
+      const b = e.currentTarget, ta = $("#sd-body", s), hint = $("#sd-hint", s), go = $("[data-go]", s), was = b.innerHTML, note = ta.value.trim(), to = pick.value;
+      const say = (html, color) => { hint.style.color = color || ""; hint.innerHTML = html; };
+      b.disabled = go.disabled = ta.readOnly = true; b.innerHTML = icon("sparkles") + "Writing…";
+      $("[data-err]", s).textContent = "";
+      say(to === "all" ? "Claude is writing it for every live session…" : `Claude is reading where ${esc(to)} is, then writing it…`);
+      let res, d = null;
+      try { res = await AA.op("message_draft", { to, note }); } catch (err) { res = { ok: false, text: "The supervisor did not answer: " + err.message }; }
+      if (!s.isConnected) return;
+      b.disabled = go.disabled = ta.readOnly = false; b.innerHTML = was;
+      if (res.ok) { try { d = JSON.parse(res.text); } catch (_) { res = { ok: false, text: "unexpected answer" }; } }
+      if (!res.ok) return say(icon("triangle-alert", "sm") + " Claude could not write it: " + esc(res.text), "var(--bad)");
+      if (!d.message) return say(esc(d.why || "Claude had nothing to write. Jot a few words first."), "var(--warn)");
+      ta.value = d.message;
+      say(`${esc(d.why || "")} Read it before you send.${note ? ' <button class="btn sm ghost" type="button" id="sd-undo" style="height:22px;padding:0 6px">Put my words back</button>' : ""}`);
+      const undo = $("#sd-undo", s);
+      if (undo) undo.addEventListener("click", () => { ta.value = note; say(""); ta.focus(); });
+      ta.focus();
+    });
+    if (fromAddress || sendParam() != null) address("replaceState", pick.value); else address("pushState", pick.value, { aaSend: 1 });
+    pick.addEventListener("change", () => address("replaceState", pick.value));
+    s.onclosed = () => {
+      if (s.dataset.viaHistory) return;                      // Back already took it out of the address
+      if (history.state && history.state.aaSend) history.back(); else address("replaceState", null);
+    };
     return s;
   }
+  window.addEventListener("popstate", () => {
+    const want = sendParam(), open = $(".scrim[data-send]");
+    if (want == null && open) { open.dataset.viaHistory = "1"; close(open); }
+    else if (want != null && !open && STATE) sendDialog(want, true);
+  });
 
   function goalDialog(session, current) {
     const s = modal(`<div class="modal-head"><h2>${current ? "Change the goal" : "Set a goal"} · ${esc(session.name)}</h2><p>The session is kept working until this is done: each time it stops, the supervisor checks the goal and sends it back to work if it is not finished.</p></div>
@@ -551,7 +599,7 @@
   });
 
   /* ── Data loop ── every page registers one render(state); it re-runs on refresh and after actions. */
-  let renderPage = null, failed = false;
+  let renderPage = null, failed = false, linked = false;
   async function refresh() {
     try {
       STATE = await AA.state();
@@ -567,6 +615,7 @@
     const busy = $$(".menu").some((m) => !m.hidden && !m.closest(".sidebar")) || $(".scrim:not([hidden])") || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.activeElement.closest(".toolbar"));
     renderSidebar(); renderTopbar(); renderTabbar();
     if (renderPage && !busy) { renderPage(STATE); }
+    if (!linked) { linked = true; const to = sendParam(); if (to != null) sendDialog(to || "all", true); }
     hydrate();
     setTheme(document.documentElement.dataset.theme || "light");
   }

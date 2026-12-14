@@ -260,3 +260,23 @@ func TestJudgeText(t *testing.T) {
 		t.Errorf("idle check prompt: %s", head(p, 300))
 	}
 }
+
+func TestDraftText(t *testing.T) {
+	one := []draftTo{{Name: "tts", Cwd: "/w/tts", Status: "idle", Goal: "beat 8.1 WER", Prompts: []string{"train the xl model"}, Last: "Should I use box 1021 or 1022?"}}
+	p := draftText(one, "  use 1022  ")
+	for _, want := range []string{`the session "tts"`, "beat 8.1 WER", "train the xl model", "Should I use box 1021 or 1022?", "\"\"\"\nuse 1022\n\"\"\"", "If the note is empty: write a message only when"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt for one session lacks %q", want)
+		}
+	}
+	all := append(one, draftTo{Name: "stt", Cwd: "/w/stt", Status: "working"})
+	p = draftText(all, "stop using gpu 3")
+	for _, want := range []string{"all 2 live sessions", "- tts (tts, idle): beat 8.1 WER", "- stt (stt, working): (none)", "must make sense to each of them"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt for everyone lacks %q", want)
+		}
+	}
+	if strings.Contains(p, "Should I use box") || strings.Contains(p, "%!") {
+		t.Errorf("the prompt for everyone: %s", p)
+	}
+}

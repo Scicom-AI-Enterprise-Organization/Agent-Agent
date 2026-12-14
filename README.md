@@ -185,6 +185,7 @@ or **Open dashboard** in the menu bar.
 | **Sessions** | every session, its status, its goal and the latest progress line; **Set all goals**; what needs you |
 | a session's own page | its goal and notes, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
 | **Goals**, **Messages** | all goals with their state; every message relayed between sessions |
+| the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
 | **Board** | claimed resources and shared facts |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
 | **Digest** | the daily summary, and the last 24 hours on demand |
@@ -277,7 +278,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_MACHINE` | the hostname | this machine's name on the dashboard |
 | `AA_JUDGE` | `claude` | `none` = no model check; a session is pushed until it calls `goal_done` or its check passes |
 | `AA_JUDGE_MODEL` | `haiku` | the model that checks goals and writes wake-ups: `haiku`, `sonnet`, `opus`, `fable` or a full model id. A session can have its own |
-| `AA_INFER_MODEL` | `sonnet` | model alias for proposing a goal from a session's history |
+| `AA_INFER_MODEL` | `sonnet` | model alias for proposing a goal from a session's history, and for **Write it with Claude** in the Send dialog |
 | `AA_CHECK_TIMEOUT` | `2m` | how long a goal's check command may run |
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
 | `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |

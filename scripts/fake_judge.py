@@ -11,6 +11,13 @@ if log:
         f.write("MODEL " + model + "\n" + prompt + "\n=====\n")
 last = prompt.split("THE AGENT'S LAST MESSAGE", 1)[-1].split('"""')[1] if "THE AGENT'S LAST MESSAGE" in prompt else ""
 
+if "WHAT THE PERSON WANTS TO SAY" in prompt:   # the Send dialog's "Write it with Claude"
+    note = prompt.split("WHAT THE PERSON WANTS TO SAY", 1)[1].split('"""')[1].strip()
+    if "[[BOOM]]" in note:
+        sys.stderr.write("API Error: overloaded\n")
+        sys.exit(1)
+    print(json.dumps({"message": "Written out: " + note if note else "", "why": "took the note as it is" if note else "say what to tell it"}))
+    sys.exit(0)
 if "[[BOOM]]" in last:
     sys.stderr.write("API Error: overloaded\n")
     sys.exit(1)

@@ -217,6 +217,14 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		b, _ := json.Marshal(s.suggestGoals(ctx, alive))
 		return string(b), nil
 
+	case "message_draft": // write out a message from the human's note (sends nothing)
+		d, err := s.draftMessage(ctx, a["to"], a["note"])
+		if err != nil {
+			return "", err
+		}
+		b, _ := json.Marshal(d)
+		return string(b), nil
+
 	case "goal_progress":
 		me, err := s.caller(ctx, req)
 		if err != nil {

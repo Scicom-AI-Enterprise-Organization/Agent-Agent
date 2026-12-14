@@ -58,7 +58,9 @@ def fresh_goal():
 
 subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], check=True, stderr=subprocess.DEVNULL)
 subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
-env = dict(os.environ, HOME=os.path.join(WORK, "home"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
+os.makedirs(os.path.join(WORK, "fakebin"))   # "claude" is a stand-in, for the button that has a model write the message
+shutil.copy(os.path.join(HERE, "fake_judge.py"), os.path.join(WORK, "fakebin", "claude"))
+env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
            AA_RESTORE="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
 daemon = subprocess.Popen([BIN, "serve"], env=env, stdout=open(os.path.join(WORK, "log"), "w"), stderr=subprocess.STDOUT)
 try:
@@ -88,6 +90,25 @@ try:
     ok("EXCEPTION" not in log and v[:2] == [0, "Default (haiku)|haiku|sonnet|opus|fable"], "the model menu is the dashboard's own dropdown, not the browser's", (v, log))
     ok(v[2:3] == ["clicked"] and sql("select judge_model from sessions where id='%s'" % SID) == "sonnet", "choosing a model on the session page sets it for that session", (v, log))
     ok("the sonnet model reads" in (v[3:4] or [""])[0] and v[4:5] == ["sonnet"], "…and the page says which model checks it", v)
+
+    print("send dialog")
+    name = sql("select name from sessions where id='%s'" % SID)
+    DLG = "(() => { const s = document.querySelector('.scrim[data-send]'); return [location.search, s ? s.querySelector('#sd-to').value : 'closed', s ? s.querySelector('#sd-body').value : '', s ? s.querySelector('#sd-hint').textContent : ''].join(' / '); })()"
+    CANCEL = "(() => { document.querySelector('.scrim[data-send] [data-close]').click(); return 'clicked'; })()"
+    v, log = browse(session, click(".page-head .actions", "send"), DLG, CANCEL, DLG, "(() => { history.forward(); return 'forward'; })()", DLG, "(() => { history.back(); return 'back'; })()", DLG)
+    ok("EXCEPTION" not in log and v[1:2] == ["?id=%s&send=%s / %s /  / " % (SID, name, name)], "opening the Send dialog puts it in the address", (v, log))
+    ok(v[3:4] == ["?id=%s / closed /  / " % SID], "closing it takes it out again", v)
+    ok(v[5:6] == ["?id=%s&send=%s / %s /  / " % (SID, name, name)] and v[7:8] == ["?id=%s / closed /  / " % SID], "Forward opens it and Back closes it", v)
+    TYPE = "(() => { document.querySelector('#sd-body').value = 'use box 1022'; document.querySelector('#sd-ai').click(); return 'clicked'; })()"
+    UNDO = "(() => { const b = document.querySelector('#sd-undo'); if (!b) return 'no undo'; b.click(); return 'clicked'; })()"
+    v, log = browse(session + "&send=" + name, DLG, TYPE, "1", DLG, UNDO, DLG, CONFIRM, TOAST, DLG)
+    ok("EXCEPTION" not in log and v[:1] == ["?id=%s&send=%s / %s /  / " % (SID, name, name)], "a link with send= in it opens the dialog for that session", (v, log))
+    ok("/ Written out: use box 1022 / took the note as it is Read it before you send." in (v[3:4] or [""])[0], "Write it with Claude fills the box with the model's message", v)
+    ok(sql("select count(*) from messages") == "1" and "not sent yet" in sql("select detail from events where kind='message_drafted'"), "…and sends nothing by itself: the one message is from the click on Send", sql("select count(*) from messages"))
+    ok(v[5:6] == ["?id=%s&send=%s / %s / use box 1022 / " % (SID, name, name)], "the note can be put back", v)
+    ok(sql("select body from messages") == "use box 1022" and v[8:9] == ["?id=%s / closed /  / " % SID], "Send sends what is in the box, and the address is clean again", (v, sql("select body from messages")))
+    v, log = browse("index.html?send=all", DLG, "(() => { document.querySelector('#sd-ai').click(); return 'clicked'; })()", DLG)
+    ok("EXCEPTION" not in log and v[:1] == ["?send=all / all /  / "] and "few words" in (v[2:3] or [""])[0], "send=all opens it for everyone; with an empty box Claude asks for a note", (v, log))
 
     print("sessions page")
     v, log = browse("index.html", NATIVE, open_dd("all"), choose("all", "opus"), TOAST)

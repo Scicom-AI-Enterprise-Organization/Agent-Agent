@@ -457,6 +457,25 @@ try:
         op(7796, "judge_model", {"session": "all", "model": "haiku"})
         op(7796, "goal_cancel", {"session": W7})
 
+        # a message written out by the model from a note: a draft, never sent from here
+        W8, p8, h8 = session("Should I train on box 1021 or 1022?")
+        sent = sql("select count(*) from messages")
+        open(JLOG, "w").close()
+        r = op(7796, "message_draft", {"to": W8, "note": "use 1022, 1021 is taken"})
+        d = json.loads(r["text"]) if r["ok"] else {}
+        seen = open(JLOG).read()
+        ok(d.get("message") == "Written out: use 1022, 1021 is taken" and d.get("why"), "a note is written out as a message for one session", r)
+        ok(seen.startswith("MODEL sonnet") and "Should I train on box 1021 or 1022?" in seen and "use 1022, 1021 is taken" in seen, "…by the model for suggestions, shown where the session left off", seen[:400])
+        ok(sql("select count(*) from messages") == sent and "not sent yet" in events(W8, "message_drafted"), "…and nothing is sent by writing it", events(W8, "message_drafted"))
+        open(JLOG, "w").close()
+        r = op(7796, "message_draft", {"to": "all", "note": ""})
+        d = json.loads(r["text"]) if r["ok"] else {}
+        ok(r["ok"] and d.get("message") == "" and "few words" in d.get("why", "") and open(JLOG).read() == "", "with no note there is nothing to write for everyone, and no model call is made", r)
+        r = op(7796, "message_draft", {"to": "all", "note": "gpu 3 is mine today"})
+        ok(r["ok"] and json.loads(r["text"])["message"] == "Written out: gpu 3 is mine today" and "live sessions." in open(JLOG).read(), "a note is written out for every session too", r)
+        r = op(7796, "message_draft", {"to": W8, "note": "[[BOOM]]"})
+        ok(not r["ok"] and "did not write it" in r["text"], "when the model fails, it says so", r)
+
         # 6. switched off: fixed interval, fixed line
         r = post(7796, "/api/settings", {"AA_WAKE_MAX": "10s"})
         ok(not r["ok"], "a ceiling under a minute is refused", r)
