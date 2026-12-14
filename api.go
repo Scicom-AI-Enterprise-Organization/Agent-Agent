@@ -118,6 +118,7 @@ type sessionJSON struct {
 	Unread    int         `json:"unread"`
 	Wakes     int         `json:"wakes"`
 	Machine   string      `json:"machine"`
+	Model     string      `json:"judge_model"` // its own model for checks and wake-ups; "" = the default
 	Limited   *time.Time  `json:"limited_until"`
 	Latest    *latestJSON `json:"latest"`
 	Goal      *goalJSON   `json:"goal"`
@@ -211,7 +212,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		}
 		j := sessionJSON{ID: x.ID, Name: x.Name, Cwd: x.Cwd, PID: x.PID, Status: x.Status, Mode: x.Mode, Host: x.Host,
 			LastSeen: x.LastSeen, IdleSince: x.IdleSince, Unread: unread[x.ID], Wakes: x.Wakes, Goal: active[x.ID],
-			Machine: x.Machine, Limited: x.LimitedUntil, Latest: latest[x.ID]}
+			Machine: x.Machine, Limited: x.LimitedUntil, Latest: latest[x.ID], Model: x.JudgeModel}
 		if j.Goal == nil {
 			j.LastGoal = last[x.ID]
 		}
@@ -394,6 +395,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		case "AA_TARGET":
 			if v != "vscode" && v != "terminal" && v != "tmux" {
 				writeJSON(w, opResp{OK: false, Text: "target must be vscode, terminal or tmux"})
+				return
+			}
+		case "AA_JUDGE_MODEL", "AA_INFER_MODEL":
+			if !modelRe.MatchString(v) {
+				writeJSON(w, opResp{OK: false, Text: k + ": use haiku, sonnet, opus, fable or a full model id"})
 				return
 			}
 		case "AA_JUDGE":

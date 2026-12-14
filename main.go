@@ -32,6 +32,7 @@ Everyday:
   agent-agent goal <session|all> --suggest   read the session history and propose its goal
   agent-agent goal <session|all> --auto      same, and set it where work is left
   agent-agent send <session|all> <text>  send a message to session(s) as "user"
+  agent-agent model <session|all> <model|default>  which model checks goals and writes wake-ups
   agent-agent wake <session> [text]    type text into a session's terminal now
   agent-agent resume <session>         reopen an exited session
   agent-agent board                    shared facts and claimed resources
@@ -81,7 +82,7 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	case "ls", "goal", "send", "wake", "resume", "log", "status", "board", "digest", "notify":
+	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "digest", "notify":
 		err = runCLI(cfg, cmd, args)
 	case "version", "--version", "-v":
 		fmt.Println("agent-agent", version)

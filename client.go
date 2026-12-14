@@ -143,6 +143,11 @@ func runCLI(cfg Config, cmd string, args []string) error {
 			return errors.New("usage: agent-agent send <session|all> <text>")
 		}
 		out, err = callOp(cfg, "send", map[string]string{"to": args[0], "message": strings.Join(args[1:], " ")})
+	case "model":
+		if len(args) < 2 {
+			return errors.New("usage: agent-agent model <session|all> <haiku|sonnet|opus|fable|model id|default>")
+		}
+		out, err = callOp(cfg, "judge_model", map[string]string{"session": args[0], "model": args[1]})
 	case "wake":
 		if len(args) < 1 {
 			return errors.New("usage: agent-agent wake <session> [text]")

@@ -376,7 +376,7 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 		v.Reason = "the check command still fails"
 	}
 	if cfg.Judge == "claude" {
-		if jv, err := judge(ctx, cfg, g, judgeIn{Last: last, Earlier: s.earlierVerdicts(ctx, g), CheckOut: checkOut}); err != nil {
+		if jv, err := judge(ctx, s.judgeCfg(sess), g, judgeIn{Last: last, Earlier: s.earlierVerdicts(ctx, g), CheckOut: checkOut}); err != nil {
 			log.Printf("judge %s: %v", sess.Name, err)
 			st.Event(ctx, sess.ID, "judge_error", head(err.Error(), 300))
 		} else {

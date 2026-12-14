@@ -376,6 +376,7 @@ try:
         sql("update goals set recheck_at = now() - interval '1 second' where session_id='%s' and status='active'" % W1)
         ok(typed(p1, "since you stopped to wait. The training run you started on box 1023 should be finished: read the eval"), "when the time comes it is told what it was waiting for", screen(p1))
         ok("Continue your goal" not in screen(p1) and "beat 8.1 WER on the test set" not in screen(p1), "…and not the goal text all over again", screen(p1))
+        time.sleep(1)  # the text is on screen a moment before the event is written
         ok(events(W1, "wake").startswith("check back: The training run"), "the wake-up in the activity log says what was typed", events(W1, "wake"))
         h1("UserPromptSubmit", prompt="[agent-agent] It is 12:44, 2 h since you stopped to wait. The training run you started on box 1023 should be finished.")
         ok(sql("select wakes from sessions where id='%s'" % W1) == "0", "a wake-up it answers is not counted against it")
@@ -407,6 +408,7 @@ try:
         open(JLOG, "w").close()
         h4("Notification", notification_type="idle_prompt", message="Claude is waiting for your input")
         ok(typed(p4, "and your goal is not done: only half of the tests were run. Next step: run the other half of the tests and fix what fails"), "an idle, unchecked session is read and told its next step", screen(p4))
+        time.sleep(1)
         ok("has sat at its prompt since" in open(JLOG).read() and "Continue your goal" not in screen(p4), "…by the judge, who is told it has been sitting idle", screen(p4))
         ok(sql("select wakes from sessions where id='%s'" % W4) == "1" and events(W4, "verdict") == "continue: only half of the tests were run.", "that wake-up counts until it is answered", events(W4, "verdict"))
         op(7796, "goal_cancel", {"session": W4})
@@ -418,6 +420,30 @@ try:
         ok(typed(p5, "Continue your goal: finish the refactor. Check on anything you were waiting for"), "when the judge cannot be reached, the fixed wake-up is used", screen(p5))
         ok(events(W5, "judge_error") != "", "…and the failure is logged", events(W5, "judge_error"))
         op(7796, "goal_cancel", {"session": W5})
+
+        # which model does the checking: one for all, or a session's own
+        W7, p7, h7 = session()
+        h7("UserPromptSubmit", prompt="goal: tidy the repo")
+        def judged_by():
+            open(JLOG, "w").close()
+            h7("Stop", last_assistant_message="Tidied half of it.")
+            return open(JLOG).read().split("\n", 1)[0]
+        ok(judged_by() == "MODEL haiku", "a session is checked by the default model", judged_by())
+        r = op(7796, "judge_model", {"session": W7, "model": "sonnet"})
+        me = [x for x in get(7796, "/api/state")["sessions"] if x["id"] == W7][0]
+        ok(r["ok"] and me["judge_model"] == "sonnet" and judged_by() == "MODEL sonnet", "a session can be given its own model", (r, me["judge_model"]))
+        r = op(7796, "judge_model", {"session": W7, "model": "rm -rf /"})
+        ok(not r["ok"], "something that is not a model name is refused", r)
+        r = op(7796, "judge_model", {"session": "all", "model": "opus"})
+        time.sleep(1.5)
+        me = [x for x in get(7796, "/api/state")["sessions"] if x["id"] == W7][0]
+        ok(r["ok"] and "1 that had a model of their own" in r["text"] and me["judge_model"] == "" and get(7796, "/api/state")["settings"]["AA_JUDGE_MODEL"] == "opus", "choosing one for all applies to every session, the ones with their own included", (r, me["judge_model"]))
+        ok(judged_by() == "MODEL opus", "…and is what they are checked by from then on", judged_by())
+        op(7796, "judge_model", {"session": W7, "model": "fable"})
+        r = op(7796, "judge_model", {"session": W7, "model": "default"})
+        ok(r["ok"] and judged_by() == "MODEL opus", "a session can go back to the default", r)
+        op(7796, "judge_model", {"session": "all", "model": "haiku"})
+        op(7796, "goal_cancel", {"session": W7})
 
         # 6. switched off: fixed interval, fixed line
         r = post(7796, "/api/settings", {"AA_WAKE_MAX": "10s"})

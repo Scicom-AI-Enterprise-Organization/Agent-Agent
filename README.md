@@ -100,6 +100,13 @@ A session is only typed into while it sits idle at its prompt. When and what is 
 
 The old behaviour is the fallback: the goal text again (`Continue your goal: …`), every `AA_RECHECK` for a waiting job. It is used when the session gave nothing to estimate from, when the model call fails, when a wake-up went unanswered, and always when **Work out when to wake a session** is off in Settings (`AA_SMART_WAKE=0`) or the judge is off.
 
+### Which model does the checking
+
+One model checks a goal when a session stops, decides when to wake the session and writes what it is told. `haiku` by default: it answers in a few seconds. A larger model judges long or subtle work better and takes longer at every stop.
+
+- **For every session:** the **Checked by** menu at the top of the Sessions page, or `agent-agent model all sonnet`. Sessions that had a model of their own follow it too.
+- **For one session:** the **Checked by** menu on that session's page, or `agent-agent model <session> opus`. **Default** puts it back on the one for all.
+
 ### When it stops pushing
 
 A goal is marked **stalled**, and you are told, when:
@@ -196,6 +203,7 @@ agent-agent goal <session> <text> [--check <command>]
 agent-agent goal <session> --done | --cancel | --pause | --resume
 agent-agent goal <session|all> --suggest | --auto
 agent-agent send <session|all> <text> # message a session as yourself
+agent-agent model <session|all> <model|default>   # which model checks goals and writes wake-ups
 agent-agent wake <session> [text]     # type into its terminal now
 agent-agent resume <session>          # reopen an exited session
 agent-agent board                     # facts and claimed resources
@@ -268,7 +276,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_ADDR` | `127.0.0.1:7717` | where the supervisor listens; `0.0.0.0:7717` opens it to paired devices (see *On your phone*) |
 | `AA_MACHINE` | the hostname | this machine's name on the dashboard |
 | `AA_JUDGE` | `claude` | `none` = no model check; a session is pushed until it calls `goal_done` or its check passes |
-| `AA_JUDGE_MODEL` | `haiku` | model alias for the check |
+| `AA_JUDGE_MODEL` | `haiku` | the model that checks goals and writes wake-ups: `haiku`, `sonnet`, `opus`, `fable` or a full model id. A session can have its own |
 | `AA_INFER_MODEL` | `sonnet` | model alias for proposing a goal from a session's history |
 | `AA_CHECK_TIMEOUT` | `2m` | how long a goal's check command may run |
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |

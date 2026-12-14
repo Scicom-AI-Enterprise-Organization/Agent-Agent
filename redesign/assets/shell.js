@@ -87,10 +87,27 @@
   };
   const HOST = { vscode: ["square-terminal", "VS Code"], terminal: ["terminal", "Terminal"], iterm: ["terminal", "iTerm"], tmux: ["layers", "tmux"] };
   const hostChip = (h) => (HOST[h] ? `<span class="chip">${icon(HOST[h][0])}${HOST[h][1]}</span>` : "");
+  // The model that checks a goal when a session stops, decides when to wake it and writes what it is told.
+  const MODELS = ["haiku", "sonnet", "opus", "fable"];
+  const defaultModel = (st) => (st.settings && st.settings.AA_JUDGE_MODEL) || "haiku";
+  const modelOf = (st, s) => s.judge_model || defaultModel(st);
+  // own = "": the select for every session. Otherwise one session's, whose first choice is the default.
+  function modelSelect(st, s) {
+    const def = defaultModel(st), cur = s ? s.judge_model || "" : def;
+    const list = MODELS.includes(cur) || !cur ? MODELS : MODELS.concat(cur);
+    return `<select class="select jm" data-jm="${s ? esc(s.id) : "all"}" aria-label="${s ? "Model that checks this session" : "Model that checks every session"}">${s ? `<option value="" ${cur ? "" : "selected"}>Default (${esc(def)})</option>` : ""}${list.map((m) => `<option value="${esc(m)}" ${m === cur ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>`;
+  }
+  document.addEventListener("change", (e) => {
+    const el = e.target.closest && e.target.closest("select[data-jm]"); if (!el) return;
+    const id = el.dataset.jm, m = el.value, s = id === "all" ? null : STATE && STATE.sessions.find((x) => x.id === id);
+    el.blur(); // the page is not redrawn under a focused field
+    run(null, "judge_model", { session: id, model: m || "default" }, s ? (m ? `${s.name} is now checked by ${m}` : `${s.name} is back on the default model`) : `Every session is now checked by ${m}`, "sparkles");
+  });
+
   const EVENT = {
     check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""],
     claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
-    nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], wake_failed: ["triangle-alert", "bad"],
+    nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], judge_model: ["sparkles", ""], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
     goal_suggested: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
     progress: ["flag", ""], restored: ["history", "good"], resumed: ["refresh-cw", "good"], dead: ["power", "bad"],
@@ -512,7 +529,7 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

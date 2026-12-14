@@ -26,7 +26,7 @@
           <div class="page-title"><h1>Claude Code sessions</h1></div>
           <div class="facts" id="facts"></div>
         </div>
-        <div class="actions"><button class="btn" id="bc"><i data-icon="send"></i>Message all</button><button class="btn primary" id="sg" title="Read each session's history, propose its goal, and set them together"><i data-icon="sparkles"></i>Set all goals</button></div>
+        <div class="actions"><label class="pick" id="jm-all" title="The model that checks each goal when a session stops, decides when to wake the session and writes what it is told. Choosing one here applies it to every session."></label><button class="btn" id="bc"><i data-icon="send"></i>Message all</button><button class="btn primary" id="sg" title="Read each session's history, propose its goal, and set them together"><i data-icon="sparkles"></i>Set all goals</button></div>
       </div>
 
       <div id="attn" style="margin-top:18px"></div>
@@ -85,6 +85,9 @@
     const working = L.filter((s) => s.status === "busy").length, idle = L.filter((s) => s.status === "idle").length;
     const activeGoals = st.goals.filter((g) => g.status === "active");
     $("#facts").innerHTML = `<span><b>${L.length}</b> live</span><span><span class="eq" style="height:10px"><i></i><i></i><i></i></span> <b>${working}</b> working</span><span><b>${idle}</b> idle</span><span><b>${activeGoals.length}</b> with a goal</span>${L.filter(paused).length ? `<span><b>${L.filter(paused).length}</b> paused</span>` : ""}`;
+
+    const own = L.filter((s) => s.judge_model).length;
+    $("#jm-all").innerHTML = `${icon("sparkles")}<span>Checked by</span>${UI.modelSelect(st, null)}${own ? `<span class="hint">${own} on ${own > 1 ? "their" : "its"} own</span>` : ""}`;
 
     // What needs a human, said once at the top, with the way out beside it.
     $("#attn").innerHTML = ny.map((s) => {

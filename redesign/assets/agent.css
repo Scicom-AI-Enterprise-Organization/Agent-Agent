@@ -223,3 +223,8 @@
 .gcell .gm .num { white-space: nowrap; }
 .gcell .gm .mn { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 .goal-acts { flex: none; flex-wrap: nowrap; }
+
+/* the model picker: who checks goals and writes wake-ups */
+.pick { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.pick .select, .select.jm { width: auto; min-width: 104px; }
+.pick .hint { font-size: 12px; }

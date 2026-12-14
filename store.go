@@ -78,6 +78,7 @@ CREATE INDEX IF NOT EXISTS events_session ON events(session_id, id);
 const schema2 = `
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS machine       text NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS limited_until timestamptz;   -- usage limit: leave alone until then
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS judge_model   text NOT NULL DEFAULT '';  -- its own model for checks and wake-ups; '' = the default
 ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_cmd text NOT NULL DEFAULT '';  -- exit 0 = the goal is done
 ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_ok  boolean;
 ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_out text NOT NULL DEFAULT '';
@@ -190,6 +191,7 @@ type Session struct {
 	CreatedAt                 time.Time
 	Machine                   string
 	LimitedUntil              *time.Time
+	JudgeModel                string // its own model for checks and wake-ups; empty = Config.JudgeModel
 }
 
 type Goal struct {
@@ -219,14 +221,14 @@ type Message struct {
 
 const sessionCols = `id, name, cwd, transcript, pid, tmux_pane, status, last_event, last_seen,
   idle_since, tools_since_stop, empty_stops, wakes, last_wake, mode, host, boot, gone_since,
-  resume_tries, resume_at, created_at, machine, limited_until`
+  resume_tries, resume_at, created_at, machine, limited_until, judge_model`
 
 func scanSession(r pgx.Row) (*Session, error) {
 	var s Session
 	err := r.Scan(&s.ID, &s.Name, &s.Cwd, &s.Transcript, &s.PID, &s.Pane, &s.Status, &s.LastEvent,
 		&s.LastSeen, &s.IdleSince, &s.ToolsSinceStop, &s.EmptyStops, &s.Wakes, &s.LastWake,
 		&s.Mode, &s.Host, &s.Boot, &s.GoneSince, &s.ResumeTries, &s.ResumeAt, &s.CreatedAt,
-		&s.Machine, &s.LimitedUntil)
+		&s.Machine, &s.LimitedUntil, &s.JudgeModel)
 	if err != nil {
 		return nil, err
 	}

@@ -154,7 +154,7 @@ func (s *Server) decideIdle(ctx context.Context, sess *Session, g *Goal) {
 }
 
 func (s *Server) idleCheck(ctx context.Context, sess *Session, g *Goal) {
-	st, cfg := s.st, s.c()
+	st := s.st
 	// the session may have gone back to work, or been checked, while we were reading
 	same := func() bool {
 		cur, _ := st.Session(ctx, sess.ID)
@@ -184,7 +184,7 @@ func (s *Server) idleCheck(ctx context.Context, sess *Session, g *Goal) {
 		checkOut = out
 	}
 	idle := time.Since(*sess.IdleSince)
-	v, err := judge(ctx, cfg, g, judgeIn{Last: last, Earlier: s.earlierVerdicts(ctx, g), CheckOut: checkOut, Idle: idle})
+	v, err := judge(ctx, s.judgeCfg(sess), g, judgeIn{Last: last, Earlier: s.earlierVerdicts(ctx, g), CheckOut: checkOut, Idle: idle})
 	if err != nil {
 		log.Printf("judge %s (idle): %v", sess.Name, err)
 		st.Event(ctx, sess.ID, "judge_error", head(err.Error(), 300))

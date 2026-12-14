@@ -79,6 +79,21 @@ func judge(ctx context.Context, cfg Config, g *Goal, in judgeIn) (Verdict, error
 	return v, nil
 }
 
+// modelRe is what a model name may look like: an alias (haiku, sonnet, opus, fable) or a full id.
+var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$`)
+
+// judgeModels are the aliases offered in the dashboard. Any name `claude --model` takes works.
+var judgeModels = []string{"haiku", "sonnet", "opus", "fable"}
+
+// judgeCfg is the configuration to judge this session with: its own model when it has one.
+func (s *Server) judgeCfg(sess *Session) Config {
+	cfg := s.c()
+	if sess.JudgeModel != "" {
+		cfg.JudgeModel = sess.JudgeModel
+	}
+	return cfg
+}
+
 // judgeText is the prompt the judge reads.
 func judgeText(g *Goal, in judgeIn) string {
 	if in.Now.IsZero() {

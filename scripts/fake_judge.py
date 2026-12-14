@@ -7,7 +7,8 @@ prompt = sys.stdin.read()
 log = os.environ.get("AA_JUDGE_LOG")
 if log:
     with open(log, "a") as f:
-        f.write(prompt + "\n=====\n")
+        model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else "?"
+        f.write("MODEL " + model + "\n" + prompt + "\n=====\n")
 last = prompt.split("THE AGENT'S LAST MESSAGE", 1)[-1].split('"""')[1] if "THE AGENT'S LAST MESSAGE" in prompt else ""
 
 if "[[BOOM]]" in last:

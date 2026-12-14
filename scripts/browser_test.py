@@ -35,6 +35,10 @@ def click(scope, act):
     return "(() => { const el = document.querySelector('%s [data-act=\"%s\"]'); if (!el) return 'no %s button'; el.click(); return 'clicked'; })()" % (scope, act, act)
 CONFIRM = "(() => { const el = document.querySelector('.scrim:not([hidden]) [data-go]'); if (!el) return 'no dialog'; el.click(); return 'clicked'; })()"
 GOAL = "(() => [...document.querySelectorAll('.goal-acts button')].map((x) => x.textContent.trim()).join('|') + ' / ' + (document.querySelector('.card-head .pill') || {}).textContent)()"
+CARD = "(() => (document.querySelector('.card-head p') || {}).textContent || '')()"
+SELECTED = "(() => { const el = document.querySelector('select[data-jm]'); return el ? el.options[el.selectedIndex].textContent : 'no select'; })()"
+def pick(which, model):
+    return "(() => { const el = document.querySelector('select[data-jm=\"%s\"]'); if (!el) return 'no select'; const had = [...el.options].map((o) => o.textContent).join('|'); el.value = '%s'; el.dispatchEvent(new Event('change', { bubbles: true })); return had; })()" % (which, model)
 TOAST = "(() => (document.querySelector('.toast') || {}).textContent || 'no toast')()"
 
 def browse(page, *steps):
@@ -75,7 +79,17 @@ try:
     v, log = browse(session, click(".page-head .actions", "wake"), TOAST)
     ok("EXCEPTION" not in log and "terminal" in (v[1:2] or [""])[0], "a button that fails says why", (v, log))
 
+    fresh_goal()
+    v, log = browse(session, pick(SID, "sonnet"), CARD)
+    ok("EXCEPTION" not in log and v[:1] == ["Default (haiku)|haiku|sonnet|opus|fable"] and sql("select judge_model from sessions where id='%s'" % SID) == "sonnet", "choosing a model on the session page sets it for that session", (v, log))
+    ok("the sonnet model reads" in (v[1:2] or [""])[0], "…and the page says which model checks it", v)
+
     print("sessions page")
+    v, log = browse("index.html", pick("all", "opus"), TOAST)
+    envfile = open(os.path.join(WORK, "home", ".agent-agent", "env")).read()
+    ok("EXCEPTION" not in log and "AA_JUDGE_MODEL=opus" in envfile and sql("select judge_model from sessions where id='%s'" % SID) == "", "choosing a model on the Sessions page sets it for every session", (v, envfile, log))
+    v, log = browse(session, SELECTED)
+    ok(v[:1] == ["Default (opus)"], "the session then follows it", v)
     fresh_goal()
     v, log = browse("index.html", click(".gcell", "pause"), click(".gcell", "unpause"))
     ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed", "Pause and Resume in the goal cell work", (v, events(), log))

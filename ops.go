@@ -322,6 +322,53 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		return "You are now `" + name + "`.", nil
 
 	// ---- human-only (CLI, dashboard, menu bar) ----
+	case "judge_model": // which model checks goals, decides when to wake and writes the wake-ups
+		m := strings.TrimSpace(a["model"])
+		if m == "default" {
+			m = ""
+		}
+		if m != "" && !modelRe.MatchString(m) {
+			return "", fmt.Errorf("%q does not look like a model: use %s, or a full model id", m, strings.Join(judgeModels, ", "))
+		}
+		if a["session"] == "all" { // the default for every session, and nobody keeps a choice of their own
+			if m == "" {
+				return "", fmt.Errorf("name the model every session should be checked by")
+			}
+			if err := saveSettings(s.c().Home, map[string]string{"AA_JUDGE_MODEL": m}); err != nil {
+				return "", err
+			}
+			s.reload()
+			tag, err := st.db.Exec(ctx, `UPDATE sessions SET judge_model='' WHERE judge_model<>''`)
+			if err != nil {
+				return "", err
+			}
+			st.Event(ctx, "", "judge_model", "every session: "+m)
+			out := "Every session is now checked by " + m + "."
+			if n := tag.RowsAffected(); n > 0 {
+				out += fmt.Sprintf(" That includes the %d that had a model of their own.", n)
+			}
+			if got := s.c().JudgeModel; got != m {
+				out += " But AA_JUDGE_MODEL=" + got + " is set in the supervisor's environment and wins over the settings file."
+			}
+			return out, nil
+		}
+		if a["session"] == "" {
+			return "", fmt.Errorf("name a session, or all")
+		}
+		ss, err := st.Resolve(ctx, a["session"])
+		if err != nil {
+			return "", err
+		}
+		if err := st.Exec(ctx, `UPDATE sessions SET judge_model=$2 WHERE id=$1`, ss[0].ID, m); err != nil {
+			return "", err
+		}
+		if m == "" {
+			st.Event(ctx, ss[0].ID, "judge_model", "back to the default ("+s.c().JudgeModel+")")
+			return fmt.Sprintf("%s is checked by the default model again (%s).", ss[0].Name, s.c().JudgeModel), nil
+		}
+		st.Event(ctx, ss[0].ID, "judge_model", m)
+		return fmt.Sprintf("%s is now checked by %s.", ss[0].Name, m), nil
+
 	case "ping":
 		return "pong", nil
 
