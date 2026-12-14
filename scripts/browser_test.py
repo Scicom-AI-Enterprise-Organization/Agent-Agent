@@ -36,9 +36,13 @@ def click(scope, act):
 CONFIRM = "(() => { const el = document.querySelector('.scrim:not([hidden]) [data-go]'); if (!el) return 'no dialog'; el.click(); return 'clicked'; })()"
 GOAL = "(() => [...document.querySelectorAll('.goal-acts button')].map((x) => x.textContent.trim()).join('|') + ' / ' + (document.querySelector('.card-head .pill') || {}).textContent)()"
 CARD = "(() => (document.querySelector('.card-head p') || {}).textContent || '')()"
-SELECTED = "(() => { const el = document.querySelector('select[data-jm]'); return el ? el.options[el.selectedIndex].textContent : 'no select'; })()"
-def pick(which, model):
-    return "(() => { const el = document.querySelector('select[data-jm=\"%s\"]'); if (!el) return 'no select'; const had = [...el.options].map((o) => o.textContent).join('|'); el.value = '%s'; el.dispatchEvent(new Event('change', { bubbles: true })); return had; })()" % (which, model)
+SELECTED = "(() => { const el = document.querySelector('.dd.jm .dd-val'); return el ? el.textContent : 'no dropdown'; })()"
+NATIVE = "(() => document.querySelectorAll('select').length)()"
+def open_dd(which):
+    """Click the dropdown's button; returns its options when the themed menu is showing."""
+    return "(() => { const dd = document.querySelector('input[data-jm=\"%s\"]')?.closest('.dd'); if (!dd) return 'no dropdown'; dd.querySelector('.dd-btn').click(); const m = dd.querySelector('.dd-menu'); return m.hidden ? 'menu did not open' : [...m.querySelectorAll('[data-dd]')].map((o) => o.textContent.trim()).join('|'); })()" % which
+def choose(which, model):
+    return "(() => { const o = document.querySelector('input[data-jm=\"%s\"]')?.closest('.dd').querySelector('.dd-menu:not([hidden]) [data-dd=\"%s\"]'); if (!o) return 'no such option showing'; o.click(); return 'clicked'; })()" % (which, model)
 TOAST = "(() => (document.querySelector('.toast') || {}).textContent || 'no toast')()"
 
 def browse(page, *steps):
@@ -80,14 +84,16 @@ try:
     ok("EXCEPTION" not in log and "terminal" in (v[1:2] or [""])[0], "a button that fails says why", (v, log))
 
     fresh_goal()
-    v, log = browse(session, pick(SID, "sonnet"), CARD)
-    ok("EXCEPTION" not in log and v[:1] == ["Default (haiku)|haiku|sonnet|opus|fable"] and sql("select judge_model from sessions where id='%s'" % SID) == "sonnet", "choosing a model on the session page sets it for that session", (v, log))
-    ok("the sonnet model reads" in (v[1:2] or [""])[0], "…and the page says which model checks it", v)
+    v, log = browse(session, NATIVE, open_dd(SID), choose(SID, "sonnet"), CARD, SELECTED)
+    ok("EXCEPTION" not in log and v[:2] == [0, "Default (haiku)|haiku|sonnet|opus|fable"], "the model menu is the dashboard's own dropdown, not the browser's", (v, log))
+    ok(v[2:3] == ["clicked"] and sql("select judge_model from sessions where id='%s'" % SID) == "sonnet", "choosing a model on the session page sets it for that session", (v, log))
+    ok("the sonnet model reads" in (v[3:4] or [""])[0] and v[4:5] == ["sonnet"], "…and the page says which model checks it", v)
 
     print("sessions page")
-    v, log = browse("index.html", pick("all", "opus"), TOAST)
+    v, log = browse("index.html", NATIVE, open_dd("all"), choose("all", "opus"), TOAST)
     envfile = open(os.path.join(WORK, "home", ".agent-agent", "env")).read()
     ok("EXCEPTION" not in log and "AA_JUDGE_MODEL=opus" in envfile and sql("select judge_model from sessions where id='%s'" % SID) == "", "choosing a model on the Sessions page sets it for every session", (v, envfile, log))
+    ok(v[:2] == [0, "haiku|sonnet|opus|fable"], "…from the same kind of dropdown", v)
     v, log = browse(session, SELECTED)
     ok(v[:1] == ["Default (opus)"], "the session then follows it", v)
     fresh_goal()

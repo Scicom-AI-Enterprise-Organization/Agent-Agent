@@ -87,6 +87,50 @@
   };
   const HOST = { vscode: ["square-terminal", "VS Code"], terminal: ["terminal", "Terminal"], iterm: ["terminal", "iTerm"], tmux: ["layers", "tmux"] };
   const hostChip = (h) => (HOST[h] ? `<span class="chip">${icon(HOST[h][0])}${HOST[h][1]}</span>` : "");
+  // A dropdown in the theme, in place of the browser's own <select>: a button that shows the choice and a
+  // menu of options. The value lives in a hidden input, which fires "change" like a select does.
+  // options: [[value, label], …]; attrs go on the input (id="…", data-k="…").
+  function dropdown({ attrs = "", value = "", options = [], label = "", cls = "", width = "" }) {
+    const cur = options.find((o) => o[0] === value) || options[0] || ["", ""];
+    return `<span class="dd ${cls}"${width ? ` style="width:${width}"` : ""}><button type="button" class="select dd-btn" data-menu-toggle aria-haspopup="listbox" aria-expanded="false"${label ? ` aria-label="${esc(label)}"` : ""}><span class="dd-val">${esc(cur[1])}</span></button><div class="menu dd-menu" role="listbox" hidden>${options.map(([v, l]) => `<button type="button" role="option" data-dd="${esc(v)}" aria-selected="${v === cur[0]}">${icon("check", "sm")}<span>${esc(l)}</span></button>`).join("")}</div><input type="hidden" ${attrs} value="${esc(cur[0])}"></span>`;
+  }
+  // Open below the button (above when there is no room), in viewport coordinates so a dialog's scrolling body cannot clip it.
+  function placeDropdown(menu) {
+    const btn = menu.parentElement.querySelector(".dd-btn"); if (!btn) return;
+    btn.setAttribute("aria-expanded", String(!menu.hidden));
+    if (menu.hidden || window.matchMedia("(max-width: 720px)").matches) return; // a phone shows every menu as a sheet
+    const r = btn.getBoundingClientRect(), below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+    const want = Math.min(menu.scrollHeight + 2, 320), up = below < want && above > below;
+    Object.assign(menu.style, { position: "fixed", minWidth: Math.max(r.width, 150) + "px", maxHeight: Math.max(120, Math.min(320, up ? above : below)) + "px",
+      left: "", right: "", top: up ? "auto" : r.bottom + 4 + "px", bottom: up ? window.innerHeight - r.top + 4 + "px" : "auto" });
+    const w = menu.offsetWidth;
+    menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
+    (menu.querySelector('[aria-selected="true"]') || menu.querySelector("[data-dd]"))?.focus({ preventScroll: true });
+  }
+  function chooseDropdown(opt) {
+    const dd = opt.closest(".dd"), input = dd.querySelector("input"), was = input.value;
+    dd.querySelectorAll("[data-dd]").forEach((o) => o.setAttribute("aria-selected", String(o === opt)));
+    dd.querySelector(".dd-val").textContent = opt.textContent.trim();
+    input.value = opt.dataset.dd;
+    closeMenus(); dd.querySelector(".dd-btn").focus({ preventScroll: true });
+    if (input.value !== was) input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  document.addEventListener("keydown", (e) => {
+    const dd = e.target.closest && e.target.closest(".dd"); if (!dd) return;
+    const menu = dd.querySelector(".dd-menu"), opts = [...dd.querySelectorAll("[data-dd]")];
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (menu.hidden) return void dd.querySelector(".dd-btn").click();
+      const i = opts.indexOf(document.activeElement), n = e.key === "ArrowDown" ? i + 1 : i - 1;
+      opts[Math.max(0, Math.min(opts.length - 1, n))].focus();
+    } else if (e.key === "Escape" && !menu.hidden) { e.stopPropagation(); closeMenus(); dd.querySelector(".dd-btn").focus(); }
+    else if (e.key === "Tab" && !menu.hidden) closeMenus();
+  }, true);
+  // a menu placed in viewport coordinates would stay behind when the page scrolls under it
+  const shutDropdowns = () => { if ($$(".dd-menu").some((m) => !m.hidden)) closeMenus(); };
+  document.addEventListener("scroll", (e) => { if (!(e.target.closest && e.target.closest(".dd-menu"))) shutDropdowns(); }, true);
+  window.addEventListener("resize", shutDropdowns);
+
   // The model that checks a goal when a session stops, decides when to wake it and writes what it is told.
   const MODELS = ["haiku", "sonnet", "opus", "fable"];
   const defaultModel = (st) => (st.settings && st.settings.AA_JUDGE_MODEL) || "haiku";
@@ -95,12 +139,12 @@
   function modelSelect(st, s) {
     const def = defaultModel(st), cur = s ? s.judge_model || "" : def;
     const list = MODELS.includes(cur) || !cur ? MODELS : MODELS.concat(cur);
-    return `<select class="select jm" data-jm="${s ? esc(s.id) : "all"}" aria-label="${s ? "Model that checks this session" : "Model that checks every session"}">${s ? `<option value="" ${cur ? "" : "selected"}>Default (${esc(def)})</option>` : ""}${list.map((m) => `<option value="${esc(m)}" ${m === cur ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>`;
+    return dropdown({ attrs: `data-jm="${s ? esc(s.id) : "all"}"`, value: cur, cls: "jm", label: s ? "Model that checks this session" : "Model that checks every session",
+      options: (s ? [["", `Default (${def})`]] : []).concat(list.map((m) => [m, m])) });
   }
   document.addEventListener("change", (e) => {
-    const el = e.target.closest && e.target.closest("select[data-jm]"); if (!el) return;
+    const el = e.target.closest && e.target.closest("input[data-jm]"); if (!el) return;
     const id = el.dataset.jm, m = el.value, s = id === "all" ? null : STATE && STATE.sessions.find((x) => x.id === id);
-    el.blur(); // the page is not redrawn under a focused field
     run(null, "judge_model", { session: id, model: m || "default" }, s ? (m ? `${s.name} is now checked by ${m}` : `${s.name} is back on the default model`) : `Every session is now checked by ${m}`, "sparkles");
   });
 
@@ -324,8 +368,8 @@
     const L = live(st);
     const s = modal(`<div class="modal-head"><h2>Send a message</h2><p>It lands in the session's context: a working session reads it after its next tool call, an idle one is woken up to read it.</p></div>
       <div class="modal-body">
-        <div class="field"><label for="sd-to">To</label>
-          <select class="select" id="sd-to"><option value="all">All live sessions (${L.length})</option>${L.map((x) => `<option value="${esc(x.name)}"${x.name === to ? " selected" : ""}>${esc(x.name)} · ${esc((SESSION[x.status] || ["", x.status])[1])}</option>`).join("")}</select></div>
+        <div class="field"><span class="lbl">To</span>
+          ${dropdown({ attrs: 'id="sd-to"', value: to && L.some((x) => x.name === to) ? to : "all", label: "To", width: "100%", options: [["all", `All live sessions (${L.length})`]].concat(L.map((x) => [x.name, `${x.name} · ${(SESSION[x.status] || ["", x.status])[1]}`])) })}</div>
         <div class="field" style="margin-top:12px"><label for="sd-body">Message</label>
           <textarea class="input" id="sd-body" rows="5" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="Self-contained: the session reads this without your context."></textarea></div>
       </div>
@@ -470,9 +514,14 @@
     if (name === "cancel") return confirm({ title: `Drop ${s.name}'s goal?`, body: "The session stops being pushed to finish it. " + esc(g.text), action: "Drop goal", danger: true, onConfirm: () => run(null, "goal_cancel", { session: s.id, reason: "dropped from the dashboard" }, "Goal dropped", "x") });
   }
 
-  function closeMenus(except) { $$(".menu").forEach((m) => { if (m !== except) m.hidden = true; }); }
+  function closeMenus(except) {
+    $$(".menu").forEach((m) => { if (m !== except) m.hidden = true; });
+    $$(".dd-btn[aria-expanded=true]").forEach((b) => { if (!except || !b.parentElement.contains(except)) b.setAttribute("aria-expanded", "false"); });
+  }
 
   document.addEventListener("click", (e) => {
+    const opt = e.target.closest("[data-dd]");
+    if (opt) { e.preventDefault(); e.stopPropagation(); return void chooseDropdown(opt); }
     const a = e.target.closest("[data-act]");
     if (a) { e.preventDefault(); e.stopPropagation(); closeMenus(); return void act(a.dataset.act, a.dataset.id); }
     const t = e.target.closest("[data-copy], [data-menu-toggle], #theme-toggle, #menu-btn, [data-close]");
@@ -490,7 +539,7 @@
     if (t.hasAttribute("data-menu-toggle")) {
       e.preventDefault(); e.stopPropagation();
       const menu = t.parentElement.querySelector(".menu");
-      if (menu) { closeMenus(menu); menu.hidden = !menu.hidden; }
+      if (menu) { closeMenus(menu); menu.hidden = !menu.hidden; if (menu.classList.contains("dd-menu")) placeDropdown(menu); }
     }
   });
   document.addEventListener("mousedown", (e) => { if (e.target.classList?.contains("scrim")) close(e.target); });
@@ -529,7 +578,7 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

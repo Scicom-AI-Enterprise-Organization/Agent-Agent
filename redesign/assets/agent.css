@@ -226,5 +226,17 @@
 
 /* the model picker: who checks goals and writes wake-ups */
 .pick { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13px; white-space: nowrap; }
-.pick .select, .select.jm { width: auto; min-width: 104px; }
+.pick .dd { min-width: 104px; }
+
+/* a dropdown in the theme: the button looks like a field, the list is a menu */
+.dd { position: relative; display: inline-block; min-width: 0; vertical-align: middle; }
+.dd-btn { display: flex; align-items: center; width: 100%; cursor: pointer; text-align: left; color: var(--text); font-family: inherit; }
+.dd-btn[aria-expanded="true"] { border-color: var(--accent); box-shadow: var(--focus); }
+.dd-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-menu { min-width: 150px; overflow-y: auto; top: calc(100% + 4px); left: 0; }
+.dd-menu button { height: auto; min-height: 32px; padding-top: 5px; padding-bottom: 5px; white-space: nowrap; }
+.dd-menu button .icon { visibility: hidden; color: var(--accent); flex: none; }
+.dd-menu button[aria-selected="true"] { font-weight: 600; }
+.dd-menu button[aria-selected="true"] .icon { visibility: visible; }
+.dd-menu button:focus-visible { outline: none; box-shadow: none; border-radius: 6px; background: var(--surface-3); }
 .pick .hint { font-size: 12px; }

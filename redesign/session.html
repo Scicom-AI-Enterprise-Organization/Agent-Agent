@@ -158,7 +158,7 @@
           <button class="btn" data-act="send" data-id="${s.id}">${icon("send")}Send a message</button>
           ${alive ? `<button class="btn" data-act="wake" data-id="${s.id}" title="Type a continue prompt into its terminal now">${icon("zap")}Nudge now</button>` : `<button class="btn primary" data-act="resume" data-id="${s.id}">${icon("play")}Reopen</button>`}
           <div class="pop-anchor" style="position:relative"><button class="btn icon-only" data-menu-toggle aria-label="More">${icon("ellipsis")}</button>${sessionMenu(s)}</div>
-          <label class="pick" title="The model that checks this session's goal when it stops, decides when to wake it and writes what it is told. Default follows the choice on the Sessions page.">${icon("sparkles")}<span>Checked by</span>${UI.modelSelect(st, s)}</label>
+          <div class="pick" title="The model that checks this session's goal when it stops, decides when to wake it and writes what it is told. Default follows the choice on the Sessions page.">${icon("sparkles")}<span>Checked by</span>${UI.modelSelect(st, s)}</div>
         </div>
       </div>
       ${s.status === "waiting" ? `<div class="notice warn" style="margin-top:16px">${icon("hand")}<div><strong>Waiting at a permission prompt.</strong> The supervisor never answers these for you. Approve or deny it in the session's terminal.</div></div>` : ""}
