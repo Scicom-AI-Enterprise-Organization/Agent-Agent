@@ -53,7 +53,7 @@
 <script src="assets/shell.js"></script>
 <script>
 (function () {
-  const { $, $$, esc, icon, rel, home, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, live, needsYou, paused, canPause } = UI;
+  const { $, $$, esc, icon, rel, home, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, live, needsYou, paused, canPause } = UI;
   let filter = (location.hash || "").slice(1) || "live", q = "";
   const FILTERS = [
     ["live", "Live", "", (s) => s.status !== "dead" && s.status !== "ended"],
@@ -115,7 +115,7 @@
     $("#rows").innerHTML = rows.map((s) => `
       <tr data-href="session.html?id=${s.id}">
         <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><a class="t link-plain" href="session.html?id=${s.id}">${esc(s.name)}</a><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>
-        <td>${sessionPill(s)}<span class="when">${hostChip(s.host)}${machineChip(s)}</span></td>
+        <td>${sessionPill(s)}<span class="when">${agentChip(s)}${hostChip(s.host)}${machineChip(s)}</span></td>
         <td>${goalCell(s)}</td>
         <td class="r num">${s.unread ? `<span class="pill run no-dot" title="Delivered at its next tool call, or by waking it">${s.unread}</span>` : '<span class="muted">0</span>'}</td>
         <td><span title="${esc(s.last_seen)}">${rel(s.status === "idle" && s.idle_since ? s.idle_since : s.last_seen)}</span>${s.status === "idle" ? '<span class="s">idle since</span>' : ""}</td>

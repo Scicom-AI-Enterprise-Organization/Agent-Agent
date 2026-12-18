@@ -79,6 +79,7 @@ const schema2 = `
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS machine       text NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS limited_until timestamptz;   -- usage limit: leave alone until then
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS judge_model   text NOT NULL DEFAULT '';  -- its own model for checks and wake-ups; '' = the default
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS agent         text NOT NULL DEFAULT 'claude'; -- claude | codex
 ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_cmd text NOT NULL DEFAULT '';  -- exit 0 = the goal is done
 ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_ok  boolean;
 ALTER TABLE goals    ADD COLUMN IF NOT EXISTS check_out text NOT NULL DEFAULT '';
@@ -193,6 +194,7 @@ type Session struct {
 	Machine                   string
 	LimitedUntil              *time.Time
 	JudgeModel                string // its own model for checks and wake-ups; empty = Config.JudgeModel
+	Agent                     string // claude (Claude Code) or codex (Codex CLI)
 }
 
 type Goal struct {
@@ -222,14 +224,14 @@ type Message struct {
 
 const sessionCols = `id, name, cwd, transcript, pid, tmux_pane, status, last_event, last_seen,
   idle_since, tools_since_stop, empty_stops, wakes, last_wake, mode, host, boot, gone_since,
-  resume_tries, resume_at, created_at, machine, limited_until, judge_model`
+  resume_tries, resume_at, created_at, machine, limited_until, judge_model, agent`
 
 func scanSession(r pgx.Row) (*Session, error) {
 	var s Session
 	err := r.Scan(&s.ID, &s.Name, &s.Cwd, &s.Transcript, &s.PID, &s.Pane, &s.Status, &s.LastEvent,
 		&s.LastSeen, &s.IdleSince, &s.ToolsSinceStop, &s.EmptyStops, &s.Wakes, &s.LastWake,
 		&s.Mode, &s.Host, &s.Boot, &s.GoneSince, &s.ResumeTries, &s.ResumeAt, &s.CreatedAt,
-		&s.Machine, &s.LimitedUntil, &s.JudgeModel)
+		&s.Machine, &s.LimitedUntil, &s.JudgeModel, &s.Agent)
 	if err != nil {
 		return nil, err
 	}
@@ -349,6 +351,7 @@ func (st *Store) uniqueName(ctx context.Context, cwd string) string {
 type touch struct {
 	ID, Cwd, Transcript, Pane, Event string
 	Mode, Host                       string
+	Agent                            string // claude (default) or codex
 	PID                              int
 	Boot                             int64
 }
@@ -363,10 +366,10 @@ func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
 	if old == nil {
 		name := st.uniqueName(ctx, t.Cwd)
 		s, err := scanSession(st.db.QueryRow(ctx, `INSERT INTO sessions
-			(id, name, cwd, transcript, pid, tmux_pane, last_event, status, idle_since, mode, host, boot, machine)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,'idle',now(),$8,$9,$10,$11)
+			(id, name, cwd, transcript, pid, tmux_pane, last_event, status, idle_since, mode, host, boot, machine, agent)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,'idle',now(),$8,$9,$10,$11,COALESCE(NULLIF($12::text,''),'claude'))
 			ON CONFLICT (id) DO UPDATE SET last_seen=now()
-			RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot, st.Machine))
+			RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot, st.Machine, t.Agent))
 		return s, false, err
 	}
 	revived := old.Status == "ended" || old.Status == "dead"
@@ -392,8 +395,9 @@ func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
 		boot=CASE WHEN $10::bigint > 0 THEN $10::bigint ELSE boot END,
 		gone_since=NULL,
 		machine=$11,
+		agent=COALESCE(NULLIF($12::text,''), agent),
 		status=CASE WHEN status IN ('ended','dead','restoring') THEN 'idle' ELSE status END
-		WHERE id=$1 RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot, st.Machine))
+		WHERE id=$1 RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot, st.Machine, t.Agent))
 	return s, revived, err
 }
 

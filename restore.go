@@ -46,9 +46,10 @@ func bootTime() int64 {
 
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// sessionRunning: is some claude process already running this session id?
+// sessionRunning: is some process already running this session id (`claude --resume <id>`,
+// `codex resume <id>`)?
 func sessionRunning(id string) bool {
-	return exec.Command("pgrep", "-f", "--", "--resume "+id).Run() == nil
+	return exec.Command("pgrep", "-f", "--", "resume[ =]"+id).Run() == nil
 }
 
 func apiUp() bool {
@@ -67,7 +68,14 @@ func (s *Server) lifecycle(ctx context.Context, list []*Session) []*Session {
 	st, cfg, now, boot := s.st, s.c(), time.Now(), bootTime()
 	var alive, restore []*Session
 	for _, sess := range list {
-		if sess.PID > 0 && claudeAlive(sess.PID) {
+		if sess.Agent == "codex" && sess.LastEvent != "SessionEnd" && !agentAlive(sess) && sess.Boot == boot {
+			// its terminal was not found when it reported in, or was replaced: look again
+			if pid := s.codexTerminal(ctx, sess.ID, sess.Cwd); pid > 0 {
+				_ = st.Exec(ctx, `UPDATE sessions SET pid=$2, host=COALESCE(NULLIF($3,''), host) WHERE id=$1`, sess.ID, pid, hostApp(pid))
+				sess.PID = pid
+			}
+		}
+		if sess.PID > 0 && agentAlive(sess) {
 			if sess.Boot != boot || sess.GoneSince != nil || sess.Status == "restoring" {
 				expr := "status"
 				if sess.Status == "restoring" {
@@ -144,16 +152,21 @@ func (s *Server) restoreAll(ctx context.Context, list []*Session) {
 // reopen starts `claude --resume` for a session in the configured place (VS Code or Terminal).
 func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why string) error {
 	cfg := s.c()
-	if sessionRunning(sess.ID) || (sess.PID > 0 && claudeAlive(sess.PID)) {
+	if sessionRunning(sess.ID) || (sess.PID > 0 && agentAlive(sess)) {
 		return fmt.Errorf("already running")
 	}
 	self, err := os.Executable()
 	if err != nil {
 		self = "agent-agent"
 	}
-	args := []string{"--resume", sess.ID}
-	switch sess.Mode {
-	case "acceptEdits", "auto", "bypassPermissions", "dontAsk", "plan":
+	prog, args := "claude", []string{"--resume", sess.ID}
+	switch {
+	case sess.Agent == "codex":
+		prog, args = "codex", []string{"resume", sess.ID}
+		if sess.Mode == "bypassPermissions" {
+			args = append(args, codexYolo)
+		}
+	case sess.Mode == "acceptEdits", sess.Mode == "auto", sess.Mode == "bypassPermissions", sess.Mode == "dontAsk", sess.Mode == "plan":
 		args = append(args, "--permission-mode", sess.Mode)
 	}
 	if wasBusy {
@@ -170,7 +183,7 @@ func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why st
 	fmt.Fprintf(&b, "rm -f %s\n", shq(launcher))
 	// last check at launch time: never open a second copy of a running session
 	fmt.Fprintf(&b, "if %s live %s; then echo 'session %s is already running, not reopening'; exit 0; fi\n", shq(self), shq(sess.ID), sess.ID)
-	b.WriteString("exec claude")
+	b.WriteString("exec " + prog)
 	for _, a := range args {
 		b.WriteString(" " + shq(a))
 	}
@@ -192,7 +205,7 @@ func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why st
 			return err
 		}
 		job, _ := json.Marshal(map[string]any{"sid": sess.ID, "cwd": sess.Cwd, "launcher": launcher,
-			"busy": wasBusy, "name": "claude: " + filepath.Base(sess.Cwd)})
+			"busy": wasBusy, "name": prog + ": " + filepath.Base(sess.Cwd)})
 		tmp := filepath.Join(dir, "."+sess.ID+".tmp")
 		if err := os.WriteFile(tmp, job, 0o644); err != nil {
 			return err
@@ -324,6 +337,9 @@ type lastEntry struct {
 
 // lastTurn returns the newest user/assistant entry of a transcript.
 func lastTurn(path string) (lastEntry, bool) {
+	if isCodexRollout(path) {
+		return codexLastTurn(path)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return lastEntry{}, false
@@ -346,7 +362,7 @@ func lastTurn(path string) (lastEntry, bool) {
 	return last, found
 }
 
-var netErrRe = regexp.MustCompile(`(?i)reach the API|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|socket|network|connection|timed out|fetch failed|overloaded|internal server`)
+var netErrRe = regexp.MustCompile(`(?i)reach the API|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|socket|network|connection|timed out|fetch failed|overloaded|internal server|disconnected|error sending request`)
 
 // retryable: network / transient failures only. Auth, billing, rate limits and bad requests
 // are not worth typing "update" at.

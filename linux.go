@@ -188,6 +188,7 @@ func installLinux(cfg Config, args []string) error {
 	} else {
 		step("MCP tools registered (user scope)")
 	}
+	installCodex(bin, step)
 
 	path := strings.Join([]string{filepath.Join(home, ".local", "bin"), "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}, ":")
 	unitDir := filepath.Join(home, ".config", "systemd", "user")
@@ -230,6 +231,7 @@ func uninstallLinux(cfg Config) error {
 		fmt.Println("hooks:", err)
 	}
 	_ = exec.Command(claudeBin(), "mcp", "remove", "--scope", "user", "agent-agent").Run()
+	uninstallCodex(filepath.Join(cfg.Home, "bin", "agent-agent"))
 	_ = os.Remove(filepath.Join(home, ".local", "bin", "agent-agent"))
 	fmt.Printf("Removed the service, hooks and MCP server. Kept %s and the database.\n", cfg.Home)
 	return nil

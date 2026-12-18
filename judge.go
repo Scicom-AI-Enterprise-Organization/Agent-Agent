@@ -182,6 +182,9 @@ func claudeBin() string {
 
 // lastAssistantText reads the end of a transcript JSONL and returns the newest assistant text.
 func lastAssistantText(path string) string {
+	if isCodexRollout(path) {
+		return codexLastAssistant(path)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return ""

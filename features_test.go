@@ -330,3 +330,71 @@ func TestImportCSROnlyNewSessions(t *testing.T) {
 	}
 	_ = st.Exec(ctx, `DELETE FROM sessions WHERE id IN ($1,$2)`, dead, fresh)
 }
+
+func TestCodexRollout(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollout-2026-12-18T10-00-00-01a2.jsonl")
+	lines := []string{
+		`{"type":"session_meta","payload":{"id":"01a2","cwd":"/x"}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"You are Codex"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n<cwd>/x</cwd>"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"make the eval script faster"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"It runs in 40 s now."}]}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"It runs in 40 s now."}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,"error":{"message":"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at 10:40 PM.","codex_error_info":"usage_limit_exceeded"}}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := readHistory(path, "update")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Prompts) != 1 || h.Prompts[0] != "make the eval script faster" || h.Last != "It runs in 40 s now." {
+		t.Fatalf("history: %+v", h)
+	}
+	if got := lastAssistantText(path); got != "It runs in 40 s now." {
+		t.Fatalf("last assistant: %q", got)
+	}
+	last, ok := lastTurn(path)
+	if !ok || !last.IsAPIErr || !limited(last) || retryable(last) {
+		t.Fatalf("a usage limit should read as one, and not be retried: %+v", last)
+	}
+	now := time.Date(2026, 12, 18, 19, 0, 0, 0, time.Local)
+	if r := resetTime(string(last.Message.Content), now); r.Hour() != 22 || r.Minute() != 40 {
+		t.Fatalf("reset: %v", r)
+	}
+	// a network failure is retried
+	_ = os.WriteFile(path, []byte(`{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"stream disconnected before completion: error sending request","codex_error_info":"stream_disconnected"}}}`+"\n"), 0o600)
+	if last, _ := lastTurn(path); !last.IsAPIErr || limited(last) || !retryable(last) {
+		t.Fatalf("network error: %+v", last)
+	}
+}
+
+func TestCodexHooksFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	_ = os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/bin/mine"}]}]}}`), 0o600)
+	if _, err := editHooksFor(path, "/x/bin/agent-agent", true, codexHookEvents, " --agent codex"); err != nil {
+		t.Fatal(err)
+	}
+	var root struct {
+		Hooks map[string][]struct {
+			Hooks []map[string]any `json:"hooks"`
+		} `json:"hooks"`
+	}
+	b, _ := os.ReadFile(path)
+	if err := json.Unmarshal(b, &root); err != nil {
+		t.Fatal(err)
+	}
+	if len(root.Hooks) != len(codexHookEvents) || len(root.Hooks["Stop"]) != 2 || root.Hooks["PermissionRequest"][0].Hooks[0]["command"] != "/x/bin/agent-agent hook --agent codex" {
+		t.Fatalf("hooks.json: %s", b)
+	}
+	if _, err := editHooksFor(path, "/x/bin/agent-agent", false, codexHookEvents, " --agent codex"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(path)
+	if strings.Contains(string(b), "agent-agent") || !strings.Contains(string(b), "/usr/bin/mine") {
+		t.Fatalf("removing ours should keep the rest: %s", b)
+	}
+}

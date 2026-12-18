@@ -90,6 +90,14 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
           <pre>./agent-agent install --dsn 'postgres://USER:PASSWORD@HOST:5434/agent_agent'</pre>
           <p>On Linux, run <code>claude</code> inside tmux: that is how its sessions are typed into and reopened.</p>
         </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="code"></i>Codex sessions</h2></div></div><div class="card-body guide">
+          <p>When the Codex CLI is installed, the installer gives it the same hooks and tools. Codex sessions get goals, messages, the board and wake-ups like Claude Code sessions, and are marked <b>Codex</b> on the Sessions page.</p>
+          <p>Codex asks once, the next time a Codex session starts, whether to trust the new hooks: answer yes. Sessions already open have to be restarted to report in.</p>
+          <p>A Codex session is woken by typing into its terminal. If its terminal cannot be found (two Codex sessions in one folder, or one with no terminal), it is woken with <span class="mono">codex queue --resume</span> instead.</p>
+        </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="user"></i>Claude accounts</h2></div></div><div class="card-body guide">
+          <p>With <a href="https://github.com/realiti4/claude-swap">claude-swap</a> installed (<span class="mono">cswap</span>), the account in use and its usage show at the top right. Its menu lists every account with its 5-hour and 7-day usage, and switches to one when you press <b>Switch</b>. The supervisor never switches accounts by itself.</p>
+        </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="shield-check"></i>What it will not do</h2></div></div><div class="card-body guide">
           <ul>
             <li>It never answers a permission prompt for you.</li>

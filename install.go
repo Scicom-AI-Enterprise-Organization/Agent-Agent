@@ -164,6 +164,9 @@ func runInstall(cfg Config, args []string) error {
 		step("MCP tools registered (user scope)")
 	}
 
+	// 6b. Codex, when it is installed: the same hooks and tools
+	installCodex(bin, step)
+
 	// 7. the daemon, kept alive by launchd
 	prog := []string{bin, "serve"}
 	if *caffeinate {
@@ -229,6 +232,7 @@ func runUninstall(cfg Config) error {
 		fmt.Println("hooks:", err)
 	}
 	_ = exec.Command(claudeBin(), "mcp", "remove", "--scope", "user", "agent-agent").Run()
+	uninstallCodex(filepath.Join(cfg.Home, "bin", "agent-agent"))
 	if code := vscodeCLI(); code != "" {
 		_ = exec.Command(code, "--uninstall-extension", "scicom.agent-agent").Run()
 	}
@@ -364,6 +368,12 @@ func importCSR(ctx context.Context, st *Store, dir string) int {
 
 // editHooks adds (or removes) our hook command on every event, and drops csr's.
 func editHooks(path, bin string, add bool) (bool, error) {
+	return editHooksFor(path, bin, add, hookEvents, "")
+}
+
+// editHooksFor edits a Claude Code style hooks file: Claude's settings.json, or Codex's hooks.json
+// (the same layout). args follows `hook` in our command, e.g. " --agent codex".
+func editHooksFor(path, bin string, add bool, events []string, args string) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		raw = []byte("{}")
@@ -410,11 +420,11 @@ func editHooks(path, bin string, add bool) (bool, error) {
 		}
 	}
 	if add {
-		cmd := shq(bin) + " hook"
+		cmd := shq(bin) + " hook" + args
 		if !strings.ContainsAny(bin, " '\"") {
-			cmd = bin + " hook"
+			cmd = bin + " hook" + args
 		}
-		for _, ev := range hookEvents {
+		for _, ev := range events {
 			h := map[string]any{"type": "command", "command": cmd}
 			if ev == "Stop" {
 				h["timeout"] = 300 // a check command, then the judge

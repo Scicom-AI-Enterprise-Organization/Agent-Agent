@@ -15,7 +15,9 @@ import (
 // opReq is one call from the MCP server (inside a session) or the CLI (the human).
 type opReq struct {
 	Op      string            `json:"op"`
-	PID     int               `json:"pid"`     // claude pid of the calling session (MCP)
+	PID     int               `json:"pid"`     // claude (or codex) pid of the calling session (MCP)
+	Agent   string            `json:"agent"`   // "codex" for a Codex session
+	Cwd     string            `json:"cwd"`     // Codex: the session's folder, when pid is unknown
 	Session string            `json:"session"` // explicit session id (optional)
 	Args    map[string]string `json:"args"`
 }
@@ -53,6 +55,16 @@ func (s *Server) caller(ctx context.Context, req opReq) (*Session, error) {
 		}
 		if sess != nil {
 			return sess, nil
+		}
+	}
+	if req.Agent == "codex" && req.Cwd != "" {
+		// the shared Codex server runs every session's MCP server: tell them apart by folder
+		if list, err := s.st.SessionsMine(ctx); err == nil {
+			for _, o := range list { // newest first
+				if o.Agent == "codex" && sameDir(o.Cwd, req.Cwd) {
+					return o, nil
+				}
+			}
 		}
 	}
 	return nil, fmt.Errorf("agent-agent doesn't know this session yet (its hooks haven't reported in). " +
@@ -388,7 +400,7 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if ss[0].PID > 0 && claudeAlive(ss[0].PID) && ss[0].Status != "restoring" {
+		if ss[0].PID > 0 && agentAlive(ss[0]) && ss[0].Status != "restoring" {
 			return "running", nil
 		}
 		return "", fmt.Errorf("not running")

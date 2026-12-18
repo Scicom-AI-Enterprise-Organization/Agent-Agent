@@ -59,7 +59,7 @@ func main() {
 	case "serve":
 		err = runServe(cfg)
 	case "hook":
-		runHook(cfg) // never fails: hooks must not break Claude
+		runHook(cfg, args) // never fails: hooks must not break the agent
 		return
 	case "mcp":
 		err = runMCP(cfg)

@@ -34,9 +34,10 @@ func post(cfg Config, path string, body any, timeout time.Duration, out any) err
 
 // ---------------- hook ----------------
 
-// runHook forwards a Claude Code hook event to the daemon and prints its answer.
-// It fails open: if the daemon is down, Claude carries on as if agent-agent wasn't there.
-func runHook(cfg Config) {
+// runHook forwards a Claude Code (or, with --agent codex, a Codex) hook event to the daemon and
+// prints its answer. It fails open: if the daemon is down, the agent carries on as if agent-agent
+// wasn't there.
+func runHook(cfg Config, args []string) {
 	raw, _ := io.ReadAll(os.Stdin)
 	if os.Getenv("AA_DISABLE") != "" || len(raw) == 0 {
 		return
@@ -49,10 +50,17 @@ func runHook(cfg Config) {
 	if probe.Event == "Stop" {
 		timeout = 290 * time.Second // a check command, then the judge
 	}
-	pid := claudeAncestor(os.Getppid())
-	req := hookReq{Input: raw, PID: pid, Pane: os.Getenv("TMUX_PANE")}
-	if probe.Event == "SessionStart" && pid > 0 {
-		req.Host = hostApp(pid) // once per session is enough
+	var req hookReq
+	if len(args) >= 2 && args[0] == "--agent" && args[1] == "codex" {
+		// pid 0 when the shared Codex server runs the hook: the daemon finds the terminal by folder
+		pid, _ := agentAncestor(os.Getppid())
+		req = hookReq{Input: raw, PID: pid, Pane: os.Getenv("TMUX_PANE"), Agent: "codex"}
+	} else {
+		pid := claudeAncestor(os.Getppid())
+		req = hookReq{Input: raw, PID: pid, Pane: os.Getenv("TMUX_PANE")}
+	}
+	if probe.Event == "SessionStart" && req.PID > 0 {
+		req.Host = hostApp(req.PID) // once per session is enough
 	}
 	var out map[string]any
 	if err := post(cfg, "/hook", req, timeout, &out); err != nil || len(out) == 0 {
@@ -246,7 +254,7 @@ func isMCPTool(name string) bool {
 var mcpTools = []tool{
 	{"whoami", "Show this session's agent-agent name, its active goal with progress notes, and unread message count.",
 		schemaOf(nil, nil)},
-	{"sessions", "List the Claude Code sessions agent-agent knows about: name, status (busy/idle/waiting), goal, folder. Use the names with send.",
+	{"sessions", "List the Claude Code and Codex sessions agent-agent knows about: name, status (busy/idle/waiting), goal, folder. Use the names with send.",
 		schemaOf(nil, map[string]string{"all": "\"true\" to include ended sessions"})},
 	{"send", "Send a message to another Claude Code session (by name from `sessions`, or \"all\" to broadcast). agent-agent delivers it into that session's context; if it's idle it is woken up. Use it to hand off work, share findings, ask another session a question, or report back.",
 		schemaOf([]string{"to", "message"}, map[string]string{"to": "recipient session name, id prefix, or \"all\"", "message": "the message: make it self-contained"})},
@@ -284,7 +292,11 @@ type rpcMsg struct {
 }
 
 func runMCP(cfg Config) error {
-	pid := claudeAncestor(os.Getppid())
+	pid, agent := agentAncestor(os.Getppid())
+	cwd := ""
+	if agent == "codex" {
+		cwd, _ = os.Getwd() // the shared Codex server starts us in the session's folder
+	}
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 1<<20), 32<<20)
 	enc := json.NewEncoder(os.Stdout)
@@ -342,7 +354,7 @@ func runMCP(cfg Config) error {
 			err := error(nil)
 			if !isMCPTool(p.Name) {
 				resp = opResp{OK: false, Text: "agent-agent has no tool " + p.Name}
-			} else if err = post(cfg, "/op", opReq{Op: p.Name, PID: pid, Args: args}, 30*time.Second, &resp); err != nil {
+			} else if err = post(cfg, "/op", opReq{Op: p.Name, PID: pid, Agent: agent, Cwd: cwd, Args: args}, 30*time.Second, &resp); err != nil {
 				resp = opResp{OK: false, Text: "agent-agent daemon unreachable: " + err.Error()}
 			}
 			reply(m.ID, map[string]any{

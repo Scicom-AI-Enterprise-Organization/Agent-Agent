@@ -30,7 +30,7 @@
 <script src="assets/charts.js"></script>
 <script>
 (function () {
-  const { $, esc, icon, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, latestLine, sessionMenu, resumeCmd, EVENT } = UI;
+  const { $, esc, icon, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, latestLine, sessionMenu, resumeCmd, EVENT } = UI;
   const want = new URLSearchParams(location.search).get("id");
 
   // The plot and the event list live in nodes of their own, put back after every redraw of
@@ -151,7 +151,7 @@
           <span class="glyph lg ${s.status}">${icon("bot")}</span>
           <div>
             <div class="page-title"><h1>${esc(s.name)}</h1>${sessionPill(s)}${s.unread ? `<span class="pill run no-dot">${s.unread} unread</span>` : ""}</div>
-            <div class="facts"><span class="mono" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span>${s.host ? `<span>${hostChip(s.host)}${machineChip(s)}</span>` : ""}<span>${s.status === "idle" && s.idle_since ? `idle since <b>${rel(s.idle_since)}</b>` : `last activity <b>${rel(s.last_seen)}</b>`}</span></div>
+            <div class="facts"><span class="mono" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span>${s.host || s.agent === "codex" ? `<span>${agentChip(s)}${hostChip(s.host)}${machineChip(s)}</span>` : ""}<span>${s.status === "idle" && s.idle_since ? `idle since <b>${rel(s.idle_since)}</b>` : `last activity <b>${rel(s.last_seen)}</b>`}</span></div>
           </div>
         </div>
         <div class="actions row">

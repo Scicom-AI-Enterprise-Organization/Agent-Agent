@@ -38,6 +38,9 @@ var noisePrompts = map[string]bool{"continue": true, "update": true, "update pro
 // readHistory scans a transcript once. Transcripts run to tens of MB, mostly tool output and
 // request logs, so lines are only decoded when they can be a user prompt or a title.
 func readHistory(path, resumeText string) (history, error) {
+	if isCodexRollout(path) {
+		return codexHistory(path, resumeText)
+	}
 	var h history
 	f, err := os.Open(path)
 	if err != nil {

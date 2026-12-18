@@ -15,7 +15,7 @@ import (
 var (
 	limitRe = regexp.MustCompile(`(?i)usage limit|rate limit|limit reached|hit your limit|reached your limit|out of (extra )?usage|quota exceeded`)
 	// "resets 3pm", "resets at 3:30 PM", "reset at 15:00"
-	resetRe   = regexp.MustCompile(`(?i)resets?\s*(?:at|by)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b`)
+	resetRe   = regexp.MustCompile(`(?i)(?:resets?|try again)\s*(?:at|by)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b`)
 	reset24Re = regexp.MustCompile(`(?i)resets?\s*(?:at|by)?\s*(\d{1,2}):(\d{2})\b`)
 	resetInRe = regexp.MustCompile(`(?i)(?:resets?|try again|retry)\s*(?:in|after)\s*(\d+)\s*(second|minute|hour|sec|min|hr|s|m|h)`)
 )

@@ -1,0 +1,404 @@
+package main
+
+// Codex CLI sessions. Codex reads Claude Code style hooks (same events, same JSON in and out), so
+// they go through the same /hook handler. What differs:
+//   - Interactive Codex runs its threads in one shared background server (`codex app-server`).
+//     Hooks and MCP servers are started by that server, not under the terminal, so the terminal
+//     (the `codex` TUI process) is found by the session's folder.
+//   - Transcripts are Codex rollouts (~/.codex/sessions/…/rollout-*.jsonl), read here.
+//   - Reopening is `codex resume <id>`; a session with no terminal found is woken with
+//     `codex queue --thread <id> --message … --resume`.
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The Codex hook events we listen to. PermissionRequest stands in for Claude's Notification.
+var codexHookEvents = []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "PermissionRequest", "Stop", "SessionEnd"}
+
+const codexYolo = "--dangerously-bypass-approvals-and-sandbox"
+
+func codexBin() string {
+	if p, err := exec.LookPath("codex"); err == nil {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	for _, p := range []string{home + "/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex"} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func codexHome() string {
+	if h := os.Getenv("CODEX_HOME"); h != "" {
+		return h
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".codex")
+}
+
+// codexKind tells the codex processes apart: the interactive TUI (a session's terminal), the
+// shared background server, and the rest (exec runs, MCP, sandbox helpers).
+func codexKind(pid int, p procInfo) string {
+	if filepath.Base(p.Comm) != "codex" {
+		if b := filepath.Base(p.Comm); b != "node" || !strings.Contains(psArgs(pid), "codex") {
+			return ""
+		}
+	}
+	a := " " + psArgs(pid) + " "
+	switch {
+	case strings.Contains(a, " app-server"), strings.Contains(a, "code-mode-host"):
+		return "server"
+	case strings.Contains(a, " exec "), strings.Contains(a, " e "), strings.Contains(a, " mcp"), strings.Contains(a, " queue "),
+		strings.Contains(a, " sandbox "), strings.Contains(a, " review "), strings.Contains(a, " login"):
+		return "other"
+	}
+	return "tui"
+}
+
+// agentAncestor walks up from pid to the agent that runs it: a claude process, a codex TUI or
+// exec run (its pid), or the shared codex server (pid 0: the session is found by its folder).
+func agentAncestor(pid int) (int, string) {
+	for i := 0; pid > 1 && i < 12; i++ {
+		p, ok := psInfo(pid)
+		if !ok {
+			return 0, ""
+		}
+		if isClaudeProc(pid, p) {
+			return pid, "claude"
+		}
+		switch codexKind(pid, p) {
+		case "server":
+			return 0, "codex"
+		case "tui", "other":
+			return pid, "codex"
+		}
+		pid = p.PPID
+	}
+	return 0, ""
+}
+
+// codexAlive: the pid exists and is still a codex terminal or exec run (guards against pid reuse).
+func codexAlive(pid int) bool {
+	if pid <= 1 {
+		return false
+	}
+	p, ok := psInfo(pid)
+	if !ok {
+		return false
+	}
+	k := codexKind(pid, p)
+	return k == "tui" || k == "other"
+}
+
+// agentAlive: the session's own process is still running.
+func agentAlive(s *Session) bool {
+	if s.Agent == "codex" {
+		return codexAlive(s.PID)
+	}
+	return claudeAlive(s.PID)
+}
+
+func sameDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		a = ra
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// codexTUIs lists the running codex terminals in a folder, newest first.
+func codexTUIs(cwd string) []int {
+	out, err := exec.Command("pgrep", "-x", "codex").Output()
+	if err != nil {
+		return nil
+	}
+	type tui struct {
+		pid   int
+		start time.Time
+	}
+	var list []tui
+	for _, f := range strings.Fields(string(out)) {
+		pid, _ := strconv.Atoi(f)
+		p, ok := psInfo(pid)
+		if !ok || codexKind(pid, p) != "tui" || !sameDir(procCwd(pid), cwd) {
+			continue
+		}
+		list = append(list, tui{pid, procStart(pid)})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].start.After(list[j].start) })
+	pids := make([]int, len(list))
+	for i, t := range list {
+		pids[i] = t.pid
+	}
+	return pids
+}
+
+// codexTerminal finds the terminal of a Codex session reported by the shared server: a codex
+// TUI in the session's folder that no other live session has. Newest first, since a session
+// reports in as soon as its terminal starts.
+func (s *Server) codexTerminal(ctx context.Context, id, cwd string) int {
+	taken := map[int]bool{}
+	if list, err := s.st.SessionsMine(ctx); err == nil {
+		for _, o := range list {
+			if o.ID != id && o.Agent == "codex" && o.PID > 0 {
+				taken[o.PID] = true
+			}
+		}
+	}
+	for _, pid := range codexTUIs(cwd) {
+		if !taken[pid] {
+			return pid
+		}
+	}
+	return 0
+}
+
+// codexMode reads the approval mode a codex terminal was started with.
+func codexMode(pid int) string {
+	a := " " + psArgs(pid) + " "
+	if strings.Contains(a, " --yolo ") || strings.Contains(a, " "+codexYolo+" ") {
+		return "bypassPermissions"
+	}
+	return ""
+}
+
+// codexQueue wakes a session that has no terminal we can type into: Codex queues the message
+// on the thread and resumes it on the shared server.
+func codexQueue(s *Session, text string) error {
+	bin := codexBin()
+	if bin == "" {
+		return errors.New("codex is not installed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "queue", "--thread", s.ID, "--message", text, "--resume")
+	cmd.Dir = s.Cwd
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("codex queue: %v %s", err, head(strings.TrimSpace(string(out)), 200))
+	}
+	return nil
+}
+
+// ---- rollouts ----
+
+func isCodexRollout(path string) bool {
+	return strings.HasPrefix(filepath.Base(path), "rollout-") || strings.Contains(path, "/.codex/sessions/")
+}
+
+type rolloutLine struct {
+	Type    string `json:"type"`
+	Payload struct {
+		Type    string `json:"type"`
+		Role    string `json:"role"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		Message          string `json:"message"`
+		LastAgentMessage string `json:"last_agent_message"`
+		Error            *struct {
+			Message string `json:"message"`
+			Info    string `json:"codex_error_info"`
+		} `json:"error"`
+	} `json:"payload"`
+}
+
+func (l rolloutLine) text() string {
+	var b strings.Builder
+	for _, c := range l.Payload.Content {
+		if c.Type == "input_text" || c.Type == "output_text" || c.Type == "text" {
+			b.WriteString(c.Text)
+			b.WriteString("\n")
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// codexHistory is readHistory for a rollout: what the person typed, and the agent's last message.
+func codexHistory(path, resumeText string) (history, error) {
+	var h history
+	f, err := os.Open(path)
+	if err != nil {
+		return h, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 256<<20)
+	user, compacted := []byte(`"role":"user"`), []byte(`"type":"compacted"`)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if !containsBytes(line, user) && !containsBytes(line, compacted) {
+			continue
+		}
+		var l rolloutLine
+		if json.Unmarshal(line, &l) != nil {
+			continue
+		}
+		if l.Type == "compacted" {
+			// earlier prompts were folded into the compaction: keep its summary when it has one
+			if m := strings.TrimSpace(l.Payload.Message); m != "" {
+				h.Summary = m
+			}
+			continue
+		}
+		if l.Type != "response_item" || l.Payload.Type != "message" || l.Payload.Role != "user" {
+			continue
+		}
+		t := l.text()
+		if !humanPrompt(t, resumeText) {
+			continue // <environment_context>, AGENTS.md and the like start with "<"
+		}
+		h.Total++
+		h.Prompts = append(h.Prompts, t)
+	}
+	if err := sc.Err(); err != nil {
+		return h, err
+	}
+	h.Last = codexLastAssistant(path)
+	return h, nil
+}
+
+func containsBytes(b, sub []byte) bool { return strings.Contains(string(b), string(sub)) }
+
+// tailLines calls fn on each line of the last 512 KB of a file.
+func tailLines(path string, fn func([]byte)) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	const window = 512 << 10
+	if st, err := f.Stat(); err == nil && st.Size() > window {
+		_, _ = f.Seek(st.Size()-window, io.SeekStart)
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	for sc.Scan() {
+		fn(sc.Bytes())
+	}
+	return true
+}
+
+// codexLastAssistant: the newest assistant text in a rollout.
+func codexLastAssistant(path string) string {
+	last := ""
+	tailLines(path, func(b []byte) {
+		var l rolloutLine
+		if json.Unmarshal(b, &l) != nil || l.Type != "response_item" || l.Payload.Type != "message" || l.Payload.Role != "assistant" {
+			return
+		}
+		if t := l.text(); t != "" {
+			last = t
+		}
+	})
+	return last
+}
+
+// codexLastTurn is lastTurn for a rollout: the newest prompt or finished turn. A turn that
+// ended on an error comes back as an API error, the way Claude Code writes one.
+func codexLastTurn(path string) (lastEntry, bool) {
+	var last lastEntry
+	found := false
+	tailLines(path, func(b []byte) {
+		var l rolloutLine
+		if json.Unmarshal(b, &l) != nil {
+			return
+		}
+		switch {
+		case l.Type == "response_item" && l.Payload.Type == "message" && l.Payload.Role == "user" && humanPrompt(l.text(), ""):
+			last, found = lastEntry{Type: "user"}, true
+		case l.Type == "event_msg" && l.Payload.Type == "task_complete":
+			e := lastEntry{Type: "assistant"}
+			if l.Payload.Error != nil {
+				e.IsAPIErr = true
+				e.Error = l.Payload.Error.Info
+				if strings.Contains(e.Error, "usage_limit") || strings.Contains(e.Error, "rate_limit") {
+					e.Error = "rate_limit"
+				}
+				e.Message.Content, _ = json.Marshal(l.Payload.Error.Message)
+			}
+			last, found = e, true
+		}
+	})
+	return last, found
+}
+
+// ---- install ----
+
+// installCodex adds our hooks to ~/.codex/hooks.json and registers the MCP tools with Codex.
+// Codex asks once, the next time a Codex session starts, whether to trust the new hooks.
+func installCodex(bin string, step func(string, ...any)) {
+	codex := codexBin()
+	if codex == "" {
+		return
+	}
+	path := filepath.Join(codexHome(), "hooks.json")
+	if changed, err := editHooksFor(path, bin, true, codexHookEvents, " --agent codex"); err != nil {
+		step("Codex hooks: %v", err)
+	} else if changed {
+		step("Codex hooks added to %s. Codex asks you to trust them when a Codex session next starts", home(path))
+	} else {
+		step("Codex hooks already in %s", home(path))
+	}
+	_ = exec.Command(codex, "mcp", "remove", "agent-agent").Run()
+	if out, err := exec.Command(codex, "mcp", "add", "agent-agent", "--", bin, "mcp").CombinedOutput(); err != nil {
+		step("Codex MCP: could not register (%s). Run: codex mcp add agent-agent -- %s mcp", strings.TrimSpace(string(out)), bin)
+	} else {
+		step("Codex MCP tools registered")
+	}
+}
+
+func uninstallCodex(bin string) {
+	codex := codexBin()
+	if codex == "" {
+		return
+	}
+	if _, err := editHooksFor(filepath.Join(codexHome(), "hooks.json"), bin, false, codexHookEvents, " --agent codex"); err != nil {
+		fmt.Println("Codex hooks:", err)
+	}
+	_ = exec.Command(codex, "mcp", "remove", "agent-agent").Run()
+}
+
+func home(p string) string {
+	h, _ := os.UserHomeDir()
+	if h != "" && strings.HasPrefix(p, h) {
+		return "~" + strings.TrimPrefix(p, h)
+	}
+	return p
+}
+
+// codexHookTarget fills in the terminal of a Codex session when the shared server ran the hook:
+// kept from before while that terminal lives, otherwise looked up by folder.
+func (s *Server) codexHookTarget(ctx context.Context, req *hookReq, in hookIn) {
+	if req.PID > 0 {
+		return // an exec run, or a terminal running its own threads
+	}
+	if old, _ := s.st.Session(ctx, in.SessionID); old != nil && old.PID > 0 && codexAlive(old.PID) {
+		req.PID = old.PID
+		return
+	}
+	if pid := s.codexTerminal(ctx, in.SessionID, in.Cwd); pid > 0 {
+		req.PID, req.Host = pid, hostApp(pid)
+	}
+}

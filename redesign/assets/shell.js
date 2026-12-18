@@ -87,6 +87,8 @@
   };
   const HOST = { vscode: ["square-terminal", "VS Code"], terminal: ["terminal", "Terminal"], iterm: ["terminal", "iTerm"], tmux: ["layers", "tmux"] };
   const hostChip = (h) => (HOST[h] ? `<span class="chip">${icon(HOST[h][0])}${HOST[h][1]}</span>` : "");
+  // Codex CLI sessions are marked; Claude Code is the default and carries no chip
+  const agentChip = (s) => (s && s.agent === "codex" ? `<span class="chip" title="A Codex CLI session">${icon("code")}Codex</span>` : "");
   // A dropdown in the theme, in place of the browser's own <select>: a button that shows the choice and a
   // menu of options. The value lives in a hidden input, which fires "change" like a select does.
   // options: [[value, label], …]; attrs go on the input (id="…", data-k="…").
@@ -629,7 +631,9 @@
     return s;
   }
 
-  const resumeCmd = (s) => `cd ${JSON.stringify(s.cwd)} && claude --resume ${s.id}${s.mode && s.mode !== "default" ? " --permission-mode " + s.mode : ""}`;
+  const resumeCmd = (s) => s.agent === "codex"
+    ? `cd ${JSON.stringify(s.cwd)} && codex resume ${s.id}${s.mode === "bypassPermissions" ? " --dangerously-bypass-approvals-and-sandbox" : ""}`
+    : `cd ${JSON.stringify(s.cwd)} && claude --resume ${s.id}${s.mode && s.mode !== "default" ? " --permission-mode " + s.mode : ""}`;
 
   // A goal that is running can be put on hold, and so can one that would re-arm by itself when
   // you type in the session (waiting on you, stalled).
@@ -729,7 +733,7 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

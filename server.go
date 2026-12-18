@@ -105,6 +105,7 @@ type hookReq struct {
 	PID   int             `json:"pid"`
 	Pane  string          `json:"pane"`
 	Host  string          `json:"host"`
+	Agent string          `json:"agent"` // "codex" for Codex; empty for Claude Code
 }
 
 type hookIn struct {
@@ -164,8 +165,17 @@ const fromAA = "[agent-agent]"
 
 func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]any, error) {
 	st := s.st
+	mode := in.PermissionMode
+	if req.Agent == "codex" {
+		s.codexHookTarget(ctx, &req, in)
+		if m := codexMode(req.PID); m != "" && req.PID > 0 {
+			mode = m
+		} else if mode == "default" {
+			mode = ""
+		}
+	}
 	sess, revived, err := st.Touch(ctx, touch{ID: in.SessionID, Cwd: in.Cwd, Transcript: in.TranscriptPath,
-		Pane: req.Pane, Event: in.Event, PID: req.PID, Mode: in.PermissionMode, Host: req.Host, Boot: bootTime()})
+		Pane: req.Pane, Event: in.Event, PID: req.PID, Mode: mode, Host: req.Host, Boot: bootTime(), Agent: req.Agent})
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +236,10 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 			WHERE id=$1`, sess.ID)
 		return addContext("PostToolUse", s.inbox(ctx, sess)), nil
 
+	case "PermissionRequest": // Codex asks to approve something: answered in its terminal, never here
+		_ = st.SetStatus(ctx, sess.ID, "waiting")
+		return map[string]any{}, nil
+
 	case "Notification":
 		nt := in.NotificationType
 		if nt == "permission_prompt" || (nt == "" && strings.Contains(strings.ToLower(in.Message), "permission")) {
@@ -247,8 +261,12 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		// Deliberate exits are closed for good. Anything else (terminal killed, shutdown,
 		// reboot) is left for the watchdog: it restores it after a reboot, or marks it
 		// exited once the process has been gone for a while.
-		switch in.Reason {
-		case "clear", "logout", "prompt_input_exit":
+		switch {
+		case sess.Agent == "codex":
+			// Codex always says "other": quit, a new thread in the same terminal, or a crash. Let
+			// go of the terminal (a new thread there claims it), and let the watchdog decide.
+			_ = st.Exec(ctx, `UPDATE sessions SET gone_since=now(), pid=0 WHERE id=$1`, sess.ID)
+		case in.Reason == "clear", in.Reason == "logout", in.Reason == "prompt_input_exit":
 			_ = st.SetStatus(ctx, sess.ID, "ended")
 		default:
 			_ = st.Exec(ctx, `UPDATE sessions SET gone_since=now() WHERE id=$1`, sess.ID)
@@ -472,13 +490,17 @@ func (s *Server) finishWith(ctx context.Context, sess *Session, status, why, las
 
 func (s *Server) intro(ctx context.Context, sess *Session) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s This Claude Code session is registered with agent-agent as `%s`. agent-agent relays messages "+
-		"between Claude Code sessions and keeps sessions working until their goal is done. Use the agent-agent MCP "+
+	kind := "Claude Code"
+	if sess.Agent == "codex" {
+		kind = "Codex"
+	}
+	fmt.Fprintf(&b, "%s This %s session is registered with agent-agent as `%s`. agent-agent relays messages "+
+		"between Claude Code and Codex sessions and keeps sessions working until their goal is done. Use the agent-agent MCP "+
 		"tools: sessions, send (to a session name or \"all\"), inbox, goal_set, goal_progress, goal_done, goal_blocked. "+
 		"There is a board shared by all sessions: board_set / board_get for facts another session may need (an endpoint, "+
 		"a path, a result), and claim / release / resources for things only one session should use at a time (a GPU, a "+
 		"port, a staging box). Claim before you use a shared resource.",
-		fromAA, sess.Name)
+		fromAA, kind, sess.Name)
 	if locks, _ := s.st.Locks(ctx); len(locks) > 0 {
 		b.WriteString(" Claimed right now: ")
 		for i, l := range locks {

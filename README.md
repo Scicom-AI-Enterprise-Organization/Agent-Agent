@@ -218,6 +218,20 @@ agent-agent status                    # is the supervisor up?
 
 `<session>` is a name from `ls` or the start of a session ID.
 
+## Codex
+
+When the [Codex CLI](https://github.com/openai/codex) is installed, `install` also writes our hooks to `~/.codex/hooks.json` (Codex reads Claude Code style hooks) and registers the MCP tools with `codex mcp add`. Codex sessions then get goals, messages, the board and wake-ups like Claude Code sessions, and show as **Codex** on the dashboard.
+
+- Codex asks once, when a Codex session next starts, whether to trust the new hooks. Sessions already open must be restarted to report in.
+- Interactive Codex runs every thread in one shared background server, which also runs the hooks and MCP servers. So a Codex session's terminal is found by its folder, and its tools know who is calling by folder too: two Codex sessions in one folder can be confused.
+- It is woken by typing into its terminal; with no terminal found, with `codex queue --thread <id> --message … --resume`.
+- After a restart it is reopened with `codex resume <id>` (with `--dangerously-bypass-approvals-and-sandbox` if it was started with `--yolo`).
+- Goal checks and wake-up planning still use Claude (`AA_JUDGE_MODEL`).
+
+## Claude accounts
+
+With [claude-swap](https://github.com/realiti4/claude-swap) installed, the dashboard's top bar shows the Claude account in use and its usage; its menu lists every account (5-hour, 7-day and per-model usage) and switches to one after you confirm. The supervisor never switches accounts by itself.
+
 ## More than one machine
 
 Install the supervisor on another machine (a GPU box, a second laptop) and point it at the same database. Its sessions then show up on your dashboard, can be messaged by name, and share the board and its claims.
@@ -332,6 +346,8 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `server.go` | hook handling: registering sessions, goal enforcement on `Stop`, message injection |
 | `judge.go`, `check.go` | the done / continue / waiting / needs-you decision; check commands and going-in-circles detection |
 | `infer.go`, `draft.go` | proposing a goal from a session's transcript; writing out a message from a note |
+| `codex.go` | Codex sessions: finding their terminal, reading rollouts, `codex queue`, installing hooks and MCP |
+| `cswap.go` | Claude accounts through claude-swap |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go` | shared facts and resource claims |

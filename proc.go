@@ -121,6 +121,9 @@ func asQuote(s string) string {
 // Agent-Agent VS Code extension's send queue (~/.agent-agent/send).
 func inject(s *Session, text string) error {
 	text = strings.ReplaceAll(text, "\n", " ")
+	if s.Agent == "codex" && (s.PID <= 0 || !codexAlive(s.PID)) {
+		return codexQueue(s, text) // no terminal found for it: Codex delivers the message itself
+	}
 	host := hostApp(s.PID)
 	pane := s.Pane
 	if pane == "" && (host == "tmux" || isLinux()) {

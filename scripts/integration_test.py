@@ -375,7 +375,8 @@ try:
             return subprocess.run(["tmux"] + list(a), env=tenv, capture_output=True, text=True).stdout
         base.pop("TMUX", None)
         start("smart", 7796, {"AA_JUDGE": "claude", "AA_TICK": "1s", "AA_IDLE_WAKE": "4s", "AA_RECHECK": "10m", "AA_WAKE_MAX": "2h",
-                              "PATH": fakebin + os.pathsep + os.environ["PATH"], "TMUX_TMPDIR": tmuxdir, "AA_JUDGE_LOG": JLOG})
+                              "PATH": fakebin + os.pathsep + os.environ["PATH"], "TMUX_TMPDIR": tmuxdir, "AA_JUDGE_LOG": JLOG,
+                              "AA_CODEX_LOG": os.path.join(WORK, "codex.log")})
         time.sleep(2.5)
         made = [0]
         def session(last=""):
@@ -528,6 +529,67 @@ try:
         ok(typed(p6, "Continue your goal: train the small model. Check on anything you were waiting for"), "…and woken with the fixed line", screen(p6))
         op(7796, "goal_cancel", {"session": W6})
         post(7796, "/api/settings", {"AA_SMART_WAKE": "1"})
+
+        print("codex sessions")
+        # Codex runs hooks from its shared server (pid 0 here); a "codex" process in a tmux pane,
+        # started in the session's folder, is its terminal. A stand-in `codex` CLI records `queue`.
+        CLOG = os.path.join(WORK, "codex.log")
+        shutil.copy(os.path.join(HERE, "fake_codex.py"), os.path.join(fakebin, "codex"))
+        os.symlink(shutil.which("sleep"), os.path.join(procdir, "codex"))
+        cx1, cx2 = os.path.join(WORK, "cx1"), os.path.join(WORK, "cx2")
+        os.makedirs(cx1); os.makedirs(cx2)
+        tm("new-session", "-d", "-s", "cx", "-c", cx1, "-x", "250", "-y", "50", os.path.join(procdir, "codex") + " 900")
+        cpane = tm("list-panes", "-t", "cx", "-F", "#{pane_id}").strip()
+        cpid = int(tm("list-panes", "-t", "cx", "-F", "#{pane_pid}").strip())
+        def rollout(name, prompt, answer):
+            path = os.path.join(WORK, "rollout-2026-12-18T10-00-00-%s.jsonl" % name)
+            lines = [{"type": "session_meta", "payload": {"id": name, "cwd": "/x"}},
+                     {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>\n<cwd>/x</cwd>"}]}},
+                     {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}},
+                     {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": answer}]}},
+                     {"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": answer}}]
+            open(path, "w").write("\n".join(json.dumps(l) for l in lines) + "\n")
+            return path
+        def ch(sid, cwd, tr, ev, **kw):
+            inp = dict(hook_event_name=ev, session_id=sid, cwd=cwd, transcript_path=tr, model="gpt", permission_mode="default", **kw)
+            return post(7796, "/hook", {"input": inp, "pid": 0, "pane": "", "agent": "codex"})
+        C1, C2 = "01a28896-0000-7000-8000-000000000001", "01a28896-0000-7000-8000-000000000002"
+        t1 = rollout(C1, "port the encoder to the new codec", "Ported half of it.")
+        out = ch(C1, cx1, t1, "SessionStart", source="startup")
+        row = sql("select agent || '|' || pid || '|' || host from sessions where id='%s'" % C1)
+        ok(row == "codex|%d|tmux" % cpid, "a Codex session reported by its shared server is matched to its terminal by folder", (row, cpid))
+        ok("agent-agent" in json.dumps(out) and "additionalContext" in json.dumps(out), "and is told about agent-agent the way Claude Code is", out)
+        me = [x for x in get(7796, "/api/state")["sessions"] if x["id"] == C1][0]
+        ok(me["agent"] == "codex", "the dashboard knows it is Codex", me.get("agent"))
+        ch(C1, cx1, t1, "UserPromptSubmit", prompt="goal: port the encoder to the new codec", turn_id="t1")
+        out = ch(C1, cx1, t1, "Stop", stop_hook_active=False, last_assistant_message="[[HALF]] Ported half of it.", turn_id="t1")
+        ok(out.get("decision") == "block" and "other half" in out.get("reason", ""), "its goal is checked when it stops, and it is sent back to work", out)
+        r = op(7796, "wake", {"to": C1, "text": "[agent-agent] codex wake test"})
+        ok(r["ok"] and typed(cpane, "codex wake test"), "a wake-up is typed into its terminal", (r, screen(cpane)))
+        ch(C1, cx1, t1, "PermissionRequest", tool_name="Bash", tool_input={"command": "rm -rf build"}, turn_id="t2")
+        ok(sql("select status from sessions where id='%s'" % C1) == "waiting", "a permission request marks it as waiting on you", sql("select status from sessions where id='%s'" % C1))
+        sug = op(7796, "goal_suggest", {"session": C1})
+        ok("port the encoder" in open(JLOG).read().split("=====")[-2], "its Codex transcript is read for the history (what was typed)", sug)
+
+        t2 = rollout(C2, "write the release notes", "Drafted them.")
+        ch(C2, cx2, t2, "SessionStart", source="startup")
+        ok(sql("select pid from sessions where id='%s'" % C2) == "0", "a Codex session with no terminal in its folder has none", sql("select pid from sessions where id='%s'" % C2))
+        open(CLOG, "w").close()
+        r = op(7796, "wake", {"to": C2, "text": "[agent-agent] queued wake"})
+        calls = [json.loads(l) for l in open(CLOG) if l.strip()]
+        ok(r["ok"] and calls and calls[-1] == ["queue", "--thread", C2, "--message", "[agent-agent] queued wake", "--resume"], "…so it is woken through `codex queue … --resume`", (r, calls))
+
+        # MCP from the shared server: a "codex app-server" process starts `agent-agent mcp` in the session's folder
+        srv = os.path.join(procdir, "codex-srv"); os.makedirs(srv)
+        os.symlink("/bin/bash", os.path.join(srv, "codex"))
+        req = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}'
+        mout = subprocess.run([os.path.join(srv, "codex"), "-c", "cd %s && printf '%%s\\n' '%s' | %s mcp; true" % (cx2, req, BIN), "app-server"],
+                              capture_output=True, text=True, env=dict(base, AA_ADDR="127.0.0.1:7796"), timeout=30).stdout
+        name2 = sql("select name from sessions where id='%s'" % C2)
+        ok(name2 and name2 in mout and '"isError":false' in mout, "its MCP tools know which session is calling, by folder", (mout, name2))
+
+        ch(C2, cx2, t2, "SessionEnd", reason="other")
+        ok(sql("select pid || '|' || (gone_since is not null) from sessions where id='%s'" % C2) == "0|true", "SessionEnd lets go of the terminal and leaves the rest to the watchdog", sql("select pid, gone_since from sessions where id='%s'" % C2))
 finally:
     if os.path.isdir(os.path.join(WORK, "tmux")):  # the panes the wake-up test typed into
         subprocess.run(["tmux", "kill-server"], env=dict(os.environ, TMUX_TMPDIR=os.path.join(WORK, "tmux")), stderr=subprocess.DEVNULL)
