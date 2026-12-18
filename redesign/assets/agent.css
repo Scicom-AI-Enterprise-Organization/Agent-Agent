@@ -7,7 +7,8 @@
 .kbd-code, .page code { padding: 1px 5px; border-radius: 4px; background: var(--surface-3); color: var(--text-2); font: 500 12px/1.5 var(--font-mono); }
 .tbl tr[data-href] { cursor: pointer; }
 .tbl tr[data-href]:hover td { background: var(--surface-2); }
-.tbl .when { display: block; margin-top: 4px; }
+.tbl .when { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tbl .when:empty { display: none; }
 .tbl td.acts { width: 44px; text-align: right; }
 .tbl td.acts .pop-anchor { display: inline-block; position: relative; }
 
