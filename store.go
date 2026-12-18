@@ -356,6 +356,15 @@ type touch struct {
 	Boot                             int64
 }
 
+// nameDir: the folder a new session is named after. Codex sessions get "-codex", so one next
+// to a Claude Code session in the same folder reads "sidon-codex", not "sidon-2".
+func nameDir(t touch) string {
+	if t.Agent == "codex" {
+		return strings.TrimRight(t.Cwd, "/") + "-codex"
+	}
+	return t.Cwd
+}
+
 // Touch creates or refreshes a session from a hook call. New sessions get a unique name;
 // a session coming back (resume) keeps its name unless a live session took it meanwhile.
 func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
@@ -364,7 +373,7 @@ func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
 		return nil, false, err
 	}
 	if old == nil {
-		name := st.uniqueName(ctx, t.Cwd)
+		name := st.uniqueName(ctx, nameDir(t))
 		s, err := scanSession(st.db.QueryRow(ctx, `INSERT INTO sessions
 			(id, name, cwd, transcript, pid, tmux_pane, last_event, status, idle_since, mode, host, boot, machine, agent)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,'idle',now(),$8,$9,$10,$11,COALESCE(NULLIF($12::text,''),'claude'))
@@ -379,7 +388,7 @@ func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
 		_ = st.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE name=$1 AND id<>$2
 			AND status NOT IN ('ended','dead'))`, name, t.ID).Scan(&clash)
 		if clash {
-			name = st.uniqueName(ctx, t.Cwd)
+			name = st.uniqueName(ctx, nameDir(t))
 		}
 	}
 	s, err := scanSession(st.db.QueryRow(ctx, `UPDATE sessions SET

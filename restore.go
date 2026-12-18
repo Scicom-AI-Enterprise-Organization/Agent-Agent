@@ -68,11 +68,22 @@ func (s *Server) lifecycle(ctx context.Context, list []*Session) []*Session {
 	st, cfg, now, boot := s.st, s.c(), time.Now(), bootTime()
 	var alive, restore []*Session
 	for _, sess := range list {
-		if sess.Agent == "codex" && sess.LastEvent != "SessionEnd" && !agentAlive(sess) && sess.Boot == boot {
-			// its terminal was not found when it reported in, or was replaced: look again
-			if pid := s.codexTerminal(ctx, sess.ID, sess.Cwd); pid > 0 {
-				_ = st.Exec(ctx, `UPDATE sessions SET pid=$2, host=COALESCE(NULLIF($3,''), host) WHERE id=$1`, sess.ID, pid, hostApp(pid))
-				sess.PID = pid
+		if sess.Agent == "codex" && !agentAlive(sess) && sess.Boot == boot && sess.Status != "restoring" {
+			if sess.LastEvent == "SessionEnd" && sess.GoneSince != nil {
+				// its terminal closed: a codex started in its folder since then is most likely
+				// `codex resume` of it, which tells nobody until its first prompt
+				if pid := s.codexTerminalAfter(ctx, sess.ID, sess.Cwd, *sess.GoneSince, true); pid > 0 {
+					_ = st.Exec(ctx, `UPDATE sessions SET pid=$2, gone_since=NULL, last_event='codex-reattach',
+						host=COALESCE(NULLIF($3,''), host) WHERE id=$1`, sess.ID, pid, hostApp(pid))
+					st.Event(ctx, sess.ID, "revived", fmt.Sprintf("codex terminal found again (pid %d)", pid))
+					sess.PID, sess.GoneSince = pid, nil
+				}
+			} else if !provisional(sess) {
+				// its terminal was not found when it reported in, or was replaced: look again
+				if pid := s.codexTerminal(ctx, sess.ID, sess.Cwd); pid > 0 {
+					_ = st.Exec(ctx, `UPDATE sessions SET pid=$2, host=COALESCE(NULLIF($3,''), host) WHERE id=$1`, sess.ID, pid, hostApp(pid))
+					sess.PID = pid
+				}
 			}
 		}
 		if sess.PID > 0 && agentAlive(sess) {

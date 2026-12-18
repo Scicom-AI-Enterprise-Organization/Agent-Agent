@@ -588,6 +588,22 @@ try:
         name2 = sql("select name from sessions where id='%s'" % C2)
         ok(name2 and name2 in mout and '"isError":false' in mout, "its MCP tools know which session is calling, by folder", (mout, name2))
 
+        # `codex resume` in the same terminal: the old terminal closes (SessionEnd), a new codex
+        # starts in the folder, and the new one says nothing until its first prompt
+        tm("kill-session", "-t", "cx")
+        ch(C1, cx1, t1, "SessionEnd", reason="other")
+        time.sleep(0.5)
+        tm("new-session", "-d", "-s", "cxb", "-c", cx1, "-x", "250", "-y", "50", os.path.join(procdir, "codex") + " 900")
+        bpid = int(tm("list-panes", "-t", "cxb", "-F", "#{pane_pid}").strip())
+        end = time.time() + 10
+        while time.time() < end and sql("select pid from sessions where id='%s'" % C1) != str(bpid):
+            time.sleep(0.5)
+        ok(sql("select pid || '|' || (gone_since is null) from sessions where id='%s'" % C1) == "%d|true" % bpid, "a Codex session reopened in its folder (codex resume) gets its new terminal back", sql("select pid, gone_since, last_event from sessions where id='%s'" % C1))
+        C3 = "01a28896-0000-7000-8000-000000000003"
+        ch(C3, cx1, rollout(C3, "something new", "ok"), "SessionStart", source="startup")
+        ok(sql("select pid from sessions where id='%s'" % C3) == str(bpid) and sql("select pid from sessions where id='%s'" % C1) == "0", "…unless a new conversation starts there: the new one takes the terminal", sql("select id, pid from sessions where cwd='%s'" % cx1))
+        ok(sql("select name from sessions where id='%s'" % C3).endswith("-codex") or sql("select name from sessions where id='%s'" % C3).startswith("cx1-codex"), "Codex sessions are named <folder>-codex", sql("select name from sessions where id='%s'" % C3))
+
         ch(C2, cx2, t2, "SessionEnd", reason="other")
         ok(sql("select pid || '|' || (gone_since is not null) from sessions where id='%s'" % C2) == "0|true", "SessionEnd lets go of the terminal and leaves the rest to the watchdog", sql("select pid, gone_since from sessions where id='%s'" % C2))
 finally:

@@ -157,18 +157,34 @@ func codexTUIs(cwd string) []int {
 // TUI in the session's folder that no other live session has. Newest first, since a session
 // reports in as soon as its terminal starts.
 func (s *Server) codexTerminal(ctx context.Context, id, cwd string) int {
+	return s.codexTerminalAfter(ctx, id, cwd, time.Time{}, false)
+}
+
+// A Codex session whose terminal closed (SessionEnd) and that was then given a terminal started
+// in its folder: most likely `codex resume`, but its own hooks have not said so yet.
+func provisional(s *Session) bool { return s.LastEvent == "SessionEnd" || s.LastEvent == "codex-reattach" }
+
+// codexTerminalAfter: as codexTerminal, only terminals started after `after`. A terminal held
+// provisionally is free for a session whose own hook just arrived (strict=false); with strict, a
+// terminal anyone holds is skipped.
+func (s *Server) codexTerminalAfter(ctx context.Context, id, cwd string, after time.Time, strict bool) int {
 	taken := map[int]bool{}
 	if list, err := s.st.SessionsMine(ctx); err == nil {
 		for _, o := range list {
-			if o.ID != id && o.Agent == "codex" && o.PID > 0 {
+			if o.ID != id && o.Agent == "codex" && o.PID > 0 && (strict || !provisional(o)) {
 				taken[o.PID] = true
 			}
 		}
 	}
 	for _, pid := range codexTUIs(cwd) {
-		if !taken[pid] {
-			return pid
+		if taken[pid] || (!after.IsZero() && procStart(pid).Before(after.Add(-2*time.Second))) {
+			continue
 		}
+		if !strict {
+			// it is this session's now: a session that only held it provisionally lets go
+			_ = s.st.Exec(ctx, `UPDATE sessions SET pid=0 WHERE agent='codex' AND pid=$1 AND id<>$2`, pid, id)
+		}
+		return pid
 	}
 	return 0
 }
