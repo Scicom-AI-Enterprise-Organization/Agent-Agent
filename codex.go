@@ -162,7 +162,9 @@ func (s *Server) codexTerminal(ctx context.Context, id, cwd string) int {
 
 // A Codex session whose terminal closed (SessionEnd) and that was then given a terminal started
 // in its folder: most likely `codex resume`, but its own hooks have not said so yet.
-func provisional(s *Session) bool { return s.LastEvent == "SessionEnd" || s.LastEvent == "codex-reattach" }
+func provisional(s *Session) bool {
+	return s.LastEvent == "SessionEnd" || s.LastEvent == "codex-reattach"
+}
 
 // codexTerminalAfter: as codexTerminal, only terminals started after `after`. A terminal held
 // provisionally is free for a session whose own hook just arrived (strict=false); with strict, a

@@ -316,6 +316,36 @@ try:
     for rng in ("7d", "30d"):
         ok(len(get(7799, "/api/metrics?range=" + rng)["pushes"]) in (7, 8, 30, 31), rng + " range answers")
 
+    print("sessions in the same folder")
+    fold = os.path.join(WORK, "shared"); os.makedirs(fold)
+    F1, F2 = "f0000000-0000-0000-0000-00000000000f", "f0000000-0000-0000-0000-0000000000f2"
+    def ctx_(r): return (r or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+    def cx(ev, **kw):  # the Codex session, its hook run by the shared Codex server
+        return ctx_(post(7799, "/hook", {"input": dict(hook_event_name=ev, session_id=F2, cwd=fold, transcript_path="", **kw), "pid": 0, "pane": "", "agent": "codex"}))
+    hook(7799, "SessionStart", F1, cwd=fold, source="startup")
+    n1 = sql("select name from sessions where id='%s'" % F1)
+    c = cx("SessionStart", source="startup")
+    n2 = sql("select name from sessions where id='%s'" % F2)
+    ok("Working in this same folder: `%s` (Claude Code" % n1 in c, "a Codex session starting in a folder is told about the Claude Code session there", c[-300:])
+    c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
+    ok("`%s` (Codex) started in your folder" % n2 in c, "…and the Claude Code session hears about it at its next step (no wake-up)", c)
+    ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Edit", tool_input={"file_path": os.path.join(fold, "train.py")}))
+    c = cx("PostToolUse", tool_name="apply_patch", tool_input={"command": "*** Begin Patch\n*** Update File: train.py\n@@\n-a\n+b\n*** End Patch"})
+    ok("`%s` (Claude Code, same folder) also changed train.py" % n1 in c, "changing a file the other changed minutes ago warns the one changing it", c)
+    c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
+    ok("`%s` (Codex, same folder) just changed train.py" % n2 in c, "…and tells the other one", c)
+    c = cx("PostToolUse", tool_name="apply_patch", tool_input={"command": "*** Begin Patch\n*** Update File: train.py\n*** End Patch"})
+    ok("also changed" not in c, "the same clash is not repeated on every change", c)
+    c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Write", tool_input={"file_path": os.path.join(fold, "notes.md")}))
+    ok(c == "", "a file only one of them changed says nothing", c)
+    cx("UserPromptSubmit", prompt="goal: make training 2x faster")
+    c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
+    ok("is now working on: make training 2x faster" in c, "a goal set in one is passed to the other", c)
+    r = op(7799, "whoami", session=F1)
+    ok("Same folder: `%s` (Codex" % n2 in r.get("text", ""), "whoami lists the folder's other sessions", r)
+    op(7799, "goal_cancel", {"session": F2})
+    sql("update sessions set status='ended' where id in ('%s','%s')" % (F1, F2))
+
     print("goals and messages pages")
     V = "99999999-0000-0000-0000-000000000009"
     hook(7799, "SessionStart", V, cwd="/tmp/viewproj", source="startup")

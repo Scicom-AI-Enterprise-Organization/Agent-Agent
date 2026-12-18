@@ -168,6 +168,7 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return "", err
 		}
 		st.Event(ctx, me.ID, "goal_set", head(text, 200))
+		s.tellMates(ctx, me, "is now working on: "+head(oneLine(g.Text), 300))
 		if req.PID == 0 && me.Status == "idle" { // set by the human: start it now
 			_, _ = s.typeInto(ctx, me, fromAA+" The user gave this session a goal (attached). Pick it up and keep going until it is done.")
 		}
@@ -500,6 +501,9 @@ func (s *Server) describe(ctx context.Context, me *Session) string {
 		b.WriteString("No goal.\n")
 	}
 	fmt.Fprintf(&b, "Unread messages: %d\n", s.st.UnreadCount(ctx, me.ID))
+	for _, o := range s.mates(ctx, me) {
+		fmt.Fprintf(&b, "Same folder: %s. Coordinate file changes with it (send).\n", mateLine(ctx, s.st, o))
+	}
 	return b.String()
 }
 

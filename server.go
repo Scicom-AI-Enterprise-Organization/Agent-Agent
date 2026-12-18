@@ -28,7 +28,8 @@ type Server struct {
 	tgErr   string // last Telegram error, shown on the settings page
 	lastDay string // day of the last housekeeping pass
 
-	deciding sync.Map // sessions whose idle check is running (see decideIdle)
+	deciding sync.Map    // sessions whose idle check is running (see decideIdle)
+	folder   folderState // what sessions sharing a folder should hear about each other (folder.go)
 
 	lnMu   sync.Mutex // the listener can move between loopback and all interfaces while we run
 	ln     net.Listener
@@ -109,18 +110,20 @@ type hookReq struct {
 }
 
 type hookIn struct {
-	SessionID        string `json:"session_id"`
-	TranscriptPath   string `json:"transcript_path"`
-	Cwd              string `json:"cwd"`
-	Event            string `json:"hook_event_name"`
-	Source           string `json:"source"`
-	Prompt           string `json:"prompt"`
-	StopHookActive   bool   `json:"stop_hook_active"`
-	LastAssistant    string `json:"last_assistant_message"`
-	Message          string `json:"message"`
-	NotificationType string `json:"notification_type"`
-	Reason           string `json:"reason"`
-	PermissionMode   string `json:"permission_mode"`
+	SessionID        string          `json:"session_id"`
+	TranscriptPath   string          `json:"transcript_path"`
+	Cwd              string          `json:"cwd"`
+	Event            string          `json:"hook_event_name"`
+	Source           string          `json:"source"`
+	Prompt           string          `json:"prompt"`
+	StopHookActive   bool            `json:"stop_hook_active"`
+	LastAssistant    string          `json:"last_assistant_message"`
+	Message          string          `json:"message"`
+	NotificationType string          `json:"notification_type"`
+	Reason           string          `json:"reason"`
+	PermissionMode   string          `json:"permission_mode"`
+	ToolName         string          `json:"tool_name"`
+	ToolInput        json.RawMessage `json:"tool_input"`
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -187,6 +190,7 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 	case "SessionStart":
 		st.Event(ctx, sess.ID, "start", in.Source)
 		_ = st.SetStatus(ctx, sess.ID, "idle")
+		s.mateStarted(ctx, sess, in.Source)
 		return addContext(in.Event, s.intro(ctx, sess)+s.inbox(ctx, sess)), nil
 
 	case "UserPromptSubmit":
@@ -234,7 +238,14 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		_ = st.Exec(ctx, `UPDATE sessions SET tools_since_stop=tools_since_stop+1,
 			status=CASE WHEN status IN ('idle','waiting') THEN 'busy' ELSE status END, idle_since=NULL
 			WHERE id=$1`, sess.ID)
-		return addContext("PostToolUse", s.inbox(ctx, sess)), nil
+		var extra []string
+		if w := s.edited(ctx, sess, editedPaths(in.Cwd, in.ToolName, in.ToolInput)); w != "" {
+			extra = append(extra, w)
+		}
+		if t := s.inbox(ctx, sess); t != "" {
+			extra = append(extra, t)
+		}
+		return addContext("PostToolUse", strings.Join(extra, "\n\n")), nil
 
 	case "PermissionRequest": // Codex asks to approve something: answered in its terminal, never here
 		_ = st.SetStatus(ctx, sess.ID, "waiting")
@@ -321,6 +332,7 @@ func (s *Server) goalFromPrompt(ctx context.Context, sess *Session, text string)
 		return fromAA + " Could not save the goal: " + err.Error()
 	}
 	s.st.Event(ctx, sess.ID, "goal_set", head(g.Text, 200))
+	s.tellMates(ctx, sess, "is now working on: "+head(oneLine(g.Text), 300))
 	return goalBrief(g)
 }
 
@@ -470,6 +482,9 @@ func (s *Server) finishWith(ctx context.Context, sess *Session, status, why, las
 		return
 	}
 	s.st.Event(ctx, sess.ID, "goal_"+status, head(why, 300))
+	if status == "done" {
+		s.tellMates(ctx, sess, "finished its goal: "+head(oneLine(g.Text), 300)+". Its changes are in; read the files again before you build on them.")
+	}
 	title := map[string]string{"done": sess.Name + " finished its goal", "blocked": sess.Name + " needs you",
 		"stalled": sess.Name + " stalled"}[status]
 	if title == "" {
@@ -522,6 +537,7 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 			fmt.Fprintf(&b, " Other live sessions: %s.", strings.Join(names, ", "))
 		}
 	}
+	b.WriteString(s.matesIntro(ctx, sess))
 	if g, _ := s.st.ActiveGoal(ctx, sess.ID); g != nil {
 		fmt.Fprintf(&b, "\nActive goal for this session (keep working until it is done): %s", g.Text)
 		if g.Note != "" {
@@ -533,11 +549,15 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 
 // inbox takes the session's unread messages and formats them for injection.
 func (s *Server) inbox(ctx context.Context, sess *Session) string {
+	notes := strings.Join(s.takeNotes(sess.ID), "\n")
 	msgs, err := s.st.TakeUnread(ctx, sess.ID)
 	if err != nil || len(msgs) == 0 {
-		return ""
+		return notes
 	}
 	var b strings.Builder
+	if notes != "" {
+		b.WriteString(notes + "\n\n")
+	}
 	fmt.Fprintf(&b, "%s %d new message(s) relayed to you (`%s`):\n", fromAA, len(msgs), sess.Name)
 	for _, m := range msgs {
 		fmt.Fprintf(&b, "\n--- from %s, %s ago ---\n%s\n", m.FromName, ago(m.CreatedAt), m.Body)

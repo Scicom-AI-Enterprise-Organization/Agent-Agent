@@ -398,3 +398,26 @@ func TestCodexHooksFile(t *testing.T) {
 		t.Fatalf("removing ours should keep the rest: %s", b)
 	}
 }
+
+func TestEditedPaths(t *testing.T) {
+	dir := t.TempDir()
+	real := realPath(dir)
+	cases := []struct {
+		tool, input string
+		want        []string
+	}{
+		{"Edit", `{"file_path":"` + dir + `/a.go","old_string":"x"}`, []string{real + "/a.go"}},
+		{"Write", `{"file_path":"rel/b.go"}`, []string{real + "/rel/b.go"}},
+		{"NotebookEdit", `{"notebook_path":"n.ipynb"}`, []string{real + "/n.ipynb"}},
+		{"apply_patch", `{"command":"*** Begin Patch\n*** Add File: c.txt\n+a\n*** Update File: d.py\n*** Move to: e.py\n@@\n-a\n+b\n*** Delete File: c.txt\n*** End Patch"}`,
+			[]string{real + "/c.txt", real + "/d.py", real + "/e.py"}},
+		{"Bash", `{"command":"sed -i s/a/b/ f"}`, nil},
+		{"Read", `{"file_path":"a.go"}`, nil},
+	}
+	for _, c := range cases {
+		got := editedPaths(dir, c.tool, json.RawMessage(c.input))
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("%s: got %v, want %v", c.tool, got, c.want)
+		}
+	}
+}
