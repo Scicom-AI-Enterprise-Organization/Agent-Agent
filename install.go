@@ -339,7 +339,10 @@ func importCSR(ctx context.Context, st *Store, dir string) int {
 		if json.Unmarshal(b, &j) != nil || j.ID == "" || j.PID <= 0 {
 			continue
 		}
-		if old, _ := st.Session(ctx, j.ID); old != nil && old.Status != "dead" && old.Status != "ended" {
+		// Only sessions the supervisor has never seen. csr's folder is left in place, so this runs
+		// on every install: bringing back one that has since exited (with csr's old boot id) made
+		// the next sweep take it for open before a restart and reopen it.
+		if old, _ := st.Session(ctx, j.ID); old != nil {
 			continue
 		}
 		tr := filepath.Join(home, ".claude", "projects", nonAlnum.ReplaceAllString(j.Cwd, "-"), j.ID+".jsonl")

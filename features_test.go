@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -279,4 +281,52 @@ func TestDraftText(t *testing.T) {
 	if strings.Contains(p, "Should I use box") || strings.Contains(p, "%!") {
 		t.Errorf("the prompt for everyone: %s", p)
 	}
+}
+
+func TestMCPToolsOnly(t *testing.T) {
+	for _, name := range []string{"send", "inbox", "goal_done", "claim"} {
+		if !isMCPTool(name) {
+			t.Errorf("%s should be a session tool", name)
+		}
+	}
+	for _, name := range []string{"account_switch", "message_draft", "goal_pause", "phone_pair", ""} {
+		if isMCPTool(name) {
+			t.Errorf("%s must not be callable by a session", name)
+		}
+	}
+}
+
+// Needs a Postgres: AA_TEST_DSN=postgres:///agent_agent_unit?host=/tmp&port=5434 go test ./...
+func TestImportCSROnlyNewSessions(t *testing.T) {
+	dsn := os.Getenv("AA_TEST_DSN")
+	if dsn == "" {
+		t.Skip("AA_TEST_DSN not set")
+	}
+	ctx := context.Background()
+	if err := ensureDatabase(ctx, dsn); err != nil {
+		t.Fatal(err)
+	}
+	st, err := openStore(ctx, dsn, "unit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const dead, fresh = "aaaaaaaa-0000-0000-0000-00000000c5r1", "aaaaaaaa-0000-0000-0000-00000000c5r2"
+	_ = st.Exec(ctx, `DELETE FROM sessions WHERE id IN ($1,$2)`, dead, fresh)
+	if _, _, err := st.Touch(ctx, touch{ID: dead, Cwd: "/tmp/x", Event: "start", PID: 999999, Boot: 2}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetStatus(ctx, dead, "dead")
+	dir := t.TempDir()
+	for _, id := range []string{dead, fresh} {
+		b, _ := json.Marshal(map[string]any{"pid": 999999, "boot": 1, "session_id": id, "cwd": "/tmp/x"})
+		_ = os.WriteFile(filepath.Join(dir, id+".json"), b, 0o600)
+	}
+	if n := importCSR(ctx, st, dir); n != 1 {
+		t.Fatalf("imported %d, want only the session never seen", n)
+	}
+	if s, _ := st.Session(ctx, dead); s == nil || s.Status != "dead" || s.Boot != 2 {
+		t.Fatalf("an exited session was brought back: %+v", s)
+	}
+	_ = st.Exec(ctx, `DELETE FROM sessions WHERE id IN ($1,$2)`, dead, fresh)
 }

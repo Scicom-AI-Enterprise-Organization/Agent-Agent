@@ -153,7 +153,7 @@
     claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], judge_model: ["sparkles", ""], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
-    goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
+    goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], account_switched: ["user-check", "run"], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
     progress: ["flag", ""], restored: ["history", "good"], resumed: ["refresh-cw", "good"], dead: ["power", "bad"],
     start: ["play", ""], end: ["power", ""], revived: ["history", "good"], renamed: ["pencil", ""], judge_error: ["triangle-alert", "warn"], stop_failure: ["wifi-off", "warn"],
   };
@@ -291,6 +291,7 @@
     const working = live(st).filter((s) => s.status === "busy").length;
     const ny = needsYou(st).length;
     el.className = "topbar";
+    const keepAcct = $("#tb-acct", el);
     el.innerHTML = `
       <button class="icon-btn menu-btn" id="menu-btn" aria-label="Open navigation">${icon("menu")}</button>
       <nav class="crumbs" aria-label="Breadcrumb">
@@ -306,10 +307,110 @@
       ${ny ? `<a class="btn sm" href="index.html#needs-you" title="Sessions that cannot continue without you" style="gap:7px;color:var(--warn)">${icon("hand")}<span class="num">${ny}</span><span class="lbl">&nbsp;need you</span></a>` : ""}
       <a class="btn sm ghost" href="index.html#working" title="Sessions working right now" style="gap:7px"><span class="eq"><i></i><i></i><i></i><i></i></span><span class="num">${working}</span><span class="lbl">&nbsp;working</span></a>
       <button class="btn sm" id="tb-send" title="Send a message to one session or all of them">${icon("send")}<span class="lbl">Message</span></button>
+      <span class="acct" id="tb-acct"></span>
       <a class="icon-btn" href="guide.html" title="Guide" aria-label="Help">${icon("circle-help")}</a>
       <button class="icon-btn" id="theme-toggle" title="Toggle theme" aria-label="Toggle theme"></button>`;
     $("#tb-send", el).addEventListener("click", () => sendDialog());
+    if (keepAcct) $("#tb-acct", el).replaceWith(keepAcct); else paintAcct();
   }
+
+  /* ── Claude accounts (claude-swap) ── shown when cswap is installed. Switching is only ever done
+     from here by a person: the supervisor never rotates accounts by itself. */
+  let ACCTS = null, acctLoading = null;
+  function loadAccounts(fresh) {
+    if (!window.AA || !AA.accounts) return Promise.resolve();
+    if (acctLoading && !fresh) return acctLoading;
+    acctLoading = AA.accounts(fresh).then((a) => { ACCTS = a; }).catch((e) => { ACCTS = { installed: true, error: e.message }; })
+      .finally(() => { acctLoading = null; paintAcct(); });
+    return acctLoading;
+  }
+  const acctName = (a) => a ? (a.alias || a.email || "Account " + a.number) : "";
+  const acctLevel = (p) => p >= 90 ? "bad" : p >= 70 ? "warn" : "good";
+  function acctWin(label, w) {
+    if (!w || w.pct == null) return "";
+    const p = Math.round(w.pct);
+    const when = w.resetsAt ? `resets ${w.countdown ? "in " + esc(w.countdown) : rel(w.resetsAt)}` : "";
+    return `<div class="aw"><span class="awl">${esc(label)}</span><span class="meter ${acctLevel(p)}" role="img" aria-label="${esc(label)} ${p}% used"><i style="width:${Math.min(100, Math.max(0, p))}%"></i></span><span class="awp num">${p}%</span><span class="awr">${when}</span></div>`;
+  }
+  const USAGE_STATUS = { token_expired: "Login expired: Claude Code refreshes it on its next use.", relogin_required: "Needs a new login: run cswap login in a terminal.",
+    no_credentials: "No login stored for it.", keychain_unavailable: "The Keychain could not be read.", foreign_credential: "The stored login belongs to another account.",
+    api_key: "API key: no plan limits.", unavailable: "Usage could not be read just now." };
+  function acctRow(a, list) {
+    const u = a.usage || a.lastGoodUsage || {};
+    const plan = a.plan ? a.plan.label : "";
+    const wins = acctWin("5 h", u.fiveHour) + acctWin("7 days", u.sevenDay) + (u.scoped || []).map((w) => acctWin(w.name + " 7 d", w)).join("");
+    const note = a.usageStatus && a.usageStatus !== "ok" ? `<div class="hint">${esc(USAGE_STATUS[a.usageStatus] || a.usageStatus)}</div>` : "";
+    const until = a.usableAt && !a.active ? `<div class="hint" style="color:var(--warn)">At its limit until ${esc(new Date(a.usableAt).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" }))}</div>` : "";
+    const btn = a.active ? `<span class="chip good">${icon("check", "sm")}In use</span>`
+      : `<button class="btn sm" data-acct-switch="${a.number}" data-acct-name="${esc(a.email || acctName(a))}"${a.disabled ? ' title="Held out of rotation in cswap; you can still switch to it"' : ""}>${icon("repeat", "sm")}Switch</button>`;
+    return `<div class="arow${a.active ? " on" : ""}">
+      <div class="ahead"><span class="anum num">${a.number}</span><div class="aname"><strong class="truncate">${esc(acctName(a))}</strong><span>${esc([a.alias ? a.email : "", a.organizationName, plan].filter(Boolean).join(" · "))}</span></div>${btn}</div>
+      ${wins ? `<div class="awins">${wins}</div>` : ""}${until}${note}</div>`;
+  }
+  function acctMenu() {
+    const A = ACCTS || {};
+    if (A.error) return `<div class="amenu-h"><strong>Claude accounts</strong></div><div class="hint" style="padding:4px 10px 10px;color:var(--bad)">cswap did not answer: ${esc(A.error)}</div>`;
+    const list = (A.list && A.list.accounts) || [];
+    if (!list.length) return `<div class="amenu-h"><strong>Claude accounts</strong></div><div class="hint" style="padding:4px 10px 10px">No accounts yet. In a terminal run <code>cswap add</code> to save the one you are logged in with, and <code>cswap login</code> to add another.</div>`;
+    const warm = list.filter((a) => a.usableAt).length;
+    return `<div class="amenu-h"><strong>Claude accounts</strong><span class="grow"></span><span class="hint">read ${esc(rel(A.read_at))}</span><button class="icon-btn sm" data-acct-refresh title="Read usage again" aria-label="Read usage again">${icon("refresh-cw", "sm")}</button></div>
+      ${list.map((a) => acctRow(a, list)).join("")}
+      <div class="hint amenu-f">Switching changes the login for every Claude Code session on this Mac. It is only done when you press Switch.</div>`;
+  }
+  function paintAcct() {
+    const wrap = $("#tb-acct");
+    if (!wrap) return;
+    const menu = $(".menu", wrap), sheet = $(".scrim[data-acct] .amenu");
+    if (sheet) sheet.innerHTML = acctMenu();
+    if (menu && !menu.hidden) { menu.innerHTML = acctMenu(); return; }
+    const A = ACCTS;
+    if (!A || !A.installed) { wrap.innerHTML = ""; wrap.hidden = true; return; }
+    wrap.hidden = false;
+    const list = (A.list && A.list.accounts) || [];
+    const on = list.find((a) => a.active);
+    let face, title;
+    if (A.error) { face = `${icon("triangle-alert", "sm")}<span class="lbl">Accounts</span>`; title = "cswap did not answer"; }
+    else if (!on) { face = `${icon("user", "sm")}<span class="lbl">Accounts</span>`; title = list.length ? "No account is active" : "No accounts added to cswap yet"; }
+    else {
+      const u = on.usage || on.lastGoodUsage || {}, h = u.fiveHour ? Math.round(u.fiveHour.pct) : null, d = u.sevenDay ? Math.round(u.sevenDay.pct) : null;
+      const worst = Math.max(h || 0, d || 0);
+      face = `${icon("user", "sm")}<span class="lbl truncate" style="max-width:150px">${esc(acctName(on))}</span>${worst || worst === 0 ? `<span class="meter ${acctLevel(worst)} amini" aria-hidden="true"><i style="width:${Math.min(100, worst)}%"></i></span>` : ""}`;
+      title = `Claude account in use: ${on.email}` + (h != null ? ` · 5 h ${h}%` : "") + (d != null ? ` · 7 days ${d}%` : "");
+    }
+    // a phone gets a sheet: menus there are pinned above the tab bar, which the top bar cannot hold
+    wrap.innerHTML = matchMedia("(max-width: 720px)").matches
+      ? `<button class="btn sm ghost" data-acct-sheet title="${esc(title)}" aria-label="${esc(title)}">${face}</button>`
+      : `<button class="btn sm ghost" data-menu-toggle title="${esc(title)}" aria-label="${esc(title)}">${face}</button><div class="menu amenu" hidden>${acctMenu()}</div>`;
+  }
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("#tb-acct [data-menu-toggle]");
+    if (t) { const m = t.parentElement.querySelector(".menu"); if (m) m.innerHTML = acctMenu(); loadAccounts(); return; }
+    if (e.target.closest("[data-acct-sheet]")) {
+      const s = modal(`<div class="amenu sheet">${acctMenu()}</div><div class="modal-foot"><button class="btn" data-close>Close</button></div>`);
+      s.dataset.acct = "1";
+      loadAccounts();
+      return;
+    }
+    if (e.target.closest("[data-acct-refresh]")) { e.stopPropagation(); loadAccounts(true); return; }
+    const sw = e.target.closest("[data-acct-switch]");
+    if (!sw) return;
+    const to = sw.dataset.acctSwitch, name = sw.dataset.acctName;
+    const st = STATE || { sessions: [] };
+    const working = live(st).filter((s) => s.status === "busy").length;
+    closeMenus();
+    const sheet = $(".scrim[data-acct]");
+    if (sheet) close(sheet);
+    const s = confirm({
+      title: `Switch Claude Code to ${name}?`,
+      body: `Every Claude Code session on this Mac uses this account from its next request, within about 30 seconds.` +
+        (working ? ` <strong>${working} session${working === 1 ? " is" : "s are"} working right now.</strong>` : "") +
+        ` An open session may stop with &ldquo;This session belongs to another account&rdquo; until it is answered in its terminal. To let open sessions carry on, run <code>cswap config set claude.disableAccountDialog true</code> once, then restart them.`,
+      action: "Switch", icon: "repeat",
+      onConfirm: async () => { if (await run(null, "account_switch", { to }, null, "user-check")) loadAccounts(true); },
+    });
+    return s;
+  });
+  setInterval(() => { if (!document.hidden && !$("#tb-acct .menu:not([hidden])")) loadAccounts(); }, 60000);
 
   /* ── Dialogs ── */
   const close = (m) => { const s = typeof m === "string" ? document.getElementById(m) : m; if (s && !s.dataset.busy) { s.hidden = true; if (s.dataset.temp) s.remove(); const f = s.onclosed; if (f) { s.onclosed = null; f(); } } };
@@ -622,6 +723,7 @@
   function page(fn) {
     renderPage = fn;
     refresh();
+    loadAccounts();
     if (window.AA && AA.live) setInterval(() => { if (!document.hidden) refresh(); }, 4000);
     document.addEventListener("aa-changed", () => { closeMenus(); refresh(); });
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

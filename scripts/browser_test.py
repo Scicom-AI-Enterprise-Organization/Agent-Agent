@@ -60,6 +60,7 @@ subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], check
 subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
 os.makedirs(os.path.join(WORK, "fakebin"))   # "claude" is a stand-in, for the button that has a model write the message
 shutil.copy(os.path.join(HERE, "fake_judge.py"), os.path.join(WORK, "fakebin", "claude"))
+shutil.copy(os.path.join(HERE, "fake_cswap.py"), os.path.join(WORK, "fakebin", "cswap"))  # claude-swap, for the accounts menu
 env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
            AA_RESTORE="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
 daemon = subprocess.Popen([BIN, "serve"], env=env, stdout=open(os.path.join(WORK, "log"), "w"), stderr=subprocess.STDOUT)
@@ -142,6 +143,21 @@ try:
     sql("update messages set delivered_at = created_at + interval '5 seconds'")
     v, log = browse("messages.html", MSG)
     ok("EXCEPTION" not in log and v[:1] == ["4 / 1 / 1 / you \u2192 %s / true" % name], "the Messages page has its tiles, the per-day chart and who writes to whom", (v, log))
+
+    print("claude accounts")
+    CHIPT = "(() => { const b = document.querySelector('#tb-acct [data-menu-toggle]'); return b ? b.getAttribute('title') : 'no account chip'; })()"
+    OPEN = "(() => { document.querySelector('#tb-acct [data-menu-toggle]').click(); return 'clicked'; })()"
+    MENU = "(() => { const m = document.querySelector('#tb-acct .menu:not([hidden])'); if (!m) return 'menu closed'; return [...m.querySelectorAll('.arow')].map((r) => r.querySelector('strong').textContent + (r.classList.contains('on') ? '*' : '') + ':' + r.querySelectorAll('.aw').length + ':' + !!r.querySelector('[data-acct-switch]')).join(' | '); })()"
+    SWITCH = "(() => { const b = document.querySelector('#tb-acct [data-acct-switch]'); if (!b) return 'no Switch'; b.click(); return (document.querySelector('.scrim:not([hidden]) h2') || {}).textContent || 'no dialog'; })()"
+    v, log = browse("index.html", CHIPT, OPEN, MENU, SWITCH, CONFIRM, TOAST, "new Promise((r) => setTimeout(r, 1500)).then(() => 1)", CHIPT)
+    ok("EXCEPTION" not in log and v[0].startswith("Claude account in use: one@example.com") and "5 h 12%" in v[0], "the top bar shows the Claude account in use and its usage", (v, log))
+    ok(v[2] == "one@example.com*:2:false | two@example.com:2:true", "its menu lists each account with its 5-hour and 7-day usage, and Switch on the others", v)
+    ok(v[3] == "Switch Claude Code to two@example.com?" and v[4] == "clicked", "Switch asks first", v)
+    ok("Switched to Account-2 (two@example.com)" in v[5] and v[7].startswith("Claude account in use: two@example.com"), "and then switches, and the chip follows", v)
+    ok(sql("select count(*) from events where kind = 'account_switched' and detail like 'Switched to Account-2%'") == "1", "the switch is in the activity log", sql("select kind, detail from events where kind like 'account%'"))
+    out = subprocess.run([BIN, "mcp"], input='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"account_switch","arguments":{"to":"1"}}}\n', capture_output=True, text=True, env=env, timeout=20).stdout
+    still = json.load(open(os.path.join(WORK, "fakebin", "cswap.json")))["active"]
+    ok('"isError":true' in out and "no tool account_switch" in out and still == 2, "a session cannot switch accounts through its tools", (out, still))
 
     print("activity page")
     sql("delete from events; insert into events (session_id, kind, detail, created_at) select '%s', case when i %% 2 = 0 then 'nudge' else 'verdict' end, 'row ' || i, now() - (i || ' seconds')::interval from generate_series(1, 130) i" % SID)

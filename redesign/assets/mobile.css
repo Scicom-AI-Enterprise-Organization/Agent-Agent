@@ -9,6 +9,7 @@
 .crumbs > a[data-back] > .icon { display: none; }
 
 @media (max-width: 720px) {
+  .acct .amini { width: 26px; }
   :root { --topbar-h: 50px; --tabbar-h: 56px; --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px); }
   html { -webkit-text-size-adjust: 100%; }
   body { -webkit-tap-highlight-color: transparent; }

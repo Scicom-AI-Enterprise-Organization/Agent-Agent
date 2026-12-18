@@ -301,3 +301,33 @@
 .hbars.pairs .hb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stat .v.names { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
 .stat .v.names small { margin: 0 2px; }
+
+/* Claude accounts (claude-swap) in the top bar */
+.acct { position: relative; display: inline-flex; }
+.acct[hidden] { display: none; }
+.acct > .btn { gap: 7px; }
+.meter.amini { width: 34px; height: 5px; flex: none; }
+.menu.amenu { right: 0; top: calc(100% + 4px); width: 380px; max-width: calc(100vw - 24px); max-height: min(70vh, 620px); overflow: auto; padding: 6px; }
+.amenu.sheet { padding: 14px 10px 4px; }
+.amenu-h { display: flex; align-items: center; gap: 8px; padding: 6px 8px 8px; font-size: 13px; }
+.amenu-h .icon-btn.sm { width: 26px; height: 26px; }
+.amenu-f { padding: 8px 10px 4px; border-top: 1px solid var(--border); margin-top: 4px; line-height: 1.45; }
+.arow { padding: 9px 10px; border-radius: 8px; }
+.arow + .arow { margin-top: 2px; }
+.arow.on { background: var(--surface-2); }
+.ahead { display: flex; align-items: center; gap: 10px; }
+.anum { flex: none; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 11.5px; background: var(--surface-3); color: var(--text-2); }
+.arow.on .anum { background: var(--run); color: #fff; }
+.aname { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.aname strong { font-size: 13px; font-weight: 550; }
+.aname span { font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ahead .btn { width: auto; height: 28px; padding: 0 10px; border: 1px solid var(--border); background: var(--surface); }
+.ahead .btn:hover { background: var(--surface-3); }
+.ahead .chip { flex: none; }
+.awins { display: grid; gap: 5px; margin: 8px 0 0 32px; }
+.aw { display: grid; grid-template-columns: 74px 1fr 38px auto; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-2); }
+.aw .meter { height: 5px; }
+.awp { text-align: right; color: var(--text); }
+.awr { color: var(--text-3); white-space: nowrap; min-width: 82px; }
+.arow .hint { margin: 6px 0 0 32px; font-size: 11.5px; }
+@media (max-width: 1240px) { .acct .lbl { display: none; } }

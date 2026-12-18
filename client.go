@@ -232,6 +232,17 @@ func schemaOf(required []string, props map[string]string) map[string]any {
 	return map[string]any{"type": "object", "properties": p, "required": required}
 }
 
+// isMCPTool: sessions may only call the tools listed for them, never the dashboard's own ops
+// (switching accounts, pairing phones and the like).
+func isMCPTool(name string) bool {
+	for _, t := range mcpTools {
+		if t.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 var mcpTools = []tool{
 	{"whoami", "Show this session's agent-agent name, its active goal with progress notes, and unread message count.",
 		schemaOf(nil, nil)},
@@ -328,8 +339,10 @@ func runMCP(cfg Config) error {
 				}
 			}
 			var resp opResp
-			err := post(cfg, "/op", opReq{Op: p.Name, PID: pid, Args: args}, 30*time.Second, &resp)
-			if err != nil {
+			err := error(nil)
+			if !isMCPTool(p.Name) {
+				resp = opResp{OK: false, Text: "agent-agent has no tool " + p.Name}
+			} else if err = post(cfg, "/op", opReq{Op: p.Name, PID: pid, Args: args}, 30*time.Second, &resp); err != nil {
 				resp = opResp{OK: false, Text: "agent-agent daemon unreachable: " + err.Error()}
 			}
 			reply(m.ID, map[string]any{

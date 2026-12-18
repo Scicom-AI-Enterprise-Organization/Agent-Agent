@@ -217,6 +217,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		b, _ := json.Marshal(s.suggestGoals(ctx, alive))
 		return string(b), nil
 
+	case "account_switch": // switch the Claude account, on a person's request only
+		return s.switchAccount(ctx, a["to"])
+
 	case "message_draft": // write out a message from the human's note (sends nothing)
 		d, err := s.draftMessage(ctx, a["to"], a["note"])
 		if err != nil {
