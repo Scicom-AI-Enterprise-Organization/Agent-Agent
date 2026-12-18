@@ -139,10 +139,22 @@ try:
     ok(v[5:6] == ["0 cards, 0 finished, 0 of 1 goals · only finished Show all"], "a tile filters the page", v)
 
     print("messages page")
-    MSG = "(() => [document.querySelectorAll('#tiles .stat').length, (document.querySelector('#tiles .stat .v') || {}).textContent, document.querySelectorAll('#perday svg.chart').length, [...document.querySelectorAll('#pairs .hb-name')].map((x) => x.textContent).join(','), (document.querySelector('#feed .msg .hd') || {}).textContent.includes('read after')].join(' / '))()"
+    MSG = "(() => [document.querySelectorAll('#tiles .stat').length, (document.querySelector('#tiles .stat .v') || {}).textContent, document.querySelectorAll('#perday svg.chart').length, [...document.querySelectorAll('#pairs .sk-node')].map((x) => x.textContent).join(','), (document.querySelector('#feed .msg .hd') || {}).textContent.includes('read after')].join(' / '))()"
     sql("update messages set delivered_at = created_at + interval '5 seconds'")
     v, log = browse("messages.html", MSG)
-    ok("EXCEPTION" not in log and v[:1] == ["4 / 1 / 1 / you \u2192 %s / true" % name], "the Messages page has its tiles, the per-day chart and who writes to whom", (v, log))
+    ok("EXCEPTION" not in log and v[:1] == ["4 / 1 / 1 / you1,%s1 / true" % name], "the Messages page has its tiles, the per-day chart and who writes to whom", (v, log))
+
+    sql("insert into messages (from_session, from_name, to_session, body, created_at, delivered_at) select '%s', '%s', '%s', 'note ' || i, now() - (i || ' minutes')::interval, now() from generate_series(1, 30) i" % (SID, name, SID))
+    PAGE = "(() => [document.querySelector('#totals').textContent, (document.querySelector('#pager .pager') || {}).textContent || 'no pager', document.querySelectorAll('#feed .msg').length].join(' / '))()"
+    OLDER = "(() => { document.querySelector('#pager [data-pg=\"1\"]').click(); return 'clicked'; })()"
+    WAIT = "new Promise((r) => setTimeout(r, 800)).then(() => 1)"
+    NODE = "(() => { const g = [...document.querySelectorAll('#pairs .sk-node')].find((x) => x.textContent.startsWith('you')); if (!g) return 'no node'; g.dispatchEvent(new MouseEvent('click', { bubbles: true })); return 'clicked'; })()"
+    v, log = browse("messages.html", PAGE, OLDER, WAIT, PAGE, NODE, WAIT, "location.search", PAGE)
+    ok("EXCEPTION" not in log and v[:1] == ["31 of 31 messages / 1\u201325 of 31Page 1 of 2NewerOlder / 25"], "the message list comes 25 at a time, with a pager", (v, log))
+    ok(v[3:4] == ["31 of 31 messages / 26\u201331 of 31Page 2 of 2NewerOlder / 6"], "Older shows the rest", v)
+    ok(v[6:8] == ["?from=you", "1 of 31 messages / no pager / 1"], "picking a sender in who-writes-to-whom shows only theirs, and says so in the address", v)
+    v, log = browse("messages.html?from=%s&to=%s" % (name, name), PAGE)
+    ok(v[:1] == ["30 of 31 messages / 1\u201325 of 30Page 1 of 2NewerOlder / 25"], "a from and to in the address filter the list", (v, log))
 
     print("claude accounts")
     CHIPT = "(() => { const b = document.querySelector('#tb-acct [data-menu-toggle]'); return b ? b.getAttribute('title') : 'no account chip'; })()"
@@ -170,6 +182,14 @@ try:
     ok(v[2].startswith("50 / row 51 / 51–100 of 130") and v[4].startswith("30 / row 101 / 101–130 of 130"), "Older goes through the pages to the last one", v)
     ok(v[6].startswith("50 / row 1 / 1–50 of 130"), "Newest goes back to the first", v)
     ok(v[8].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[8], "a filter starts again from its first page", v)
+
+    print("folders")
+    post("/hook", {"input": dict(hook_event_name="SessionStart", session_id="eeeeeeee-0000-0000-0000-0000000000c5", cwd="/tmp/clickproj", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
+    GRP = "(() => [document.querySelectorAll('#rows tr.grp').length, document.querySelectorAll('#rows tr.in-grp').length, (document.querySelector('#rows .grp-n') || {}).textContent || ''].join(' / '))()"
+    TOG = "(() => { document.querySelector('#grp').click(); return 'clicked'; })()"
+    v, log = browse("index.html", GRP, TOG, GRP, TOG, GRP)
+    ok("EXCEPTION" not in log and v[:1] == ["1 / 2 / 1 Claude Code \u00b7 1 Codex"], "sessions in the same folder are grouped under it", (v, log))
+    ok(v[2:3] == ["0 / 0 / "] and v[4:5] == v[:1], "Group by folder turns it off and on", v)
 finally:
     daemon.terminate()
     subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], stderr=subprocess.DEVNULL)

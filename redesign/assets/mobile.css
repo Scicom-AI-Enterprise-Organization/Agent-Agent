@@ -223,3 +223,12 @@
   .gdone > .tx, .gdone > .m { grid-column: 1 / -1; }
   .gdone .t { white-space: normal; }
 }
+
+@media (max-width: 720px) {
+  /* a folder of grouped sessions: a heading over its cards, not a card of its own */
+  .tbl-card .tbl tr.grp { margin: 16px 0 6px; background: none; border: 0; border-radius: 0; }
+  .tbl tr.grp .grp-h { padding: 0 4px; }
+  .tbl tr.grp .grp-note { margin-left: 0; flex-basis: 100%; }
+  .tbl-card .tbl tr.in-grp { border-left: 3px solid var(--border-strong); }
+  .tbl tr.in-grp td:first-child { box-shadow: none; }
+}

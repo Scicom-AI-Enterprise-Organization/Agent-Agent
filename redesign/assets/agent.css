@@ -332,3 +332,40 @@
 .awr { color: var(--text-3); white-space: nowrap; min-width: 82px; }
 .arow .hint { margin: 6px 0 0 32px; font-size: 11.5px; }
 @media (max-width: 1240px) { .acct .lbl { display: none; } }
+
+/* Who writes to whom (Charts.sankey) */
+.sankey .sk-band { opacity: .42; stroke: var(--surface); stroke-width: 1; transition: opacity .12s; }
+.sankey .sk-band.off { opacity: .1; }
+.sankey .sk-band.on { opacity: .62; }
+.sankey.hovering .sk-band { opacity: .12; }
+.sankey.hovering .sk-band.hi { opacity: .78; }
+.sankey .sk-hit { fill: none; stroke: transparent; cursor: pointer; }
+.sankey .sk-node { cursor: pointer; }
+.sankey .sk-node.other { cursor: default; }
+.sankey .sk-node:focus { outline: none; }
+.sankey .sk-node:focus-visible .sk-label, .sankey .sk-node.on .sk-label { font-weight: 650; fill: var(--text); }
+.sankey .sk-node.on rect:first-child { stroke: var(--text); stroke-width: 1.5; }
+.sankey .sk-hitbox { fill: transparent; }
+.sankey .sk-label { font: 500 12.5px var(--font-sans); fill: var(--text-2); }
+.sankey .sk-node.other .sk-label { fill: var(--text-3); font-style: italic; }
+.sankey .sk-n { font: 600 12px var(--font-mono); fill: var(--text-3); font-variant-numeric: tabular-nums; }
+.mfilter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mfilter .dd { width: 190px; }
+.mfilter .lbl { font-size: 12.5px; color: var(--text-3); }
+@media (max-width: 720px) {
+  .mfilter { display: grid; grid-template-columns: 38px minmax(0, 1fr); width: 100%; }
+  .mfilter .dd { width: 100%; }
+  .mfilter .btn { grid-column: 2; justify-self: start; }
+}
+
+/* Sessions grouped by folder */
+.tbl tr.grp td { padding: 0; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.tbl tr.grp:hover td { background: var(--surface-2); }
+.grp-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 20px; font-size: 12.5px; color: var(--text-3); }
+.grp-h .icon { width: 14px; height: 14px; color: var(--text-3); }
+.grp-p { color: var(--text); font-weight: 500; }
+.grp-n { color: var(--text-2); }
+.grp-note { margin-left: auto; }
+.tbl tr.in-grp td:first-child { box-shadow: inset 3px 0 0 var(--border-strong); }
+.gtoggle[aria-pressed="true"] { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
+.gtoggle[aria-pressed="true"] .icon { color: var(--accent-text); }

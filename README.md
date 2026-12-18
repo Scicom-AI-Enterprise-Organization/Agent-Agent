@@ -120,7 +120,7 @@ A prompt you type yourself resets the counts. A session that hit a **usage limit
 
 ## Between sessions
 
-Each session gets a name: its folder name, with `-2`, `-3` added when two sessions share a folder. These MCP tools are available in every session:
+Each session gets a name: its folder name (`<folder>-codex` for a Codex session), with `-2`, `-3` added when two sessions share a folder. These MCP tools are available in every session:
 
 | Tool | What it does |
 | --- | --- |
@@ -132,6 +132,14 @@ Each session gets a name: its folder name, with `-2`, `-3` added when two sessio
 | `claim`, `release`, `resources` | take a shared resource for a while, give it back, see what is taken |
 
 **Messages.** A working session reads a message after its next tool call. One that is about to stop reads it before stopping. An idle one is woken up: the supervisor types a short prompt into its terminal.
+
+**Sessions in the same folder.** A Claude Code and a Codex session on one repo (or two of either) share its files, so they are put in touch:
+
+- a session that starts in a folder is told who else works there and what they are doing, and the others are told it started;
+- when one sets a goal or finishes it, the others in the folder hear about it;
+- when one changes a file (Edit, Write, Codex's apply_patch) that another one changed in the last 30 minutes, it is told to check with the other before going on, and the other is told the file changed under it.
+
+These notes reach a session at its next step. They never wake an idle one; a `send` between them still does. `whoami` lists the folder's other sessions. On the dashboard, sessions sharing a folder are grouped under it.
 
 **The board.** `claim gpu-1023:4 for 90 minutes` succeeds for the first session and fails for the second, which is told who holds it and until when. A claim ends when it is released, when its time runs out, or when its session exits. A session is told what is claimed when it starts. You can post facts and release claims from the **Board** page or with `agent-agent board`.
 
@@ -182,10 +190,10 @@ or **Open dashboard** in the menu bar.
 
 | Page | What is on it |
 | --- | --- |
-| **Sessions** | every session, its status, its goal and the latest progress line; **Set all goals**; what needs you |
+| **Sessions** | every session, its status, its goal and the latest progress line, with sessions that share a folder grouped under it (**Group by folder** turns that off); **Set all goals**; what needs you |
 | a session's own page | its goal and notes, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
 | **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; a card per open goal saying in words what is happening now and what happens next, with where the time went since it was set |
-| **Messages** | messages a day, who writes to whom, how long a message waits to be read, and every message relayed between sessions |
+| **Messages** | who writes to whom as a Sankey chart (pick a band or a name to filter the list), messages a day, how long a message waits to be read, and every message relayed, 25 to a page, filtered by sender, recipient, text and whether it was read. `?from=<name>&to=<name>` links to one line |
 | the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
 | **Board** | claimed resources and shared facts |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
@@ -348,6 +356,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `infer.go`, `draft.go` | proposing a goal from a session's transcript; writing out a message from a note |
 | `codex.go` | Codex sessions: finding their terminal, reading rollouts, `codex queue`, installing hooks and MCP |
 | `cswap.go` | Claude accounts through claude-swap |
+| `folder.go` | sessions in the same folder: who is there, their goals, files both changed |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go` | shared facts and resource claims |

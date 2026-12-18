@@ -538,5 +538,178 @@
     host.appendChild(d);
   }
 
-  window.Charts = { columns, hbars, split, hours, lanes, num };
+  /* Who writes to whom: senders on the left, recipients on the right, a band for each pair as
+     wide as its message count. Bands take the sender's kind colour (from you / between sessions);
+     what is picked stays strong and the rest fades. Only the busiest names get a node of their
+     own: the rest share one "others" node on each side.
+     opt: { pairs:[{from,to,n,unread}], kinds:[{key,name,color}], kindOf(from) → key, sel:{from,to},
+            onPick({from,to}), max, label, emptyText } */
+  function sankey(host, opt) {
+    host.textContent = "";
+    host.classList.add("chart-host");
+    const OTHER = "\u0000other";
+    const sum = (arr, f) => arr.reduce((a, x) => a + f(x), 0);
+    const pairs0 = opt.pairs.filter((p) => p.n > 0);
+    if (!pairs0.length) { host.appendChild(h("div", "chart-none", opt.emptyText || "Nothing in this window")); return; }
+    const W = Math.max(300, Math.round(host.clientWidth) || 920), narrow = W < 560, max = opt.max || (narrow ? 7 : 12);
+    const totals = (key) => { const t = {}; pairs0.forEach((p) => { t[p[key]] = (t[p[key]] || 0) + p.n; }); return Object.entries(t).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); };
+    const keep = (key) => { const t = totals(key); return new Set((t.length > max ? t.slice(0, max - 1) : t).map((x) => x[0])); };
+    const kf = keep("from"), kt = keep("to");
+    const merged = {};
+    pairs0.forEach((p) => {
+      const f = kf.has(p.from) ? p.from : OTHER, t = kt.has(p.to) ? p.to : OTHER, k = f + "\u0001" + t;
+      const m = merged[k] || (merged[k] = { from: f, to: t, n: 0, unread: 0, kind: opt.kindOf(p.from), parts: 0 });
+      m.n += p.n; m.unread += p.unread || 0; m.parts++;
+      if (m.kind !== opt.kindOf(p.from)) m.kind = "mixed";
+    });
+    const pairs = Object.values(merged);
+    const side = (key) => {
+      const t = {}; pairs.forEach((p) => { t[p[key]] = (t[p[key]] || 0) + p.n; });
+      return Object.entries(t).sort((a, b) => (a[0] === OTHER) - (b[0] === OTHER) || b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, n]) => ({ name, n }));
+    };
+    const L = side("from"), R = side("to"), total = sum(pairs, (p) => p.n);
+    const others = (key, set) => new Set(pairs0.map((p) => p[key]).filter((x) => !set.has(x))).size;
+    const label = (nd, key, set) => (nd.name === OTHER ? `${others(key, set)} others` : nd.name);
+
+    if (opt.kinds && opt.kinds.length > 1) {
+      const lg = h("div", "legend");
+      opt.kinds.forEach((k) => { const it = h("span"); const sw = h("i"); sw.style.background = k.color; it.append(sw, document.createTextNode(k.name)); lg.appendChild(it); });
+      host.appendChild(lg);
+    }
+    const gap = 8, nodeW = 10, lab = narrow ? 120 : 200, rowH = narrow ? 26 : 30;
+    const ph = Math.max(narrow ? 180 : 220, Math.max(L.length, R.length) * rowH), T = 6;
+    const x0 = lab, x1 = W - lab - nodeW, mid = (x0 + nodeW + x1) / 2;
+    // every name gets at least a label's height: the small ones are spaced out and the scale shrinks
+    // to make room, so labels never pile up on each other
+    const MIN = 16;
+    const fit = (nodes) => {
+      let k = (ph - gap * (nodes.length - 1)) / total;
+      for (let i = 0; i < 6; i++) {
+        const small = nodes.filter((nd) => nd.n * k < MIN), big = sum(nodes, (nd) => (nd.n * k < MIN ? 0 : nd.n));
+        if (!big) break;
+        k = Math.max(0.5, (ph - gap * (nodes.length - 1) - MIN * small.length) / big);
+      }
+      return k;
+    };
+    const k = Math.min(fit(L), fit(R));
+    const place = (nodes) => {
+      const used = sum(nodes, (nd) => Math.max(MIN, nd.n * k)) + gap * (nodes.length - 1);
+      let y = T + Math.max(0, (ph - used) / 2);
+      nodes.forEach((nd) => {
+        nd.h = Math.max(2, nd.n * k); nd.sy = y; nd.sh = Math.max(MIN, nd.h);
+        nd.y = y + (nd.sh - nd.h) / 2; nd.off = 0; y += nd.sh + gap;
+      });
+      return y - gap + T;
+    };
+    const H = Math.max(place(L), place(R), ph + T * 2);
+    const li = Object.fromEntries(L.map((nd, i) => [nd.name, i])), ri = Object.fromEntries(R.map((nd, i) => [nd.name, i]));
+    // bands leave each sender in the order of their recipients, and arrive in the order of their senders
+    pairs.forEach((p) => { p.w = Math.max(1.5, p.n * k); });
+    pairs.slice().sort((a, b) => li[a.from] - li[b.from] || ri[a.to] - ri[b.to]).forEach((p) => { const nd = L[li[p.from]]; p.y0 = nd.y + nd.off; nd.off += p.n * k; });
+    pairs.slice().sort((a, b) => ri[a.to] - ri[b.to] || li[a.from] - li[b.from]).forEach((p) => { const nd = R[ri[p.to]]; p.y1 = nd.y + nd.off; nd.off += p.n * k; });
+
+    const svg = el("svg", { class: "chart sankey", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label || "Who writes to whom" });
+    host.appendChild(svg);
+    const color = (p) => (opt.kinds.find((x) => x.key === p.kind) || { color: "var(--text-3)" }).color;
+    const sel = opt.sel || {};
+    const picked = (p) => (!sel.from || p.from === sel.from) && (!sel.to || p.to === sel.to);
+    const any = !!(sel.from || sel.to);
+    const gBands = el("g"), gHit = el("g"), gNodes = el("g");
+    svg.append(gBands, gHit, gNodes);
+    const xa = x0 + nodeW, xb = x1;
+    pairs.forEach((p) => {
+      const a = p.y0, b = p.y1, w = p.w;
+      const d = `M${xa},${a} C${mid},${a} ${mid},${b} ${xb},${b} L${xb},${b + w} C${mid},${b + w} ${mid},${a + w} ${xa},${a + w} Z`;
+      p.band = el("path", { class: "sk-band" + (any ? (picked(p) ? " on" : " off") : ""), d, fill: color(p) });
+      gBands.appendChild(p.band);
+      const c0 = a + w / 2, c1 = b + w / 2;
+      p.hit = el("path", { class: "sk-hit", d: `M${xa},${c0} C${mid},${c0} ${mid},${c1} ${xb},${c1}`, "stroke-width": Math.max(w, 10) });
+      gHit.appendChild(p.hit);
+    });
+    const nodes = [];
+    const drawNode = (nd, left) => {
+      const x = left ? x0 : x1, key = left ? "from" : "to", set = left ? kf : kt;
+      const on = any && ((left && sel.from === nd.name) || (!left && sel.to === nd.name));
+      const g = el("g", { class: "sk-node" + (nd.name === OTHER ? " other" : "") + (on ? " on" : ""), tabindex: nd.name === OTHER ? -1 : 0, role: nd.name === OTHER ? "presentation" : "button",
+        "aria-label": `${left ? "Messages from" : "Messages to"} ${label(nd, key, set)}: ${nd.n}` });
+      const kinds = new Set(pairs.filter((p) => p[key] === nd.name).map((p) => p.kind));
+      const fill = left && kinds.size === 1 ? color({ kind: [...kinds][0] }) : "var(--text-3)";
+      g.appendChild(el("rect", { x, y: nd.y, width: nodeW, height: nd.h, rx: 2, fill }));
+      const maxCh = Math.max(4, Math.floor((lab - 22 - String(nd.n).length * 7.5 - 6) / 6.8));
+      let name = label(nd, key, set);
+      if (name.length > maxCh) name = name.slice(0, maxCh - 1) + "…";
+      const ty = nd.y + nd.h / 2 + 4;
+      const t = el("text", { class: "sk-label", x: left ? x - 8 : x + nodeW + 8, y: ty, "text-anchor": left ? "end" : "start" });
+      const nm = el("tspan", {}, name), ct = el("tspan", { class: "sk-n", dx: 6 }, String(nd.n));
+      if (left) t.append(nm, ct); else t.append(nm, ct);
+      g.appendChild(t);
+      g.appendChild(el("rect", { class: "sk-hitbox", x: left ? 0 : x1, y: nd.sy - gap / 2, width: lab + nodeW, height: nd.sh + gap }));
+      gNodes.appendChild(g);
+      nodes.push({ g, nd, left, key });
+    };
+    L.forEach((nd) => drawNode(nd, true));
+    R.forEach((nd) => drawNode(nd, false));
+
+    const tip = tooltip(host);
+    const say = (title, lines, px, py) => {
+      tip.textContent = "";
+      tip.appendChild(h("div", "ctip-h", title));
+      lines.forEach(([b, s]) => { const row = h("div", "ctip-r"); row.append(h("i"), h("b", "", b), h("span", "", s)); tip.appendChild(row); });
+      tip.hidden = false;
+      const box = svg.getBoundingClientRect(), hb = host.getBoundingClientRect();
+      const x = (px / W) * box.width + (box.left - hb.left), y = (py / H) * box.height + (box.top - hb.top);
+      tip.style.left = Math.min(Math.max(8, x - tip.offsetWidth / 2), hb.width - tip.offsetWidth - 8) + "px";
+      tip.style.top = Math.max(0, y - tip.offsetHeight - 12) + "px";
+    };
+    const nameOf = (n, key, set) => (n === OTHER ? label({ name: OTHER }, key, set) : n);
+    const hover = (list) => { pairs.forEach((p) => { p.band.classList.toggle("hi", list.includes(p)); }); svg.classList.toggle("hovering", list.length > 0); };
+    const leave = () => { tip.hidden = true; hover([]); };
+    pairs.forEach((p) => {
+      const enter = (e) => {
+        hover([p]);
+        const box = svg.getBoundingClientRect();
+        say(`${nameOf(p.from, "from", kf)} → ${nameOf(p.to, "to", kt)}`, [[String(p.n), p.n === 1 ? "message" : "messages"], [String(p.unread), "not read yet"]],
+          ((e.clientX - box.left) / box.width) * W, ((e.clientY - box.top) / box.height) * H);
+      };
+      p.hit.addEventListener("pointermove", enter);
+      p.hit.addEventListener("pointerdown", enter);
+      p.hit.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") leave(); });
+      p.hit.addEventListener("click", () => { if (p.from !== OTHER && p.to !== OTHER && opt.onPick) opt.onPick(sel.from === p.from && sel.to === p.to ? {} : { from: p.from, to: p.to }); });
+    });
+    nodes.forEach(({ g, nd, left, key }) => {
+      const mine = pairs.filter((p) => p[key] === nd.name);
+      const enter = () => {
+        hover(mine);
+        const set = left ? kf : kt;
+        say(left ? `From ${nameOf(nd.name, key, set)}` : `To ${nameOf(nd.name, key, set)}`,
+          [[String(nd.n), nd.n === 1 ? "message" : "messages"], [String(new Set(mine.map((p) => (left ? p.to : p.from))).size), left ? "recipients" : "senders"]],
+          left ? x0 + nodeW + 40 : x1 - 40, nd.y + nd.h / 2);
+      };
+      g.addEventListener("pointerenter", enter);
+      g.addEventListener("focus", enter);
+      g.addEventListener("pointerleave", leave);
+      g.addEventListener("blur", leave);
+      const pick = () => {
+        if (nd.name === OTHER || !opt.onPick) return;
+        const cur = left ? sel.from : sel.to;
+        opt.onPick(Object.assign({}, sel, { [key]: cur === nd.name ? "" : nd.name }));
+      };
+      g.addEventListener("click", pick);
+      g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+    });
+    svg.addEventListener("pointerleave", leave);
+
+    // the table twin: every pair, none folded
+    const d = h("details", "tview");
+    d.appendChild(h("summary", "", "Show as a table"));
+    const wrap = h("div", "tview-scroll"), t = h("table", "tbl"), hr = h("tr");
+    ["From", "To", "Messages", "Not read yet"].forEach((c, i) => hr.appendChild(h("th", i > 1 ? "r" : "", c)));
+    const thead = h("thead"); thead.appendChild(hr); t.appendChild(thead);
+    const tb = h("tbody");
+    pairs0.slice().sort((a, b) => b.n - a.n).forEach((p) => { const tr = h("tr"); tr.append(h("td", "", p.from), h("td", "", p.to), h("td", "r num", String(p.n)), h("td", "r num", String(p.unread || 0))); tb.appendChild(tr); });
+    t.appendChild(tb); wrap.appendChild(t); d.appendChild(wrap);
+    host.appendChild(d);
+  }
+
+  window.Charts = { columns, hbars, split, hours, lanes, sankey, num };
 })();

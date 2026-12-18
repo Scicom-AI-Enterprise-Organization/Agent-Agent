@@ -35,6 +35,7 @@
       <div class="toolbar" style="margin-top:22px">
         <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search name, folder or goal"></label>
         <div class="row wrap" id="chips"></div>
+        <button class="btn sm gtoggle" id="grp" aria-pressed="true" title="Put sessions working in the same folder together"><i data-icon="folder"></i>Group by folder</button>
         <span class="totals" id="totals"></span>
       </div>
       <div class="tbl-card">
@@ -55,6 +56,7 @@
 (function () {
   const { $, $$, esc, icon, rel, home, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, live, needsYou, paused, canPause } = UI;
   let filter = (location.hash || "").slice(1) || "live", q = "";
+  let group = (() => { try { return localStorage.getItem("agent-agent-group") !== "0"; } catch (e) { return true; } })();
   const FILTERS = [
     ["live", "Live", "", (s) => s.status !== "dead" && s.status !== "ended"],
     ["working", "Working", "run", (s) => s.status === "busy"],
@@ -112,21 +114,49 @@
     const F = FILTERS.find((f) => f[0] === filter) || FILTERS[0];
     const rows = st.sessions.filter((s) => pass(F, s)).filter((s) => !q || (s.name + " " + s.cwd + " " + ((s.goal || s.last_goal || {}).text || "")).toLowerCase().includes(q));
     $("#totals").innerHTML = `<b>${rows.length}</b> of ${st.sessions.length} sessions`;
-    $("#rows").innerHTML = rows.map((s) => `
-      <tr data-href="session.html?id=${s.id}">
+    // Sessions sharing a folder go together under the folder, where the first of them would be;
+    // a folder with one session is an ordinary row.
+    const empty = `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("bot")}</div><h3>${st.sessions.length ? "No session matches" : "No sessions yet"}</h3><p>${st.sessions.length ? "Clear the search or pick another filter." : "Start <code>claude</code> or <code>codex</code> in any folder. It shows up here as soon as its first hook fires."}</p></div></td></tr>`;
+    const byDir = {};
+    rows.forEach((s) => { (byDir[s.cwd] = byDir[s.cwd] || []).push(s); });
+    const seq = [];
+    if (group) {
+      const done = new Set();
+      rows.forEach((s) => {
+        if (done.has(s.cwd)) return;
+        const mates = byDir[s.cwd];
+        if (mates.length < 2) return void seq.push({ s });
+        done.add(s.cwd);
+        seq.push({ dir: s.cwd, list: mates });
+        mates.forEach((m, i) => seq.push({ s: m, grouped: true, last: i === mates.length - 1 }));
+      });
+    } else rows.forEach((s) => seq.push({ s }));
+    const kinds = (list) => { const c = list.filter((x) => x.agent === "codex").length, k = list.length - c; return [k ? `${k} Claude Code` : "", c ? `${c} Codex` : ""].filter(Boolean).join(" · "); };
+    const head = (x) => `<tr class="grp"><td colspan="6"><div class="grp-h">${icon("folder")}<span class="mono grp-p" title="${esc(x.dir)}">${esc(home(x.dir))}</span><span class="grp-n">${kinds(x.list)}</span><span class="grp-note">${x.list.filter((m) => m.status !== "dead" && m.status !== "ended").length > 1 ? "Told about each other, and warned when they change the same file" : ""}</span></div></td></tr>`;
+    $("#rows").innerHTML = seq.map((x) => x.dir ? head(x) : row(x.s, x.grouped ? (x.last ? "in-grp last" : "in-grp") : "")).join("") || empty;
+  });
+
+  const row = (s, cls) => `
+      <tr data-href="session.html?id=${s.id}"${cls ? ` class="${cls}"` : ""}>
         <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><a class="t link-plain" href="session.html?id=${s.id}">${esc(s.name)}</a><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>
         <td>${sessionPill(s)}<span class="when">${agentChip(s)}${hostChip(s.host)}${machineChip(s)}</span></td>
         <td>${goalCell(s)}</td>
         <td class="r num">${s.unread ? `<span class="pill run no-dot" title="Delivered at its next tool call, or by waking it">${s.unread}</span>` : '<span class="muted">0</span>'}</td>
         <td><span title="${esc(s.last_seen)}">${rel(s.status === "idle" && s.idle_since ? s.idle_since : s.last_seen)}</span>${s.status === "idle" ? '<span class="s">idle since</span>' : ""}</td>
         <td class="acts"><div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Actions">${icon("ellipsis")}</button>${sessionMenu(s)}</div></td>
-      </tr>`).join("") || `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("bot")}</div><h3>${st.sessions.length ? "No session matches" : "No sessions yet"}</h3><p>${st.sessions.length ? "Clear the search or pick another filter." : "Start <code>claude</code> in any folder. It shows up here as soon as its first hook fires."}</p></div></td></tr>`;
-  });
+      </tr>`;
 
   $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
   $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; history.replaceState(null, "", "#" + filter); document.dispatchEvent(new CustomEvent("aa-changed")); });
   window.addEventListener("hashchange", () => { filter = (location.hash || "").slice(1) || "live"; document.dispatchEvent(new CustomEvent("aa-changed")); });
   $("#rows").addEventListener("click", (e) => { if (e.target.closest("button, a, .menu")) return; const tr = e.target.closest("tr[data-href]"); if (tr) location.href = tr.dataset.href; });
+  $("#grp").setAttribute("aria-pressed", String(group));
+  $("#grp").addEventListener("click", () => {
+    group = !group;
+    $("#grp").setAttribute("aria-pressed", String(group));
+    try { localStorage.setItem("agent-agent-group", group ? "1" : "0"); } catch (e) {}
+    document.dispatchEvent(new CustomEvent("aa-changed"));
+  });
   $("#bc").addEventListener("click", () => sendDialog());
   $("#sg").addEventListener("click", () => UI.suggestDialog());
   // the menu bar's "Set all goals…" lands here

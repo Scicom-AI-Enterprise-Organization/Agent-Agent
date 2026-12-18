@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -246,4 +247,108 @@ func (s *Server) handleMsgStats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, map[string]any{"days": days, "since": since, "until": now, "by_day": series, "pairs": list,
 		"totals": map[string]any{"messages": total, "unread": unread, "from_you": you, "between": total - you, "median_read_sec": median}})
+}
+
+type msgRow struct {
+	ID          int64      `json:"id"`
+	From        string     `json:"from"`
+	To          string     `json:"to"`
+	FromID      string     `json:"from_id"`
+	ToID        string     `json:"to_id"`
+	Body        string     `json:"body"`
+	CreatedAt   time.Time  `json:"created_at"`
+	DeliveredAt *time.Time `json:"delivered_at"`
+}
+
+type nameCount struct {
+	Name string `json:"name"`
+	N    int    `json:"n"`
+}
+
+// GET /api/messages?from=&to=&q=&show=all|pending|you|agents&offset=0&limit=25 : the message
+// list a page at a time, newest first. from is a session name or "you"; to is a session name.
+// counts are per show filter (under from, to and q), for the page's chips; senders and
+// recipients list every name there is, for the pickers.
+func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	ctx, db, q := r.Context(), s.st.db, r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit < 1 || limit > 100 {
+		limit = 25
+	}
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	from, to := strings.TrimSpace(q.Get("from")), strings.TrimSpace(q.Get("to"))
+	text := strings.ToLower(strings.TrimSpace(q.Get("q")))
+	show := q.Get("show")
+	fail := func(err error) { http.Error(w, err.Error(), http.StatusServiceUnavailable) }
+	const base = ` FROM messages m LEFT JOIN sessions t ON t.id = m.to_session`
+	const sender = `CASE WHEN m.from_session = 'user' THEN 'you' ELSE m.from_name END`
+	const recip = `COALESCE(t.name, m.to_session)`
+	const where = ` WHERE ($1::text = '' OR ` + sender + ` = $1::text) AND ($2::text = '' OR ` + recip + ` = $2::text)
+		AND ($3::text = '' OR position($3::text in lower(m.body || ' ' || m.from_name || ' ' || ` + recip + `)) > 0)`
+	counts := map[string]int{}
+	var all, pending, you int
+	if err := db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE m.delivered_at IS NULL),
+		count(*) FILTER (WHERE m.from_session = 'user')`+base+where, from, to, text).Scan(&all, &pending, &you); err != nil {
+		fail(err)
+		return
+	}
+	counts["all"], counts["pending"], counts["you"], counts["agents"] = all, pending, you, all-you
+	total, ok := counts[show]
+	if !ok {
+		show, total = "all", all
+	}
+	rows, err := db.Query(ctx, `SELECT m.id, `+sender+`, `+recip+`, m.from_session, m.to_session, m.body, m.created_at, m.delivered_at`+
+		base+where+` AND ($4::text = 'all' OR ($4::text = 'pending' AND m.delivered_at IS NULL)
+		OR ($4::text = 'you' AND m.from_session = 'user') OR ($4::text = 'agents' AND m.from_session <> 'user'))
+		ORDER BY m.id DESC LIMIT $5 OFFSET $6`, from, to, text, show, limit, offset)
+	if err != nil {
+		fail(err)
+		return
+	}
+	list := []msgRow{}
+	for rows.Next() {
+		var m msgRow
+		if err := rows.Scan(&m.ID, &m.From, &m.To, &m.FromID, &m.ToID, &m.Body, &m.CreatedAt, &m.DeliveredAt); err != nil {
+			rows.Close()
+			fail(err)
+			return
+		}
+		if m.FromID == "user" {
+			m.From = "user" // the list's own spelling for "you", as in /api/state
+		}
+		list = append(list, m)
+	}
+	rows.Close()
+	names := func(col string) ([]nameCount, error) {
+		out := []nameCount{}
+		rs, err := db.Query(ctx, `SELECT `+col+`, count(*)`+base+` GROUP BY 1 ORDER BY 2 DESC, 1`)
+		if err != nil {
+			return nil, err
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var n nameCount
+			if err := rs.Scan(&n.Name, &n.N); err != nil {
+				return nil, err
+			}
+			out = append(out, n)
+		}
+		return out, rs.Err()
+	}
+	senders, err := names(sender)
+	if err != nil {
+		fail(err)
+		return
+	}
+	recipients, err := names(recip)
+	if err != nil {
+		fail(err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, map[string]any{"total": total, "counts": counts, "offset": offset, "limit": limit, "messages": list,
+		"senders": senders, "recipients": recipients})
 }

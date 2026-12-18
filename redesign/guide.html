@@ -57,6 +57,8 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
             <li><code>inbox</code>, <code>whoami</code>, <code>rename</code></li>
           </ul>
           <p>A working session reads a message after its next tool call. An idle one is woken up. You can send one too: the <b>Message</b> button up top, or from Telegram.</p>
+          <p><b>Same folder.</b> A Claude Code and a Codex session on one repo share its files, so each is told who else works there, hears when the other sets or finishes a goal, and is warned when it changes a file the other changed in the last 30 minutes. These notes arrive at the next step and never wake an idle session. The Sessions page groups them under their folder.</p>
+          <p>On the Messages page, pick a band or a name in <b>Who writes to whom</b> to see only those messages; the list has From and To pickers too, and comes 25 to a page.</p>
           <p>In the Send dialog, <b>Write it with Claude</b> turns a few words into a full message: it reads where that session left off, so "use the other box" names the box. It only fills the text field. Nothing is sent until you press Send. While the dialog is open the address ends in <code>?send=&lt;session&gt;</code> (or <code>send=all</code>), so you can bookmark or share it, and Back closes it.</p>
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="clipboard"></i>The shared board</h2></div></div><div class="card-body guide">

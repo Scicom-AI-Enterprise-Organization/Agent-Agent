@@ -34,23 +34,24 @@
         <span class="totals" id="asof"></span>
       </div>
       <div class="stats" id="tiles"></div>
-      <div class="mgrid">
-        <div class="card">
-          <div class="card-head"><div><h2><i data-icon="chart-line"></i>Messages a day</h2><p>How many were sent each day, by you and by sessions to each other.</p></div></div>
-          <div class="card-body"><div id="perday"></div></div>
-        </div>
-        <div class="card">
-          <div class="card-head"><div><h2><i data-icon="arrow-right"></i>Who writes to whom</h2><p id="pairs-sub">Sender, then recipient, most messages first.</p></div></div>
-          <div class="card-body"><div id="pairs"></div></div>
-        </div>
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><div><h2><i data-icon="arrow-right"></i>Who writes to whom</h2><p id="pairs-sub">Senders on the left, recipients on the right, each band as wide as its message count. Pick a band or a name to see only those messages below.</p></div></div>
+        <div class="card-body"><div id="pairs"></div></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><div><h2><i data-icon="chart-line"></i>Messages a day</h2><p>How many were sent each day, by you and by sessions to each other.</p></div></div>
+        <div class="card-body"><div id="perday"></div></div>
       </div>
 
       <div class="toolbar" style="margin-top:22px">
         <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search text or session"></label>
+        <div class="mfilter" id="who"></div>
+      </div>
+      <div class="toolbar" style="margin-top:0">
         <div class="row wrap" id="chips"></div>
         <span class="totals" id="totals"></span>
       </div>
-      <div class="card"><div class="thread" id="feed"></div></div>
+      <div class="card"><div class="thread" id="feed"></div><div id="pager"></div></div>
       <p class="hint" style="margin-top:12px">Sessions talk through the supervisor with the <code>send</code> tool. A message is put into the recipient's context after its next tool call, when it stops, or by waking it if it is idle. That moment is when it counts as read.</p>
     </main>
   </div>
@@ -63,17 +64,32 @@
 <script>
 (function () {
   const { $, $$, esc, icon, rel, clock, sendDialog } = UI;
-  let filter = "all", q = "", days = 14, S = null, statsAt = 0, drawn = "";
+  const url = new URLSearchParams(location.search);
+  let show = "all", q = "", days = 14, S = null, statsAt = 0, drawn = "", page = 0, P = null, shown = "";
+  let sel = { from: url.get("from") || "", to: url.get("to") || "" };
+  const PER = 25;
   const FILTERS = [["all", "All"], ["pending", "Not read yet"], ["you", "From you"], ["agents", "Between sessions"]];
-  const pass = { all: () => true, pending: (m) => !m.delivered_at, you: (m) => m.from === "user", agents: (m) => m.from !== "user" };
   const who = (name, id) => name === "user" ? '<span class="tag you">you</span>' : `<a class="tag" href="session.html?id=${id}">${esc(name)}</a>`;
   const took = (sec) => { sec = Math.max(0, Math.round(sec)); if (sec < 90) return sec + " s"; const m = Math.round(sec / 60); if (m < 90) return m + " min"; const h = Math.floor(m / 60), r = m % 60; return r && h < 10 ? `${h} h ${r} min` : `${h} h`; };
   const day = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   const css = (v) => `var(${v})`;
+  const KINDS = [{ key: "you", name: "From you", color: css("--s-work") }, { key: "agents", name: "Between sessions", color: css("--s-held") }];
+  const want = () => ({ offset: page * PER, limit: PER, show, q, from: sel.from, to: sel.to });
+
+  // The from/to pick is shared by the chart and the list, and kept in the address so it can be shared.
+  function pick(next) {
+    sel = { from: next.from || "", to: next.to || "" };
+    page = 0;
+    const u = new URLSearchParams();
+    if (sel.from) u.set("from", sel.from);
+    if (sel.to) u.set("to", sel.to);
+    history.replaceState(null, "", location.pathname + (u.toString() ? "?" + u : ""));
+    drawn = ""; draw(); feed();
+  }
 
   function draw() {
     if (!S) return;
-    const sig = JSON.stringify([S, $("#perday").clientWidth, document.documentElement.dataset.theme]);
+    const sig = JSON.stringify([S, sel, $("#pairs").clientWidth, document.documentElement.dataset.theme]);
     if (sig === drawn) return;
     drawn = sig;
     const t = S.totals, top = S.pairs[0];
@@ -85,25 +101,19 @@
       ["Busiest line", "arrow-right", top ? `${esc(top.from)} <small>to</small> ${esc(top.to)}` : "—", top ? `${top.n} message${top.n === 1 ? "" : "s"}` : "nobody has written yet"],
     ];
     $("#tiles").innerHTML = T.map(([k, ic, v, s]) => `<div class="stat"><div class="k">${icon(ic, "sm")}${k}</div><div class="v${k === "Busiest line" && top ? " names" : ""}">${v}</div><div class="s">${s}</div></div>`).join("");
+    Charts.sankey($("#pairs"), {
+      label: "Who writes to whom: senders on the left, recipients on the right",
+      pairs: S.pairs, kinds: KINDS, kindOf: (f) => (f === "you" ? "you" : "agents"), sel, onPick: pick,
+      emptyText: "No messages in this window.",
+    });
     Charts.columns($("#perday"), {
       label: "Messages sent each day, from you and between sessions",
-      series: [
-        { key: "you", name: "From you", color: css("--s-work") },
-        { key: "agents", name: "Between sessions", color: css("--s-held") },
-      ],
+      series: KINDS,
       buckets: S.by_day.map((b) => ({ t: b.t, gap: false, v: { you: b.you, agents: b.agents } })),
       fmtX: day, fmtTip: (x) => new Date(x).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }),
       fmtV: (v) => String(Math.round(v)),
       emptyText: "No messages in this window.",
     });
-    const more = S.pairs.length - 8;
-    $("#pairs-sub").textContent = `Sender, then recipient, most messages first${more > 0 ? `. The ${more} quietest are left out` : ""}.`;
-    Charts.hbars($("#pairs"), {
-      color: css("--s-work"),
-      rows: S.pairs.slice(0, 8).map((p) => ({ name: `${p.from} → ${p.to}`, value: p.n, note: p.unread ? `${p.unread} not read yet` : "all read" })),
-      emptyText: "No messages in this window.",
-    });
-    $("#pairs .hbars")?.classList.add("pairs");
     UI.hydrate();
   }
   async function load() {
@@ -112,18 +122,59 @@
     draw();
   }
 
+  function pickers() {
+    const opts = (list, any) => [["", any]].concat(list.map((x) => [x.name, `${x.name} · ${x.n}`]));
+    const keep = (list, v) => (!v || list.some((x) => x.name === v) ? list : list.concat([{ name: v, n: 0 }]));
+    const senders = keep(P.senders, sel.from), recips = keep(P.recipients, sel.to);
+    const sig = JSON.stringify([senders, recips, sel]);
+    if ($("#who").dataset.sig === sig) return;
+    $("#who").dataset.sig = sig;
+    $("#who").innerHTML = `<span class="lbl">From</span>${UI.dropdown({ attrs: 'data-who="from"', value: sel.from, options: opts(senders, "Anyone"), label: "From" })}`
+      + `<span class="lbl">to</span>${UI.dropdown({ attrs: 'data-who="to"', value: sel.to, options: opts(recips, "Any session"), label: "To" })}`
+      + (sel.from && sel.to ? `<button class="btn sm ghost" id="swap" title="Show the replies: the other way round">${icon("arrow-left-right", "sm")}Swap</button>` : "")
+      + (sel.from || sel.to ? `<button class="btn sm ghost" id="clear">${icon("x", "sm")}Clear</button>` : "");
+  }
+
+  async function feed() {
+    const asked = JSON.stringify(want());
+    let d;
+    try { d = await AA.messages(want()); } catch (e) { $("#feed").innerHTML = `<div class="empty" style="border:0"><h3>Messages are not available</h3><p>${esc(e.message)}</p></div>`; return; }
+    if (asked !== JSON.stringify(want())) return; // a newer pick is on its way
+    P = d;
+    const pages = Math.max(1, Math.ceil(d.total / PER));
+    if (page >= pages && page > 0) { page = pages - 1; return feed(); }
+    pickers();
+    const sig = JSON.stringify([d, show]);
+    if (sig === shown) return;
+    shown = sig;
+    $("#chips").innerHTML = FILTERS.map((f) => `<button class="fchip" data-f="${f[0]}" aria-pressed="${show === f[0]}">${f[1]}<span class="n">${d.counts[f[0]] || 0}</span></button>`).join("");
+    const all = d.senders.reduce((a, x) => a + x.n, 0);
+    $("#totals").innerHTML = `<b>${d.total}</b> of ${all} messages`;
+    const M = d.messages, filtered = q || sel.from || sel.to || show !== "all";
+    $("#feed").innerHTML = M.map((m) => `<div class="msg"><div class="hd">${who(m.from, m.from_id)}<span class="arrow">${icon("arrow-right", "sm")}</span>${who(m.to, m.to_id)}<span class="sp"></span>${m.delivered_at ? `<span class="row" style="gap:5px" title="Read ${esc(clock(m.delivered_at))}">${icon("check", "sm")}read after ${took((new Date(m.delivered_at) - new Date(m.created_at)) / 1000)}</span>` : '<span class="pill warn">not read yet</span>'}<span title="${esc(clock(m.created_at))}">${rel(m.created_at)}</span></div><div class="bd">${esc(m.body)}</div></div>`).join("")
+      || `<div class="empty" style="border:0"><div class="ic">${icon("messages-square")}</div><h3>${filtered ? "No message matches" : "No messages yet"}</h3><p>${filtered ? "Clear the search or the from and to, or pick another filter." : "Ask one session to tell another something, or send one yourself."}</p></div>`;
+    const first = d.offset + 1, last = d.offset + M.length;
+    $("#pager").innerHTML = d.total > PER ? `<div class="pager"><span><b>${first}–${last}</b> of <b>${d.total}</b></span><span class="sp"></span><span>Page ${page + 1} of ${pages}</span><span class="pg-btns">${page > 1 ? `<button class="btn sm" data-pg="first" title="Back to the newest messages">${icon("chevron-left", "sm")}Newest</button>` : ""}<button class="btn sm" data-pg="-1" ${page ? "" : "disabled"}>${icon("chevron-left", "sm")}Newer</button><button class="btn sm" data-pg="1" ${page < pages - 1 ? "" : "disabled"}>Older${icon("chevron-right", "sm")}</button></span></div>` : "";
+  }
+
   UI.page((st) => {
     if (Date.now() - statsAt > 60000) load(); else draw();
-    const M = st.messages;
-    $("#facts").innerHTML = `<span><b>${st.stats.messages_24h}</b> in the last 24 h</span><span><b>${M.filter(pass.pending).length}</b> not read yet</span>`;
-    $("#chips").innerHTML = FILTERS.map((f) => `<button class="fchip" data-f="${f[0]}" aria-pressed="${filter === f[0]}">${f[1]}<span class="n">${M.filter(pass[f[0]]).length}</span></button>`).join("");
-    const rows = M.filter(pass[filter]).filter((m) => !q || (m.body + " " + m.from + " " + m.to).toLowerCase().includes(q));
-    $("#totals").innerHTML = `<b>${rows.length}</b> of ${M.length} messages`;
-    $("#feed").innerHTML = rows.map((m) => `<div class="msg"><div class="hd">${who(m.from, m.from_id)}<span class="arrow">${icon("arrow-right", "sm")}</span>${who(m.to, m.to_id)}<span class="sp"></span>${m.delivered_at ? `<span class="row" style="gap:5px" title="Read ${esc(clock(m.delivered_at))}">${icon("check", "sm")}read after ${took((new Date(m.delivered_at) - new Date(m.created_at)) / 1000)}</span>` : '<span class="pill warn">not read yet</span>'}<span title="${esc(clock(m.created_at))}">${rel(m.created_at)}</span></div><div class="bd">${esc(m.body)}</div></div>`).join("")
-      || `<div class="empty" style="border:0"><div class="ic">${icon("messages-square")}</div><h3>${M.length ? "No message matches" : "No messages yet"}</h3><p>${M.length ? "Clear the search or pick another filter." : "Ask one session to tell another something, or send one yourself."}</p></div>`;
+    $("#facts").innerHTML = `<span><b>${st.stats.messages_24h}</b> in the last 24 h</span><span><b>${st.messages.filter((m) => !m.delivered_at).length}</b> not read yet</span>`;
+    feed();
   });
-  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
-  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; document.dispatchEvent(new CustomEvent("aa-changed")); });
+  let qt = 0;
+  $("#q").addEventListener("input", (e) => { clearTimeout(qt); qt = setTimeout(() => { q = e.target.value.trim().toLowerCase(); page = 0; feed(); }, 200); });
+  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; show = b.dataset.f; page = 0; feed(); });
+  $("#who").addEventListener("change", (e) => { const i = e.target.closest("[data-who]"); if (i) pick(Object.assign({}, sel, { [i.dataset.who]: i.value })); });
+  $("#who").addEventListener("click", (e) => {
+    if (e.target.closest("#clear")) pick({});
+    else if (e.target.closest("#swap")) pick({ from: sel.to, to: sel.from });
+  });
+  $("#pager").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pg]"); if (!b || b.disabled) return;
+    page = b.dataset.pg === "first" ? 0 : page + +b.dataset.pg;
+    feed().then(() => $("#feed").scrollIntoView({ block: "start", behavior: "smooth" }));
+  });
   $("#range").addEventListener("click", (e) => { const b = e.target.closest("[data-d]"); if (!b) return; days = +b.dataset.d; $$("#range button").forEach((x) => x.setAttribute("aria-pressed", x === b)); load(); });
   $("#new").addEventListener("click", () => sendDialog());
   let rz = 0;
