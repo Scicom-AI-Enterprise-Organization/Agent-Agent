@@ -240,6 +240,8 @@ When the [Codex CLI](https://github.com/openai/codex) is installed, `install` al
 
 With [claude-swap](https://github.com/realiti4/claude-swap) installed, the dashboard's top bar shows the Claude account in use and its usage; its menu lists every account (5-hour, 7-day and per-model usage) and switches to one after you confirm. The supervisor never switches accounts by itself.
 
+**Codex quota.** Codex writes its quota into its logs after every turn, so the top bar also shows Codex's 5-hour and weekly usage, as of its last turn (no cswap needed), and its menu has a Codex section with when each window resets.
+
 ## More than one machine
 
 Install the supervisor on another machine (a GPU box, a second laptop) and point it at the same database. Its sessions then show up on your dashboard, can be messaged by name, and share the board and its claims.
@@ -356,6 +358,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `infer.go`, `draft.go` | proposing a goal from a session's transcript; writing out a message from a note |
 | `codex.go` | Codex sessions: finding their terminal, reading rollouts, `codex queue`, installing hooks and MCP |
 | `cswap.go` | Claude accounts through claude-swap |
+| `codexquota.go` | Codex's quota, read from its rollouts |
 | `folder.go` | sessions in the same folder: who is there, their goals, files both changed |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |

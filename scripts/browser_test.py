@@ -63,6 +63,13 @@ shutil.copy(os.path.join(HERE, "fake_judge.py"), os.path.join(WORK, "fakebin", "
 shutil.copy(os.path.join(HERE, "fake_cswap.py"), os.path.join(WORK, "fakebin", "cswap"))  # claude-swap, for the accounts menu
 env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
            AA_RESTORE="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
+# Codex's quota comes from its rollouts: one turn's worth, written the way Codex writes it
+cxday = os.path.join(WORK, "home", ".codex", "sessions", time.strftime("%Y/%m/%d"))
+os.makedirs(cxday)
+with open(os.path.join(cxday, "rollout-2026-12-19T09-00-00-01a28900-0000-7000-8000-0000000000aa.jsonl"), "w") as f:
+    f.write(json.dumps({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "type": "event_msg", "payload": {"type": "token_count", "info": None, "rate_limits": {"limit_id": "codex",
+        "primary": {"used_percent": 40.0, "window_minutes": 300, "resets_at": int(time.time()) + 7200}, "secondary": {"used_percent": 53.0, "window_minutes": 10080, "resets_at": int(time.time()) + 300000},
+        "plan_type": "plus", "rate_limit_reached_type": None}}}) + "\n")
 daemon = subprocess.Popen([BIN, "serve"], env=env, stdout=open(os.path.join(WORK, "log"), "w"), stderr=subprocess.STDOUT)
 try:
     time.sleep(2.5)
@@ -163,7 +170,11 @@ try:
     SWITCH = "(() => { const b = document.querySelector('#tb-acct [data-acct-switch]'); if (!b) return 'no Switch'; b.click(); return (document.querySelector('.scrim:not([hidden]) h2') || {}).textContent || 'no dialog'; })()"
     v, log = browse("index.html", CHIPT, OPEN, MENU, SWITCH, CONFIRM, TOAST, "new Promise((r) => setTimeout(r, 1500)).then(() => 1)", CHIPT)
     ok("EXCEPTION" not in log and v[0].startswith("Claude account in use: one@example.com") and "5 h 12%" in v[0], "the top bar shows the Claude account in use and its usage", (v, log))
-    ok(v[2] == "one@example.com*:2:false | two@example.com:2:true", "its menu lists each account with its 5-hour and 7-day usage, and Switch on the others", v)
+    ok(v[2] == "one@example.com*:2:false | two@example.com:2:true | Codex:2:false", "its menu lists each account with its 5-hour and 7-day usage, and Switch on the others", v)
+    ok(v[0].endswith("| Codex: 5 h 40% \u00b7 7 days 53%"), "Codex's quota is in the top bar too, read from its last turn", v[0])
+    CX = "(() => { document.querySelector('#tb-acct [data-menu-toggle]').click(); const m = document.querySelector('#tb-acct .menu:not([hidden])'); const h = m && [...m.querySelectorAll('.amenu-h')].find((x) => x.textContent.startsWith('Codex')); return h ? h.nextElementSibling.textContent.replace(/\\s+/g, ' ').trim() : 'no Codex section'; })()"
+    cv, clog = browse("index.html", "new Promise((r) => setTimeout(r, 800)).then(() => 1)", CX)
+    ok("ChatGPT Plus" in (cv[1:2] or [""])[0] and "40%" in cv[1] and "53%" in cv[1], "…and its menu has a Codex section with both windows", (cv, clog))
     ok(v[3] == "Switch Claude Code to two@example.com?" and v[4] == "clicked", "Switch asks first", v)
     ok("Switched to Account-2 (two@example.com)" in v[5] and v[7].startswith("Claude account in use: two@example.com"), "and then switches, and the chip follows", v)
     ok(sql("select count(*) from events where kind = 'account_switched' and detail like 'Switched to Account-2%'") == "1", "the switch is in the activity log", sql("select kind, detail from events where kind like 'account%'"))

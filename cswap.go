@@ -105,6 +105,9 @@ func accounts(ctx context.Context, fresh bool) (json.RawMessage, time.Time, erro
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"installed": cswapBin() != ""}
+	if q := codexQuota(); q != nil {
+		out["codex"] = q
+	}
 	if out["installed"] == true {
 		body, at, err := accounts(r.Context(), r.URL.Query().Get("fresh") == "1")
 		out["read_at"] = at

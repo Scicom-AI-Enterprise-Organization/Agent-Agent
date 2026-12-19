@@ -34,7 +34,7 @@
   function rel(iso) {
     if (!iso) return "—";
     const s = (Date.now() - new Date(iso).getTime()) / 1000;
-    if (s < 0) { const m = Math.ceil(-s / 60); return m < 60 ? `in ${m} min` : `in ${Math.round(m / 60)} h`; }
+    if (s < 0) { const m = Math.ceil(-s / 60); return m < 60 ? `in ${m} min` : m < 2880 ? `in ${Math.round(m / 60)} h` : `in ${Math.round(m / 1440)} d`; }
     if (s < 45) return "just now";
     if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
     if (s < 86400) return `${Math.round(s / 3600)} h ago`;
@@ -349,8 +349,22 @@
       <div class="ahead"><span class="anum num">${a.number}</span><div class="aname"><strong class="truncate">${esc(acctName(a))}</strong><span>${esc([a.alias ? a.email : "", a.organizationName, plan].filter(Boolean).join(" · "))}</span></div>${btn}</div>
       ${wins ? `<div class="awins">${wins}</div>` : ""}${until}${note}</div>`;
   }
-  function acctMenu() {
+  // Codex's quota, as of its last turn (read from its own logs: nothing to switch)
+  const CODEX_PLAN = { plus: "ChatGPT Plus", pro: "ChatGPT Pro", team: "ChatGPT Team", business: "ChatGPT Business", enterprise: "ChatGPT Enterprise", edu: "ChatGPT Edu", free: "ChatGPT Free" };
+  function codexPart() {
+    const C = (ACCTS || {}).codex;
+    if (!C) return "";
+    const wins = (C.windows || []).map((w) => w.reset
+      ? `<div class="aw"><span class="awl">${esc(w.label)}</span><span class="meter good" role="img" aria-label="${esc(w.label)} reset"><i style="width:0%"></i></span><span class="awp num">0%</span><span class="awr">reset since</span></div>`
+      : acctWin(w.label, { pct: w.pct, resetsAt: w.resets_at })).join("");
+    return `<div class="amenu-h ax"><strong>Codex</strong><span class="grow"></span><span class="hint" title="Codex writes its quota after every turn; this is the latest">as of ${esc(rel(C.as_of))}</span></div>
+      <div class="arow"><div class="ahead"><span class="anum">${icon("code", "sm")}</span><div class="aname"><strong>Codex</strong><span>${esc(CODEX_PLAN[C.plan] || C.plan || "")}</span></div>${C.reached ? `<span class="chip" style="color:var(--bad)">${icon("hourglass", "sm")}At its limit</span>` : ""}</div>
+      ${wins ? `<div class="awins">${wins}</div>` : ""}</div>`;
+  }
+  function acctMenu() { return claudePart() + codexPart(); }
+  function claudePart() {
     const A = ACCTS || {};
+    if (!A.installed) return "";
     if (A.error) return `<div class="amenu-h"><strong>Claude accounts</strong></div><div class="hint" style="padding:4px 10px 10px;color:var(--bad)">cswap did not answer: ${esc(A.error)}</div>`;
     const list = (A.list && A.list.accounts) || [];
     if (!list.length) return `<div class="amenu-h"><strong>Claude accounts</strong></div><div class="hint" style="padding:4px 10px 10px">No accounts yet. In a terminal run <code>cswap add</code> to save the one you are logged in with, and <code>cswap login</code> to add another.</div>`;
@@ -366,18 +380,25 @@
     if (sheet) sheet.innerHTML = acctMenu();
     if (menu && !menu.hidden) { menu.innerHTML = acctMenu(); return; }
     const A = ACCTS;
-    if (!A || !A.installed) { wrap.innerHTML = ""; wrap.hidden = true; return; }
+    if (!A || (!A.installed && !A.codex)) { wrap.innerHTML = ""; wrap.hidden = true; return; }
     wrap.hidden = false;
     const list = (A.list && A.list.accounts) || [];
     const on = list.find((a) => a.active);
     let face, title;
-    if (A.error) { face = `${icon("triangle-alert", "sm")}<span class="lbl">Accounts</span>`; title = "cswap did not answer"; }
+    if (!A.installed) { face = ""; title = ""; }
+    else if (A.error) { face = `${icon("triangle-alert", "sm")}<span class="lbl">Accounts</span>`; title = "cswap did not answer"; }
     else if (!on) { face = `${icon("user", "sm")}<span class="lbl">Accounts</span>`; title = list.length ? "No account is active" : "No accounts added to cswap yet"; }
     else {
       const u = on.usage || on.lastGoodUsage || {}, h = u.fiveHour ? Math.round(u.fiveHour.pct) : null, d = u.sevenDay ? Math.round(u.sevenDay.pct) : null;
       const worst = Math.max(h || 0, d || 0);
       face = `${icon("user", "sm")}<span class="lbl truncate" style="max-width:150px">${esc(acctName(on))}</span>${worst || worst === 0 ? `<span class="meter ${acctLevel(worst)} amini" aria-hidden="true"><i style="width:${Math.min(100, worst)}%"></i></span>` : ""}`;
       title = `Claude account in use: ${on.email}` + (h != null ? ` · 5 h ${h}%` : "") + (d != null ? ` · 7 days ${d}%` : "");
+    }
+    const C = A.codex;
+    if (C) {
+      const ws = (C.windows || []).map((w) => (w.reset ? 0 : Math.round(w.pct))), worst = ws.length ? Math.max(...ws) : 0;
+      face += `${face ? '<span class="asep" aria-hidden="true"></span>' : ""}${icon("code", "sm")}<span class="lbl">Codex</span><span class="meter ${acctLevel(worst)} amini" aria-hidden="true"><i style="width:${Math.min(100, worst)}%"></i></span>`;
+      title = [title, "Codex: " + ((C.windows || []).map((w) => `${w.label} ${w.reset ? 0 : Math.round(w.pct)}%`).join(" · ") || "no limits read") + (C.reached ? " (at its limit)" : "")].filter(Boolean).join(" | ");
     }
     // a phone gets a sheet: menus there are pinned above the tab bar, which the top bar cannot hold
     wrap.innerHTML = matchMedia("(max-width: 720px)").matches

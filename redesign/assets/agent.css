@@ -308,10 +308,12 @@
 .acct[hidden] { display: none; }
 .acct > .btn { gap: 7px; }
 .meter.amini { width: 34px; height: 5px; flex: none; }
-.menu.amenu { right: 0; top: calc(100% + 4px); width: 380px; max-width: calc(100vw - 24px); max-height: min(70vh, 620px); overflow: auto; padding: 6px; }
+.acct .asep { width: 1px; height: 14px; margin: 0 2px; background: var(--border-strong); flex: none; }
+.menu.amenu { right: 0; top: calc(100% + 4px); width: 380px; max-width: calc(100vw - 24px); max-height: min(calc(100vh - 72px), 860px); overflow: auto; padding: 6px; }
 .amenu.sheet { padding: 14px 10px 4px; }
 .amenu-h { display: flex; align-items: center; gap: 8px; padding: 6px 8px 8px; font-size: 13px; }
 .amenu-h .icon-btn.sm { width: 26px; height: 26px; }
+.amenu-h.ax:not(:first-child) { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
 .amenu-f { padding: 8px 10px 4px; border-top: 1px solid var(--border); margin-top: 4px; line-height: 1.45; }
 .arow { padding: 9px 10px; border-radius: 8px; }
 .arow + .arow { margin-top: 2px; }

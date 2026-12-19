@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -419,5 +420,45 @@ func TestEditedPaths(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(c.want, ",") {
 			t.Errorf("%s: got %v, want %v", c.tool, got, c.want)
 		}
+	}
+}
+
+func TestCodexQuota(t *testing.T) {
+	dir := t.TempDir()
+	day := filepath.Join(dir, "2026", "12", "19")
+	_ = os.MkdirAll(day, 0o755)
+	line := func(ts string, p, s float64, preset, sreset int64, reached string) string {
+		r := "null"
+		if reached != "" {
+			r = `"` + reached + `"`
+		}
+		return `{"timestamp":"` + ts + `","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","primary":{"used_percent":` +
+			strconv.FormatFloat(p, 'f', 1, 64) + `,"window_minutes":300,"resets_at":` + strconv.FormatInt(preset, 10) + `},"secondary":{"used_percent":` +
+			strconv.FormatFloat(s, 'f', 1, 64) + `,"window_minutes":10080,"resets_at":` + strconv.FormatInt(sreset, 10) + `},"plan_type":"plus","rate_limit_reached_type":` + r + `}}}` + "\n"
+	}
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	later := now.Add(2 * time.Hour).Unix()
+	week := now.Add(72 * time.Hour).Unix()
+	a := filepath.Join(day, "rollout-2026-12-19T08-00-00-01a28900-0000-7000-8000-000000000001.jsonl")
+	b := filepath.Join(day, "rollout-2026-12-19T09-00-00-01a28900-0000-7000-8000-000000000002.jsonl")
+	premium := `{"timestamp":"2026-12-19T09:59:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"premium","primary":null,"secondary":null,"plan_type":"plus"}}}` + "\n"
+	_ = os.WriteFile(a, []byte(line("2026-12-19T09:30:00Z", 40, 53, later, week, "")+premium), 0o644)
+	_ = os.WriteFile(b, []byte(line("2026-12-19T09:10:00Z", 20, 50, later, week, "")), 0o644)
+	q := readCodexQuota(dir, now)
+	if q == nil || q.Plan != "plus" || len(q.Windows) != 2 || q.Windows[0].Pct != 40 || q.Windows[0].Label != "5 h" || q.Windows[1].Label != "7 days" || q.Windows[1].Pct != 53 {
+		t.Fatalf("newest reading across rollouts, windows labelled: %+v", q)
+	}
+	// a full 5-hour window that has since reset: back to 0, and no longer at the limit
+	_ = os.WriteFile(b, []byte(line("2026-12-19T09:45:00Z", 100, 60, now.Add(-time.Minute).Unix(), week, "primary")), 0o644)
+	q = readCodexQuota(dir, now)
+	if q == nil || !q.Windows[0].Reset || q.Windows[0].Pct != 0 || q.Reached != "" {
+		t.Fatalf("a window that reset starts again: %+v", q)
+	}
+	_ = os.WriteFile(b, []byte(line("2026-12-19T09:45:00Z", 100, 60, later, week, "primary")), 0o644)
+	if q = readCodexQuota(dir, now); q == nil || q.Reached != "primary" {
+		t.Fatalf("at the limit until it resets: %+v", q)
+	}
+	if readCodexQuota(filepath.Join(dir, "none"), now) != nil {
+		t.Fatal("no rollouts: no quota")
 	}
 }
