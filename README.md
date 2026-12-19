@@ -240,7 +240,7 @@ When the [Codex CLI](https://github.com/openai/codex) is installed, `install` al
 
 With [claude-swap](https://github.com/realiti4/claude-swap) installed, the dashboard's top bar shows the Claude account in use and its usage; its menu lists every account (5-hour, 7-day and per-model usage) and switches to one after you confirm. The supervisor never switches accounts by itself.
 
-**Codex quota.** Codex writes its quota into its logs after every turn, so the top bar also shows Codex's 5-hour and weekly usage, as of its last turn (no cswap needed), and its menu has a Codex section with when each window resets.
+**Codex quota.** Codex writes its quota into its logs after every turn, so the top bar also shows Codex's 5-hour and weekly usage, as of its last turn (no cswap needed). The chip reads out each window's percent for both (on a phone, the fuller one), and its menu has a Codex section with when each window resets.
 
 ## More than one machine
 

@@ -308,6 +308,8 @@
 .acct[hidden] { display: none; }
 .acct > .btn { gap: 7px; }
 .meter.amini { width: 34px; height: 5px; flex: none; }
+.acct .aq { display: inline-flex; gap: 7px; font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+.acct .aqw small { font-size: 10.5px; color: var(--text-3); margin-right: 3px; font-weight: 500; }
 .acct .asep { width: 1px; height: 14px; margin: 0 2px; background: var(--border-strong); flex: none; }
 .menu.amenu { right: 0; top: calc(100% + 4px); width: 380px; max-width: calc(100vw - 24px); max-height: min(calc(100vh - 72px), 860px); overflow: auto; padding: 6px; }
 .amenu.sheet { padding: 14px 10px 4px; }

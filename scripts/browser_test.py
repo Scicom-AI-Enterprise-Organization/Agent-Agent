@@ -4,7 +4,7 @@ The end-to-end test talks to the API; this one makes sure a click on a button ac
     make build && python3 scripts/browser_test.py ./agent-agent
 
 Needs node, Google Chrome and a local Postgres (PGHOST / PGPORT as for integration_test.py)."""
-import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -173,7 +173,10 @@ try:
     ok(v[2] == "one@example.com*:2:false | two@example.com:2:true | Codex:2:false", "its menu lists each account with its 5-hour and 7-day usage, and Switch on the others", v)
     ok(v[0].endswith("| Codex: 5 h 40% \u00b7 7 days 53%"), "Codex's quota is in the top bar too, read from its last turn", v[0])
     CX = "(() => { document.querySelector('#tb-acct [data-menu-toggle]').click(); const m = document.querySelector('#tb-acct .menu:not([hidden])'); const h = m && [...m.querySelectorAll('.amenu-h')].find((x) => x.textContent.startsWith('Codex')); return h ? h.nextElementSibling.textContent.replace(/\\s+/g, ' ').trim() : 'no Codex section'; })()"
-    cv, clog = browse("index.html", "new Promise((r) => setTimeout(r, 800)).then(() => 1)", CX)
+    FACE = "(() => [...document.querySelectorAll('#tb-acct .aq')].map((q) => [...q.children].map((w) => w.textContent).join(' ')).join(' | '))()"
+    cv, clog = browse("index.html", "new Promise((r) => setTimeout(r, 800)).then(() => 1)", FACE, CX)
+    ok(cv[1:2] and re.fullmatch(r"5h\d+% 7d\d+% \| 5h40% 7d53%", cv[1]), "the chip itself reads out each window's percent, Claude's and Codex's", (cv, clog))
+    cv = cv[:1] + cv[2:]
     ok("ChatGPT Plus" in (cv[1:2] or [""])[0] and "40%" in cv[1] and "53%" in cv[1], "…and its menu has a Codex section with both windows", (cv, clog))
     ok(v[3] == "Switch Claude Code to two@example.com?" and v[4] == "clicked", "Switch asks first", v)
     ok("Switched to Account-2 (two@example.com)" in v[5] and v[7].startswith("Claude account in use: two@example.com"), "and then switches, and the chip follows", v)

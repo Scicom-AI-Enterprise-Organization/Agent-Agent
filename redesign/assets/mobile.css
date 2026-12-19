@@ -9,7 +9,10 @@
 .crumbs > a[data-back] > .icon { display: none; }
 
 @media (max-width: 720px) {
-  .acct .amini { width: 26px; }
+  .acct .amini { width: 18px; }
+  .acct > .btn { gap: 5px; padding: 0 6px; }
+  .acct .aqw:not(.top) { display: none; }
+  .acct .aqw small { display: none; }
   :root { --topbar-h: 50px; --tabbar-h: 56px; --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px); }
   html { -webkit-text-size-adjust: 100%; }
   body { -webkit-tap-highlight-color: transparent; }

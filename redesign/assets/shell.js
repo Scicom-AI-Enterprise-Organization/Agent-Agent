@@ -373,6 +373,15 @@
       ${list.map((a) => acctRow(a, list)).join("")}
       <div class="hint amenu-f">Switching changes the login for every Claude Code session on this Mac. It is only done when you press Switch.</div>`;
   }
+  // the chip's own reading: a meter for the fuller window, then each window's percent
+  // (on a phone only the fuller one fits; the title spells out both)
+  function chipUse(wins) {
+    wins = wins.filter((w) => w[1] != null);
+    if (!wins.length) return "";
+    const top = wins.reduce((a, b) => (b[1] > a[1] ? b : a));
+    return `<span class="meter ${acctLevel(top[1])} amini" aria-hidden="true"><i style="width:${Math.min(100, top[1])}%"></i></span>`
+      + `<span class="aq num" aria-hidden="true">${wins.map((w) => `<span class="aqw${w === top ? " top" : ""}"><small>${esc(w[0])}</small>${w[1]}%</span>`).join("")}</span>`;
+  }
   function paintAcct() {
     const wrap = $("#tb-acct");
     if (!wrap) return;
@@ -390,14 +399,13 @@
     else if (!on) { face = `${icon("user", "sm")}<span class="lbl">Accounts</span>`; title = list.length ? "No account is active" : "No accounts added to cswap yet"; }
     else {
       const u = on.usage || on.lastGoodUsage || {}, h = u.fiveHour ? Math.round(u.fiveHour.pct) : null, d = u.sevenDay ? Math.round(u.sevenDay.pct) : null;
-      const worst = Math.max(h || 0, d || 0);
-      face = `${icon("user", "sm")}<span class="lbl truncate" style="max-width:150px">${esc(acctName(on))}</span>${worst || worst === 0 ? `<span class="meter ${acctLevel(worst)} amini" aria-hidden="true"><i style="width:${Math.min(100, worst)}%"></i></span>` : ""}`;
+      face = `${icon("user", "sm")}<span class="lbl truncate" style="max-width:150px">${esc(acctName(on))}</span>${chipUse([["5h", h], ["7d", d]])}`;
       title = `Claude account in use: ${on.email}` + (h != null ? ` · 5 h ${h}%` : "") + (d != null ? ` · 7 days ${d}%` : "");
     }
     const C = A.codex;
     if (C) {
-      const ws = (C.windows || []).map((w) => (w.reset ? 0 : Math.round(w.pct))), worst = ws.length ? Math.max(...ws) : 0;
-      face += `${face ? '<span class="asep" aria-hidden="true"></span>' : ""}${icon("code", "sm")}<span class="lbl">Codex</span><span class="meter ${acctLevel(worst)} amini" aria-hidden="true"><i style="width:${Math.min(100, worst)}%"></i></span>`;
+      const short = { 300: "5h", 10080: "7d" };
+      face += `${face ? '<span class="asep" aria-hidden="true"></span>' : ""}${icon("code", "sm")}<span class="lbl">Codex</span>${chipUse((C.windows || []).map((w) => [short[w.window_minutes] || w.label.replace(/\s+/g, ""), w.reset ? 0 : Math.round(w.pct)]))}`;
       title = [title, "Codex: " + ((C.windows || []).map((w) => `${w.label} ${w.reset ? 0 : Math.round(w.pct)}%`).join(" · ") || "no limits read") + (C.reached ? " (at its limit)" : "")].filter(Boolean).join(" | ");
     }
     // a phone gets a sheet: menus there are pinned above the tab bar, which the top bar cannot hold
