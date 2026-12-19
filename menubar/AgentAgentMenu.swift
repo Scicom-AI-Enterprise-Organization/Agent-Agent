@@ -15,6 +15,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     let menu = NSMenu()
     var timer: Timer?
     var state: [String: Any]?
+    var accts: [String: Any]?
+    var acctsAt = Date.distantPast
+    // usage next to the icon is on unless turned off in the menu (a notch leaves little room)
+    var showUsage: Bool {
+        get { UserDefaults.standard.object(forKey: "showUsage") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "showUsage") }
+    }
 
     lazy var addr: String = {
         if let env = try? String(contentsOfFile: home + "/.agent-agent/env", encoding: .utf8) {
@@ -97,8 +104,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     func refresh() {
         DispatchQueue.global().async {
             let st = self.request("/api/state")
-            DispatchQueue.main.async { self.state = st; self.drawIcon() }
+            // usage changes slowly and the daemon caches it: every 30 s is plenty
+            var ac: [String: Any]?
+            let due = Date().timeIntervalSince(self.acctsAt) > 30
+            if due { ac = self.request("/api/accounts") }
+            DispatchQueue.main.async {
+                self.state = st
+                if due { self.acctsAt = Date(); self.accts = st == nil ? nil : ac }
+                self.drawIcon()
+            }
         }
+    }
+
+    // MARK: usage (Claude through cswap, Codex from its own logs; both via GET /api/accounts)
+
+    struct Window { let label: String; let pct: Int; let resets: String }
+    struct Usage { let who: String; let detail: String; let windows: [Window]
+        var top: Int? { windows.map(\.pct).max() } }
+
+    var claudeUsage: Usage? {
+        guard let list = (accts?["list"] as? [String: Any])?["accounts"] as? [[String: Any]],
+              let on = list.first(where: { $0["active"] as? Bool == true }) else { return nil }
+        let u = (on["usage"] as? [String: Any]) ?? (on["lastGoodUsage"] as? [String: Any]) ?? [:]
+        var ws: [Window] = []
+        for (key, label) in [("fiveHour", "5 h"), ("sevenDay", "7 days")] {
+            guard let w = u[key] as? [String: Any], let p = w["pct"] as? Double else { continue }
+            ws.append(Window(label: label, pct: Int(p.rounded()), resets: parseTime(w["resetsAt"] as? String).map(clock) ?? w["clock"] as? String ?? ""))
+        }
+        let name = (on["alias"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (on["email"] as? String ?? "Account \(on["number"] ?? "")")
+        return Usage(who: "Claude", detail: name, windows: ws)
+    }
+
+    var codexUsage: Usage? {
+        guard let c = accts?["codex"] as? [String: Any] else { return nil }
+        let plans = ["plus": "ChatGPT Plus", "pro": "ChatGPT Pro", "team": "ChatGPT Team", "business": "ChatGPT Business",
+                     "enterprise": "ChatGPT Enterprise", "edu": "ChatGPT Edu", "free": "ChatGPT Free"]
+        let plan = c["plan"] as? String ?? ""
+        var detail = plans[plan] ?? plan
+        if let at = parseTime(c["as_of"] as? String) { detail += (detail.isEmpty ? "" : ", ") + "as of " + clock(at) }
+        let ws = (c["windows"] as? [[String: Any]] ?? []).map { w -> Window in
+            let reset = w["reset"] as? Bool ?? false
+            let pct = reset ? 0 : Int(((w["pct"] as? Double) ?? 0).rounded())
+            return Window(label: w["label"] as? String ?? "", pct: pct,
+                          resets: reset ? "reset since" : parseTime(w["resets_at"] as? String).map(clock) ?? "")
+        }
+        return Usage(who: "Codex", detail: detail, windows: ws)
+    }
+
+    func parseTime(_ s: String?) -> Date? {
+        guard let s = s else { return nil }
+        let f = ISO8601DateFormatter()
+        if let d = f.date(from: s) { return d }
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: s)
+    }
+    func clock(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "EEE HH:mm"
+        return f.string(from: d)
+    }
+    func usageColor(_ p: Int) -> NSColor { p >= 90 ? .systemRed : p >= 70 ? .systemOrange : .labelColor }
+
+    // "Claude 72%  Codex 99%": the fuller of each one's windows; the menu has both
+    func usageTitle() -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        for u in [claudeUsage, codexUsage].compactMap({ $0 }) {
+            guard let top = u.top else { continue }
+            out.append(NSAttributedString(string: "  \(u.who) ", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+            out.append(NSAttributedString(string: "\(top)%", attributes: [.font: font, .foregroundColor: usageColor(top)]))
+        }
+        return out
     }
 
     func drawIcon() {
@@ -119,9 +195,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             button.image = img
         }
         button.imagePosition = .imageLeft
-        button.title = state == nil ? " !" : (liveS.isEmpty ? "" : " \(working)/\(liveS.count)")
-        button.toolTip = state == nil ? "Agent-Agent: the supervisor is not answering"
+        let count = state == nil ? " !" : (liveS.isEmpty ? "" : " \(working)/\(liveS.count)")
+        let t = NSMutableAttributedString(string: count, attributes: [.font: NSFont.menuBarFont(ofSize: 0)])
+        if state != nil && showUsage { t.append(usageTitle()) }
+        button.attributedTitle = t
+        var tip = state == nil ? "Agent-Agent: the supervisor is not answering"
             : "Agent-Agent: \(working) working, \(liveS.count) live" + (needsYou > 0 ? ", \(needsYou) need you" : "")
+        for u in [claudeUsage, codexUsage].compactMap({ $0 }) where !u.windows.isEmpty {
+            tip += "\n\(u.who): " + u.windows.map { "\($0.label) \($0.pct)%" }.joined(separator: " · ")
+        }
+        button.toolTip = tip
     }
 
     // MARK: menu
@@ -140,6 +223,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             add(m, "Quit", #selector(quit), key: "q")
             return
         }
+        let usages = [claudeUsage, codexUsage].compactMap { $0 }
+        for u in usages { usageRows(m, u) }
+        if !usages.isEmpty { m.addItem(.separator()) }
         let all = sessions
         let liveS = all.filter(live), gone = all.filter { !live($0) }
         if liveS.isEmpty { m.addItem(disabled("No Claude Code sessions running")) }
@@ -159,6 +245,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         add(m, "Open log", #selector(openLog))
         m.addItem(.separator())
         add(m, "Quit", #selector(quit), key: "q")
+    }
+
+    // Claude · husein@…            then one line per window: 5 h  42%   resets 20:30
+    func usageRows(_ m: NSMenu, _ u: Usage) {
+        let head = NSMenuItem(title: "", action: #selector(openDashboard), keyEquivalent: "")
+        head.target = self
+        let h = NSMutableAttributedString(string: u.who, attributes: [.font: NSFont.boldSystemFont(ofSize: 13)])
+        if !u.detail.isEmpty {
+            h.append(NSAttributedString(string: "  " + u.detail, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        head.attributedTitle = h
+        head.toolTip = "Open the dashboard"
+        m.addItem(head)
+        if u.windows.isEmpty { m.addItem(disabled("    no usage read yet")); return }
+        let mono = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        for w in u.windows {
+            let it = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            let bar = 10, fill = min(bar, Int((Double(w.pct) / 10).rounded()))
+            let t = NSMutableAttributedString(string: "    " + w.label.padding(toLength: 7, withPad: " ", startingAt: 0), attributes: [.font: mono, .foregroundColor: NSColor.secondaryLabelColor])
+            let ink: NSColor = w.pct >= 90 ? .systemRed : w.pct >= 70 ? .systemOrange : .systemGreen
+            t.append(NSAttributedString(string: String(repeating: "▮", count: fill), attributes: [.font: mono, .foregroundColor: ink]))
+            t.append(NSAttributedString(string: String(repeating: "▯", count: bar - fill), attributes: [.font: mono, .foregroundColor: NSColor.tertiaryLabelColor]))
+            t.append(NSAttributedString(string: String(format: " %3d%%", w.pct), attributes: [.font: mono, .foregroundColor: NSColor.labelColor]))
+            if !w.resets.isEmpty {
+                t.append(NSAttributedString(string: w.resets == "reset since" ? "   reset since" : "   resets " + w.resets, attributes: [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor]))
+            }
+            it.attributedTitle = t
+            m.addItem(it)
+        }
     }
 
     func row(_ s: [String: Any]) -> NSMenuItem {
@@ -220,6 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         add(m, "Choose workspace…", #selector(chooseWorkspace))
         if !ws.isEmpty { add(m, "Clear workspace", #selector(toggle(_:)), rep: ["AA_VSCODE_WORKSPACE", ""]) }
         m.addItem(.separator())
+        check(m, "Show usage in the menu bar", showUsage, #selector(toggleUsage), [])
         add(m, "All settings…", #selector(openSettings))
         return m
     }
@@ -233,6 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     func open(_ path: String) { if let u = URL(string: base + path) { NSWorkspace.shared.open(u) } }
     @objc func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: home + "/.agent-agent/daemon.log")) }
     @objc func quit() { NSApp.terminate(nil) }
+    @objc func toggleUsage() { showUsage.toggle(); drawIcon() }
     @objc func copyText(_ i: NSMenuItem) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(i.representedObject as? String ?? "", forType: .string)
