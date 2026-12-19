@@ -203,7 +203,7 @@ or **Open dashboard** in the menu bar.
 
 The pages are the ones in [`redesign/`](redesign), on the Scicom console design system: opened from disk they show mock data, served by the supervisor they show live data.
 
-**Menu bar.** The icon shows `working/live` (orange while any session works, yellow when one needs you). Next to it is the usage of the Claude account in use and of Codex, the fuller of each one's 5-hour and weekly windows (orange from 70%, red from 90%); the menu lists both windows with when each resets. **Settings → Show usage in the menu bar** hides it when the bar is short of room. Click it for the dashboard, **Set all goals…**, every session with its status and goal, and per session: send a message, set or change the goal, nudge it, reopen it.
+**Menu bar.** The icon shows `working/live` (orange while any session works, yellow when one needs you). Click it for the usage of the Claude account in use and of Codex (5-hour and weekly, with when each resets), the dashboard, **Set all goals…**, every session with its status and goal, and per session: send a message, set or change the goal, nudge it, reopen it.
 
 ## Command line
 

@@ -17,11 +17,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     var state: [String: Any]?
     var accts: [String: Any]?
     var acctsAt = Date.distantPast
-    // usage next to the icon is on unless turned off in the menu (a notch leaves little room)
-    var showUsage: Bool {
-        get { UserDefaults.standard.object(forKey: "showUsage") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "showUsage") }
-    }
 
     lazy var addr: String = {
         if let env = try? String(contentsOfFile: home + "/.agent-agent/env", encoding: .utf8) {
@@ -163,20 +158,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "EEE HH:mm"
         return f.string(from: d)
     }
-    func usageColor(_ p: Int) -> NSColor { p >= 90 ? .systemRed : p >= 70 ? .systemOrange : .labelColor }
-
-    // "Claude 72%  Codex 99%": the fuller of each one's windows; the menu has both
-    func usageTitle() -> NSAttributedString {
-        let out = NSMutableAttributedString()
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        for u in [claudeUsage, codexUsage].compactMap({ $0 }) {
-            guard let top = u.top else { continue }
-            out.append(NSAttributedString(string: "  \(u.who) ", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
-            out.append(NSAttributedString(string: "\(top)%", attributes: [.font: font, .foregroundColor: usageColor(top)]))
-        }
-        return out
-    }
-
     func drawIcon() {
         guard let button = item.button else { return }
         let liveS = sessions.filter(live)
@@ -195,16 +176,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             button.image = img
         }
         button.imagePosition = .imageLeft
-        let count = state == nil ? " !" : (liveS.isEmpty ? "" : " \(working)/\(liveS.count)")
-        let t = NSMutableAttributedString(string: count, attributes: [.font: NSFont.menuBarFont(ofSize: 0)])
-        if state != nil && showUsage { t.append(usageTitle()) }
-        button.attributedTitle = t
-        var tip = state == nil ? "Agent-Agent: the supervisor is not answering"
+        button.title = state == nil ? " !" : (liveS.isEmpty ? "" : " \(working)/\(liveS.count)")
+        button.toolTip = state == nil ? "Agent-Agent: the supervisor is not answering"
             : "Agent-Agent: \(working) working, \(liveS.count) live" + (needsYou > 0 ? ", \(needsYou) need you" : "")
-        for u in [claudeUsage, codexUsage].compactMap({ $0 }) where !u.windows.isEmpty {
-            tip += "\n\(u.who): " + u.windows.map { "\($0.label) \($0.pct)%" }.joined(separator: " · ")
-        }
-        button.toolTip = tip
     }
 
     // MARK: menu
@@ -335,7 +309,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         add(m, "Choose workspace…", #selector(chooseWorkspace))
         if !ws.isEmpty { add(m, "Clear workspace", #selector(toggle(_:)), rep: ["AA_VSCODE_WORKSPACE", ""]) }
         m.addItem(.separator())
-        check(m, "Show usage in the menu bar", showUsage, #selector(toggleUsage), [])
         add(m, "All settings…", #selector(openSettings))
         return m
     }
@@ -349,7 +322,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     func open(_ path: String) { if let u = URL(string: base + path) { NSWorkspace.shared.open(u) } }
     @objc func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: home + "/.agent-agent/daemon.log")) }
     @objc func quit() { NSApp.terminate(nil) }
-    @objc func toggleUsage() { showUsage.toggle(); drawIcon() }
     @objc func copyText(_ i: NSMenuItem) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(i.representedObject as? String ?? "", forType: .string)
