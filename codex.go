@@ -225,8 +225,9 @@ func isCodexRollout(path string) bool {
 }
 
 type rolloutLine struct {
-	Type    string `json:"type"`
-	Payload struct {
+	Timestamp time.Time `json:"timestamp"`
+	Type      string    `json:"type"`
+	Payload   struct {
 		Type    string `json:"type"`
 		Role    string `json:"role"`
 		Content []struct {
@@ -345,9 +346,9 @@ func codexLastTurn(path string) (lastEntry, bool) {
 		}
 		switch {
 		case l.Type == "response_item" && l.Payload.Type == "message" && l.Payload.Role == "user" && humanPrompt(l.text(), ""):
-			last, found = lastEntry{Type: "user"}, true
+			last, found = lastEntry{Type: "user", Timestamp: l.Timestamp}, true
 		case l.Type == "event_msg" && l.Payload.Type == "task_complete":
-			e := lastEntry{Type: "assistant"}
+			e := lastEntry{Type: "assistant", Timestamp: l.Timestamp}
 			if l.Payload.Error != nil {
 				e.IsAPIErr = true
 				e.Error = l.Payload.Error.Info

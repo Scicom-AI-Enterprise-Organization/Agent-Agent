@@ -32,6 +32,7 @@ type Server struct {
 	folder   folderState       // what sessions sharing a folder should hear about each other (folder.go)
 	limTries map[string]int    // usage limit: resumes typed since the limit was first seen (stall.go)
 	limAcct  map[string]string // usage limit: the Claude account in use when it was last tried
+	limMsg   map[string]string // usage limit: the limit message the session is parked on
 
 	lnMu   sync.Mutex // the listener can move between loopback and all interfaces while we run
 	ln     net.Listener

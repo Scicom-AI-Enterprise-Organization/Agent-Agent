@@ -102,17 +102,17 @@ func resetTime(text string, now time.Time) time.Time {
 // limits parks sessions whose last transcript entry is a usage-limit error, and resumes
 // them when the limit should have lifted. A parked session is not nudged or woken.
 //
-// The reset time comes from the newest limit message, read as of when it was written, so a
-// resume that hits the limit again waits for the new reset instead of typing again soon. When
-// the message gives no time, tries back off (20 min, 40, 80, up to 3 h). A Claude session is
-// also tried as soon as the account in use changes to one with room (you switched).
+// The reset time is read from the limit message as of when it was written, each time a new one
+// appears, so a resume that hits the limit again waits for the new reset instead of typing
+// again soon. When the message gives no time, tries back off (20 min, 40, 80, up to 3 h). A
+// Claude session is also tried as soon as the account in use changes to one with room.
 func (s *Server) limits(ctx context.Context, alive []*Session) {
 	cfg, now := s.c(), time.Now()
 	if !cfg.AutoResume {
 		return
 	}
 	if s.limTries == nil {
-		s.limTries, s.limAcct = map[string]int{}, map[string]string{}
+		s.limTries, s.limAcct, s.limMsg = map[string]int{}, map[string]string{}, map[string]string{}
 	}
 	acct, room, acctRead := "", false, false
 	for _, sess := range alive {
@@ -127,49 +127,54 @@ func (s *Server) limits(ctx context.Context, alive []*Session) {
 			}
 			delete(s.limTries, sess.ID)
 			delete(s.limAcct, sess.ID)
+			delete(s.limMsg, sess.ID)
 			continue
-		}
-		written := last.Timestamp
-		if written.IsZero() || written.After(now) {
-			written = now
-		}
-		reset := resetTime(string(last.Message.Content), written)
-		if !reset.IsZero() {
-			reset = reset.Add(time.Minute) // a little past the reset
 		}
 		claude := sess.Agent != "codex"
 		if claude && !acctRead {
 			acct, room = s.claudeAccount(ctx)
 			acctRead = true
 		}
-		park := func(until time.Time, why string) {
-			_ = s.st.Exec(ctx, `UPDATE sessions SET limited_until=$2 WHERE id=$1`, sess.ID, until)
-			sess.LimitedUntil = &until
-			s.st.Event(ctx, sess.ID, "limited", why)
-		}
-		if sess.LimitedUntil == nil {
-			if claude {
+		key := last.Timestamp.String() + string(last.Message.Content)
+		if sess.LimitedUntil == nil || s.limMsg[sess.ID] != key {
+			// a new limit message (or one not read since the supervisor started): when does it lift?
+			first := sess.LimitedUntil == nil
+			s.limMsg[sess.ID] = key
+			if first && claude {
 				s.limAcct[sess.ID] = acct
 			}
-			until, when := reset, "resuming at "+stamp(reset, now)
-			if reset.IsZero() || !reset.After(now) {
-				until, when = now.Add(30*time.Minute), "trying again at "+stamp(now.Add(30*time.Minute), now)
+			written := last.Timestamp.In(now.Location()) // logs are in UTC; "9:25 PM" means here
+			if last.Timestamp.IsZero() || written.After(now) {
+				written = now
 			}
-			park(until, "hit a usage limit, "+when)
-			s.st.Notify(ctx, sess.ID, "limited", sess.Name+" hit a usage limit", "It is left alone and resumed by itself, "+when+".")
-			continue
+			until, when := resetTime(string(last.Message.Content), written), ""
+			switch {
+			case !until.IsZero():
+				until = until.Add(time.Minute) // a little past the reset
+				when = "resuming at " + stamp(until, now)
+			case first:
+				until = now.Add(30 * time.Minute)
+				when = "trying again at " + stamp(until, now)
+			default:
+				until = *sess.LimitedUntil // no time given: keep the back-off
+			}
+			if sess.LimitedUntil == nil || !until.Equal(*sess.LimitedUntil) {
+				_ = s.st.Exec(ctx, `UPDATE sessions SET limited_until=$2 WHERE id=$1`, sess.ID, until)
+				sess.LimitedUntil = &until
+				if until.After(now) {
+					if first {
+						s.st.Event(ctx, sess.ID, "limited", "hit a usage limit, "+when)
+						s.st.Notify(ctx, sess.ID, "limited", sess.Name+" hit a usage limit", "It is left alone and resumed by itself, "+when+".")
+					} else {
+						s.st.Event(ctx, sess.ID, "limited", "still at its usage limit, "+when)
+					}
+				}
+			}
 		}
 		// you switched to a Claude account with room: try it on that one now
 		if claude && room && acct != "" && acct != s.limAcct[sess.ID] {
 			s.limAcct[sess.ID] = acct
 			s.resumeLimited(ctx, sess, now, cfg.ResumeText, "the Claude account in use changed to one with room")
-			continue
-		}
-		// a newer limit message (a resume that hit it again) says when: wait for that
-		if reset.After(now) {
-			if !reset.Equal(*sess.LimitedUntil) {
-				park(reset, "still at its usage limit, resuming at "+stamp(reset, now))
-			}
 			continue
 		}
 		if now.Before(*sess.LimitedUntil) {

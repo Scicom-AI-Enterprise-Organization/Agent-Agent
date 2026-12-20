@@ -363,7 +363,7 @@ func TestCodexRollout(t *testing.T) {
 		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"It runs in 40 s now."}]}}`,
 		`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"It runs in 40 s now."}}`,
 		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]}}`,
-		`{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,"error":{"message":"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at 10:40 PM.","codex_error_info":"usage_limit_exceeded"}}}`,
+		`{"timestamp":"2026-12-18T11:27:13.036Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,"error":{"message":"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at 10:40 PM.","codex_error_info":"usage_limit_exceeded"}}}`,
 	}
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -381,6 +381,9 @@ func TestCodexRollout(t *testing.T) {
 	last, ok := lastTurn(path)
 	if !ok || !last.IsAPIErr || !limited(last) || retryable(last) {
 		t.Fatalf("a usage limit should read as one, and not be retried: %+v", last)
+	}
+	if !last.Timestamp.Equal(time.Date(2026, 12, 18, 11, 27, 13, 36e6, time.UTC)) {
+		t.Fatalf("when the limit was hit is read from the rollout: %s", last.Timestamp)
 	}
 	now := time.Date(2026, 12, 18, 19, 0, 0, 0, time.Local)
 	if r := resetTime(string(last.Message.Content), now); r.Hour() != 22 || r.Minute() != 40 {

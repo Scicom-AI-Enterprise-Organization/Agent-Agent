@@ -5,7 +5,7 @@ settings or database.
     make build && python3 scripts/integration_test.py ./agent-agent
 
 Needs a local Postgres; set PGHOST / PGPORT if it is not on /tmp:5432."""
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json, os, subprocess, sys, time, urllib.request, shutil
 
 BIN = os.path.abspath(sys.argv[1])
@@ -639,6 +639,49 @@ try:
 
         ch(C2, cx2, t2, "SessionEnd", reason="other")
         ok(sql("select pid || '|' || (gone_since is not null) from sessions where id='%s'" % C2) == "0|true", "SessionEnd lets go of the terminal and leaves the rest to the watchdog", sql("select pid, gone_since from sessions where id='%s'" % C2))
+
+        print("usage limits")
+        # its own supervisor, with resuming on, and a stand-in cswap (the account in use has room)
+        lbin = os.path.join(WORK, "limbin"); os.makedirs(lbin)
+        with open(os.path.join(lbin, "cswap"), "w") as f:
+            f.write("#!/bin/sh\necho '{\"accounts\":[{\"number\":1,\"active\":true,\"usableAt\":null,\"usage\":{\"fiveHour\":{\"pct\":5},\"sevenDay\":{\"pct\":10}}}]}'\n")
+        os.chmod(os.path.join(lbin, "cswap"), 0o755)
+        start("limits", 7795, {"AA_AUTO_RESUME": "1", "AA_TICK": "1s", "PATH": lbin + os.pathsep + fakebin + os.pathsep + os.environ["PATH"], "TMUX_TMPDIR": tmuxdir})
+        time.sleep(2.5)
+        def lh(sid, cwd, tr, pid, pane, ev, agent="", **kw):
+            inp = dict(hook_event_name=ev, session_id=sid, cwd=cwd, transcript_path=tr, **kw)
+            return post(7795, "/hook", {"input": inp, "pid": pid, "pane": pane, "agent": agent})
+        # 1. Codex hit its limit two hours ago, "try again at" five minutes ago: resumed now,
+        #    not tomorrow (the time is read as of when the message was written)
+        cx4 = os.path.join(WORK, "cx4"); os.makedirs(cx4)
+        tm("new-session", "-d", "-s", "cx4", "-c", cx4, "-x", "250", "-y", "50", os.path.join(procdir, "codex") + " 900")
+        lpane = tm("list-panes", "-t", "cx4", "-F", "#{pane_id}").strip()
+        C4 = "01a28896-0000-7000-8000-000000000004"
+        t4 = rollout(C4, "train the vocoder", "Started.")
+        at = datetime.now() - timedelta(minutes=5)
+        with open(t4, "a") as f:
+            f.write(json.dumps({"timestamp": (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": None,
+                "error": {"message": "You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at %s." % at.strftime("%I:%M %p").lstrip("0"), "codex_error_info": "usage_limit_exceeded"}}}) + "\n")
+        lh(C4, cx4, t4, 0, "", "SessionStart", agent="codex", source="startup", model="gpt", permission_mode="default")
+        ok(typed(lpane, "update", 20), "a Codex session whose limit has reset is resumed (it is typed into)", (screen(lpane), events(C4, "limited"), events(C4, "resumed")))
+        ok("usage limit should have reset" in events(C4, "resumed") and "tomorrow" not in events(C4, "limited"), "…as soon as the reset it was given has passed", (events(C4, "limited"), events(C4, "resumed")))
+        # 2. Claude's weekly limit names the day: parked until then, and nothing typed meanwhile
+        tm("new-session", "-d", "-s", "wk", "-x", "250", "-y", "50", "cat")
+        wpane = tm("list-panes", "-t", "wk", "-F", "#{pane_id}").strip()
+        wproc = subprocess.Popen([os.path.join(procdir, "claude"), "900"]); procs.append(wproc)
+        WK = "77777777-0000-0000-0000-0000000000ee"
+        day = datetime.now() + timedelta(days=3)
+        wtr = os.path.join(WORK, "wk.jsonl")
+        open(wtr, "w").write(json.dumps({"type": "assistant", "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "isApiErrorMessage": True, "error": "rate_limit",
+            "message": {"content": [{"type": "text", "text": "You've hit your weekly limit \u00b7 resets %s %d at 2pm (Asia/Kuala_Lumpur)" % (day.strftime("%b"), day.day)}]}}) + "\n")
+        lh(WK, "/tmp/wk", wtr, wproc.pid, wpane, "SessionStart", source="startup")
+        end = time.time() + 10
+        while time.time() < end and not events(WK, "limited"):
+            time.sleep(0.5)
+        until = sql("select to_char(limited_until at time zone 'Asia/Kuala_Lumpur', 'YYYY-MM-DD HH24:MI') from sessions where id='%s'" % WK)
+        ok(until == day.strftime("%Y-%m-%d") + " 14:01", "a weekly limit is parked until the day and time it names, in its time zone", (until, events(WK, "limited")))
+        time.sleep(3)
+        ok("update" not in screen(wpane) and events(WK, "resumed") == "", "…and nothing is typed into it before then", (screen(wpane), events(WK, "resumed")))
 finally:
     if os.path.isdir(os.path.join(WORK, "tmux")):  # the panes the wake-up test typed into
         subprocess.run(["tmux", "kill-server"], env=dict(os.environ, TMUX_TMPDIR=os.path.join(WORK, "tmux")), stderr=subprocess.DEVNULL)
