@@ -41,6 +41,12 @@ func (s *Server) handleOp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, opResp{OK: true, Text: text})
 }
 
+// fromSession: the op comes from a session's MCP tools (not the dashboard or the CLI). A Codex
+// session on the shared Codex server has no pid of its own: it is known by its folder.
+func (r opReq) fromSession() bool {
+	return r.PID > 0 || r.Session != "" || (r.Agent == "codex" && r.Cwd != "")
+}
+
 // caller finds the session making an MCP call.
 func (s *Server) caller(ctx context.Context, req opReq) (*Session, error) {
 	if req.Session != "" {
@@ -88,14 +94,14 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 
 	case "sessions":
 		var me *Session
-		if req.PID > 0 || req.Session != "" {
+		if req.fromSession() {
 			me, _ = s.caller(ctx, req)
 		}
 		return s.table(ctx, a["all"] == "true", me)
 
 	case "send":
 		from, fromName := "user", "user"
-		if req.PID > 0 || req.Session != "" {
+		if req.fromSession() {
 			me, err := s.caller(ctx, req)
 			if err != nil {
 				return "", err
@@ -180,7 +186,7 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 
 	case "board_set", "board_get", "board_delete", "claim", "release", "resources":
 		var me *Session
-		if req.PID > 0 || req.Session != "" {
+		if req.fromSession() {
 			var err error
 			if me, err = s.caller(ctx, req); err != nil {
 				return "", err
@@ -273,7 +279,7 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		// A session cannot declare a checked goal done: the command decides. (You can, from
 		// the dashboard or the CLI.)
-		if status == "done" && g.CheckCmd != "" && req.PID > 0 && a["session"] == "" {
+		if status == "done" && g.CheckCmd != "" && (req.PID > 0 || req.Agent == "codex" && req.Cwd != "") && a["session"] == "" {
 			if ok, out := s.check(ctx, me, g); !ok {
 				return "", fmt.Errorf("not marked done: this goal is checked with `%s`, and it fails:\n%s\nFix that first.", g.CheckCmd, tail(out, 800))
 			}

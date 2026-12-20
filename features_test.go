@@ -96,6 +96,26 @@ func TestLimitedAndResetTime(t *testing.T) {
 	if !resetTime("You have hit your usage limit.", now).IsZero() {
 		t.Error("no time in the message means no time")
 	}
+	// the weekly limit names the day, and the zone it is written in
+	kl, err := time.LoadLocation("Asia/Kuala_Lumpur")
+	if err != nil {
+		t.Skip("no zoneinfo")
+	}
+	for text, want := range map[string]time.Time{
+		"You've hit your weekly limit · resets Dec 24 at 2pm (Asia/Kuala_Lumpur)": time.Date(2026, 12, 24, 14, 0, 0, 0, kl),
+		"weekly limit reached · resets Dec 14, 9:30 AM (UTC)":                     time.Date(2026, 12, 14, 9, 30, 0, 0, time.UTC),
+		"usage limit · resets Jan 2 at 1am (Asia/Kuala_Lumpur)":                   time.Date(2027, 1, 2, 1, 0, 0, 0, kl),
+		"You've hit your limit · resets 7pm (Asia/Kuala_Lumpur)":                  time.Date(2026, 12, 12, 19, 0, 0, 0, kl),
+	} {
+		if got := resetTime(text, now); !got.Equal(want) {
+			t.Errorf("resetTime(%q) = %s, want %s", text, got.Format(time.RFC3339), want.Format(time.RFC3339))
+		}
+	}
+	// read as of when the message was written: "resets 2pm" written at 15:00 means tomorrow
+	written := time.Date(2026, 12, 12, 15, 0, 0, 0, kl)
+	if got := resetTime("limit · resets 2pm (Asia/Kuala_Lumpur)", written); !got.Equal(time.Date(2026, 12, 13, 14, 0, 0, 0, kl)) {
+		t.Errorf("reset read from a message written at 15:00 = %s", got)
+	}
 }
 
 func TestDigestRender(t *testing.T) {

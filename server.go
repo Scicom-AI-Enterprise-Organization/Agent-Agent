@@ -28,8 +28,10 @@ type Server struct {
 	tgErr   string // last Telegram error, shown on the settings page
 	lastDay string // day of the last housekeeping pass
 
-	deciding sync.Map    // sessions whose idle check is running (see decideIdle)
-	folder   folderState // what sessions sharing a folder should hear about each other (folder.go)
+	deciding sync.Map          // sessions whose idle check is running (see decideIdle)
+	folder   folderState       // what sessions sharing a folder should hear about each other (folder.go)
+	limTries map[string]int    // usage limit: resumes typed since the limit was first seen (stall.go)
+	limAcct  map[string]string // usage limit: the Claude account in use when it was last tried
 
 	lnMu   sync.Mutex // the listener can move between loopback and all interfaces while we run
 	ln     net.Listener

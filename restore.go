@@ -337,11 +337,12 @@ func (s *Server) newestTranscript(ctx context.Context, pdir string, since time.T
 // ---- auto-resume after a network error ----
 
 type lastEntry struct {
-	Type     string `json:"type"`
-	IsAPIErr bool   `json:"isApiErrorMessage"`
-	Error    string `json:"error"`
-	APIError string `json:"apiError"`
-	Message  struct {
+	Type      string    `json:"type"`
+	Timestamp time.Time `json:"timestamp"`
+	IsAPIErr  bool      `json:"isApiErrorMessage"`
+	Error     string    `json:"error"`
+	APIError  string    `json:"apiError"`
+	Message   struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 }

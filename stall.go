@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -18,14 +19,54 @@ var (
 	resetRe   = regexp.MustCompile(`(?i)(?:resets?|try again)\s*(?:at|by)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b`)
 	reset24Re = regexp.MustCompile(`(?i)resets?\s*(?:at|by)?\s*(\d{1,2}):(\d{2})\b`)
 	resetInRe = regexp.MustCompile(`(?i)(?:resets?|try again|retry)\s*(?:in|after)\s*(\d+)\s*(second|minute|hour|sec|min|hr|s|m|h)`)
+	// "resets Dec 24 at 2pm", "resets Dec 24, 2:30 PM" (the weekly limit names the day)
+	resetDateRe = regexp.MustCompile(`(?i)resets?\s*(?:on\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?`)
+	// "(Asia/Kuala_Lumpur)": the zone the reset time is written in
+	resetZoneRe = regexp.MustCompile(`\(([A-Za-z]+(?:/[A-Za-z0-9_+-]+)+|UTC)\)`)
 )
+
+var months = map[string]time.Month{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+
+// clock12 turns "2" + "pm" into 14; no am/pm leaves it as written.
+func clock12(h int, ampm string) int {
+	if ampm == "" {
+		return h
+	}
+	if h == 12 {
+		h = 0
+	}
+	if strings.EqualFold(ampm, "pm") {
+		h += 12
+	}
+	return h
+}
 
 func limited(e lastEntry) bool {
 	return e.IsAPIErr && (e.Error == "rate_limit" || limitRe.Match(e.Message.Content))
 }
 
-// resetTime reads when the limit lifts out of the error text. Zero if it does not say.
+// resetTime reads when the limit lifts out of the error text, written at `now`. Zero if it
+// does not say.
 func resetTime(text string, now time.Time) time.Time {
+	if m := resetZoneRe.FindStringSubmatch(text); m != nil {
+		if loc, err := time.LoadLocation(m[1]); err == nil {
+			now = now.In(loc)
+		}
+	}
+	if m := resetDateRe.FindStringSubmatch(text); m != nil {
+		day, _ := strconv.Atoi(m[2])
+		hour, _ := strconv.Atoi(m[3])
+		minute, _ := strconv.Atoi(m[4])
+		hour = clock12(hour, m[5])
+		if day < 1 || day > 31 || hour > 23 || minute > 59 {
+			return time.Time{}
+		}
+		t := time.Date(now.Year(), months[strings.ToLower(m[1])[:3]], day, hour, minute, 0, 0, now.Location())
+		if t.Before(now.AddDate(0, -6, 0)) { // "resets Jan 2", written in late December
+			t = t.AddDate(1, 0, 0)
+		}
+		return t
+	}
 	if m := resetInRe.FindStringSubmatch(text); m != nil {
 		n, _ := strconv.Atoi(m[1])
 		unit := time.Second
@@ -41,13 +82,7 @@ func resetTime(text string, now time.Time) time.Time {
 	if m := resetRe.FindStringSubmatch(text); m != nil {
 		hour, _ = strconv.Atoi(m[1])
 		minute, _ = strconv.Atoi(m[2])
-		pm := strings.EqualFold(m[3], "pm")
-		if hour == 12 {
-			hour = 0
-		}
-		if pm {
-			hour += 12
-		}
+		hour = clock12(hour, m[3])
 		ok = hour < 24 && minute < 60
 	} else if m := reset24Re.FindStringSubmatch(text); m != nil {
 		hour, _ = strconv.Atoi(m[1])
@@ -66,11 +101,20 @@ func resetTime(text string, now time.Time) time.Time {
 
 // limits parks sessions whose last transcript entry is a usage-limit error, and resumes
 // them when the limit should have lifted. A parked session is not nudged or woken.
+//
+// The reset time comes from the newest limit message, read as of when it was written, so a
+// resume that hits the limit again waits for the new reset instead of typing again soon. When
+// the message gives no time, tries back off (20 min, 40, 80, up to 3 h). A Claude session is
+// also tried as soon as the account in use changes to one with room (you switched).
 func (s *Server) limits(ctx context.Context, alive []*Session) {
 	cfg, now := s.c(), time.Now()
 	if !cfg.AutoResume {
 		return
 	}
+	if s.limTries == nil {
+		s.limTries, s.limAcct = map[string]int{}, map[string]string{}
+	}
+	acct, room, acctRead := "", false, false
 	for _, sess := range alive {
 		if s.transcriptOf(ctx, sess) == "" {
 			continue
@@ -81,36 +125,123 @@ func (s *Server) limits(ctx context.Context, alive []*Session) {
 				_ = s.st.Exec(ctx, `UPDATE sessions SET limited_until=NULL WHERE id=$1`, sess.ID)
 				sess.LimitedUntil = nil
 			}
+			delete(s.limTries, sess.ID)
+			delete(s.limAcct, sess.ID)
 			continue
 		}
-		if sess.LimitedUntil == nil {
-			until := resetTime(string(last.Message.Content), now)
-			known := !until.IsZero()
-			if !known {
-				until = now.Add(30 * time.Minute)
-			}
-			until = until.Add(time.Minute) // a little past the reset
+		written := last.Timestamp
+		if written.IsZero() || written.After(now) {
+			written = now
+		}
+		reset := resetTime(string(last.Message.Content), written)
+		if !reset.IsZero() {
+			reset = reset.Add(time.Minute) // a little past the reset
+		}
+		claude := sess.Agent != "codex"
+		if claude && !acctRead {
+			acct, room = s.claudeAccount(ctx)
+			acctRead = true
+		}
+		park := func(until time.Time, why string) {
 			_ = s.st.Exec(ctx, `UPDATE sessions SET limited_until=$2 WHERE id=$1`, sess.ID, until)
 			sess.LimitedUntil = &until
-			when := "trying again at " + until.Format("15:04")
-			if known {
-				when = "resuming at " + until.Format("15:04")
+			s.st.Event(ctx, sess.ID, "limited", why)
+		}
+		if sess.LimitedUntil == nil {
+			if claude {
+				s.limAcct[sess.ID] = acct
 			}
-			s.st.Event(ctx, sess.ID, "limited", "hit a usage limit, "+when)
+			until, when := reset, "resuming at "+stamp(reset, now)
+			if reset.IsZero() || !reset.After(now) {
+				until, when = now.Add(30*time.Minute), "trying again at "+stamp(now.Add(30*time.Minute), now)
+			}
+			park(until, "hit a usage limit, "+when)
 			s.st.Notify(ctx, sess.ID, "limited", sess.Name+" hit a usage limit", "It is left alone and resumed by itself, "+when+".")
+			continue
+		}
+		// you switched to a Claude account with room: try it on that one now
+		if claude && room && acct != "" && acct != s.limAcct[sess.ID] {
+			s.limAcct[sess.ID] = acct
+			s.resumeLimited(ctx, sess, now, cfg.ResumeText, "the Claude account in use changed to one with room")
+			continue
+		}
+		// a newer limit message (a resume that hit it again) says when: wait for that
+		if reset.After(now) {
+			if !reset.Equal(*sess.LimitedUntil) {
+				park(reset, "still at its usage limit, resuming at "+stamp(reset, now))
+			}
 			continue
 		}
 		if now.Before(*sess.LimitedUntil) {
 			continue
 		}
-		// time is up: resume it, and look again in a while in case the limit is still on
-		next := now.Add(20 * time.Minute)
-		_ = s.st.Exec(ctx, `UPDATE sessions SET limited_until=$2, last_wake=now() WHERE id=$1`, sess.ID, next)
-		sess.LimitedUntil = &next
-		if err := inject(sess, cfg.ResumeText); err != nil {
-			s.st.Event(ctx, sess.ID, "wake_failed", "after usage limit: "+err.Error())
+		s.resumeLimited(ctx, sess, now, cfg.ResumeText, "usage limit should have reset")
+	}
+}
+
+// resumeLimited types the resume text into a parked session and parks it again for a while,
+// longer each time, in case the limit is still on.
+func (s *Server) resumeLimited(ctx context.Context, sess *Session, now time.Time, text, why string) {
+	s.limTries[sess.ID]++
+	wait := 20 * time.Minute << min(s.limTries[sess.ID]-1, 4)
+	if wait > 3*time.Hour {
+		wait = 3 * time.Hour
+	}
+	next := now.Add(wait)
+	_ = s.st.Exec(ctx, `UPDATE sessions SET limited_until=$2, last_wake=now() WHERE id=$1`, sess.ID, next)
+	sess.LimitedUntil = &next
+	if err := inject(sess, text); err != nil {
+		s.st.Event(ctx, sess.ID, "wake_failed", "after usage limit: "+err.Error())
+		return
+	}
+	s.st.Event(ctx, sess.ID, "resumed", fmt.Sprintf("%s, typed %q", why, text))
+}
+
+// claudeAccount: the Claude account in use (cswap's number for it) and whether it has room
+// in both its 5-hour and weekly windows. Empty without cswap. Read from cswap's cached list.
+func (s *Server) claudeAccount(ctx context.Context) (string, bool) {
+	if cswapBin() == "" {
+		return "", false
+	}
+	body, _, err := accounts(ctx, false)
+	if err != nil {
+		return "", false
+	}
+	var list struct {
+		Accounts []struct {
+			Number   json.Number `json:"number"`
+			Active   bool        `json:"active"`
+			UsableAt *string     `json:"usableAt"`
+			Usage    *struct {
+				FiveHour *struct{ Pct float64 } `json:"fiveHour"`
+				SevenDay *struct{ Pct float64 } `json:"sevenDay"`
+			} `json:"usage"`
+		} `json:"accounts"`
+	}
+	if json.Unmarshal(body, &list) != nil {
+		return "", false
+	}
+	for _, a := range list.Accounts {
+		if !a.Active {
 			continue
 		}
-		s.st.Event(ctx, sess.ID, "resumed", fmt.Sprintf("usage limit should have reset, typed %q", cfg.ResumeText))
+		room := a.UsableAt == nil && a.Usage != nil
+		if room && a.Usage.FiveHour != nil && a.Usage.FiveHour.Pct >= 100 {
+			room = false
+		}
+		if room && a.Usage.SevenDay != nil && a.Usage.SevenDay.Pct >= 100 {
+			room = false
+		}
+		return a.Number.String(), room
 	}
+	return "", false
+}
+
+// stamp: "19:20" today, "Thu 24 Dec 14:01" further off.
+func stamp(t, now time.Time) string {
+	t = t.In(now.Location())
+	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
+		return t.Format("15:04")
+	}
+	return t.Format("Mon 2 Jan 15:04")
 }

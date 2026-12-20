@@ -343,6 +343,9 @@ try:
     ok("is now working on: make training 2x faster" in c, "a goal set in one is passed to the other", c)
     r = op(7799, "whoami", session=F1)
     ok("Same folder: `%s` (Codex" % n2 in r.get("text", ""), "whoami lists the folder's other sessions", r)
+    # a Codex session's tools, on the shared Codex server: no pid, known by its folder
+    r = post(7799, "/op", {"op": "send", "pid": 0, "agent": "codex", "cwd": fold, "args": {"to": n1, "message": "take over, my quota is out"}})
+    ok(r.get("ok") and sql("select from_session || '|' || from_name from messages where body = 'take over, my quota is out'") == "%s|%s" % (F2, n2), "a message from a Codex session carries its name, not \"user\"", (r, sql("select from_session, from_name from messages where body like 'take over%'")))
     op(7799, "goal_cancel", {"session": F2})
     sql("update sessions set status='ended' where id in ('%s','%s')" % (F1, F2))
 

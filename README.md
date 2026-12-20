@@ -116,7 +116,7 @@ A goal is marked **stalled**, and you are told, when:
 - the session stopped 5 times **in the same place**: the same message apart from the numbers, or the model seeing the same failure again. From the third time it is told to drop what it has been trying and take another approach,
 - it was woken 12 times in a row and never answered (a session that answers and is still waiting on a job is not counted).
 
-A prompt you type yourself resets the counts. A session that hit a **usage limit** is not nudged at all: it is left alone until the limit resets (the time is read from the error), then resumed.
+A prompt you type yourself resets the counts. A session that hit a **usage limit** is not nudged at all: it is left alone until the limit resets (the time is read from the error, including a weekly limit's day and time zone), then resumed. If the resume hits the limit again it waits for the new reset time; with no time given, tries back off from 20 minutes to 3 hours. Switching to a Claude account with room (cswap) resumes it right away.
 
 ## Between sessions
 
