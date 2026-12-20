@@ -133,9 +133,19 @@
     } else rows.forEach((s) => seq.push({ s }));
     const kinds = (list) => { const c = list.filter((x) => x.agent === "codex").length, k = list.length - c; return [k ? `${k} Claude Code` : "", c ? `${c} Codex` : ""].filter(Boolean).join(" · "); };
     const head = (x) => `<tr class="grp"><td colspan="6"><div class="grp-h">${icon("folder")}<span class="mono grp-p" title="${esc(x.dir)}">${esc(home(x.dir))}</span><span class="grp-n">${kinds(x.list)}</span><span class="grp-note">${x.list.filter((m) => m.status !== "dead" && m.status !== "ended").length > 1 ? "Told about each other, and warned when they change the same file" : ""}</span></div></td></tr>`;
-    $("#rows").innerHTML = seq.map((x) => x.dir ? head(x) : row(x.s, x.grouped ? (x.last ? "in-grp last" : "in-grp") : "")).join("") || empty;
+    // Codex terminals that have not had their first prompt: Codex says nothing until then
+    const pend = F[0] === "live" ? (st.pending || []).filter((p) => !q || p.cwd.toLowerCase().includes(q)) : [];
+    $("#rows").innerHTML = pend.map(pendRow).join("") + seq.map((x) => x.dir ? head(x) : row(x.s, x.grouped ? (x.last ? "in-grp last" : "in-grp") : "")).join("") || empty;
   });
 
+  const pendRow = (p) => `
+      <tr class="pend" title="Codex writes nothing until its first prompt">
+        <td><div class="who"><span class="glyph idle">${icon("code")}</span><div class="grow"><span class="t">New Codex terminal</span><span class="s mono truncate" title="${esc(p.cwd)}">${esc(home(p.cwd))}</span></div></div></td>
+        <td><span class="pill no-dot">Not started</span><span class="when">${agentChip(p)}${hostChip(p.host)}</span></td>
+        <td colspan="2"><span class="muted">Type its first prompt: it joins agent-agent then, with its name, goals and messages.</span></td>
+        <td><span title="${esc(p.started)}">${rel(p.started)}</span><span class="s">opened</span></td>
+        <td></td>
+      </tr>`;
   const row = (s, cls) => `
       <tr data-href="session.html?id=${s.id}"${cls ? ` class="${cls}"` : ""}>
         <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><a class="t link-plain" href="session.html?id=${s.id}">${esc(s.name)}</a><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>

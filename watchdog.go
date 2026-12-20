@@ -36,6 +36,7 @@ func (s *Server) sweep(ctx context.Context) error {
 	if s.ticks%4 == 1 { // about once a minute
 		s.scan(ctx)
 	}
+	s.scanCodex(ctx)
 	list, err := st.SessionsMine(ctx)
 	if err != nil {
 		return err

@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -298,6 +299,68 @@ func (s *Server) scan(ctx context.Context) {
 			s.st.Event(ctx, sess.ID, "start", fmt.Sprintf("found running (pid %d)", pid))
 		}
 	}
+}
+
+// ---- Codex terminals before their first prompt ----
+//
+// Codex writes nothing (no rollout, no hook) until its first prompt, so a new Codex terminal
+// has no session to show. It is listed as pending instead, by its folder, until it reports in.
+
+type pendingTerm struct {
+	PID     int       `json:"pid"`
+	Cwd     string    `json:"cwd"`
+	Started time.Time `json:"started"`
+	Host    string    `json:"host"`
+	Agent   string    `json:"agent"`
+}
+
+func (s *Server) scanCodex(ctx context.Context) {
+	out, _ := exec.Command("pgrep", "-x", "codex").Output()
+	s.pendMu.Lock()
+	seen := s.pendCwd
+	s.pendMu.Unlock()
+	if seen == nil {
+		seen = map[int]string{}
+	}
+	cwds := map[int]string{}
+	var list []pendingTerm
+	for _, f := range strings.Fields(string(out)) {
+		pid, _ := strconv.Atoi(f)
+		p, ok := psInfo(pid)
+		if pid <= 1 || !ok || codexKind(pid, p) != "tui" {
+			continue
+		}
+		if known, _ := s.st.SessionByPID(ctx, pid); known != nil && known.GoneSince == nil && known.Status != "dead" && known.Status != "ended" {
+			continue
+		}
+		cwd, had := seen[pid]
+		if !had {
+			cwd = procCwd(pid)
+		}
+		cwds[pid] = cwd
+		if cwd == "" {
+			continue
+		}
+		list = append(list, pendingTerm{PID: pid, Cwd: cwd, Started: procStart(pid), Host: hostApp(pid), Agent: "codex"})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Started.After(list[j].Started) })
+	s.pendMu.Lock()
+	s.pending, s.pendCwd = list, cwds
+	s.pendMu.Unlock()
+}
+
+// pendingTerms: the Codex terminals still waiting for their first prompt, minus any a session
+// has claimed since the last scan.
+func (s *Server) pendingTerms(held map[int]bool) []pendingTerm {
+	s.pendMu.Lock()
+	defer s.pendMu.Unlock()
+	out := []pendingTerm{}
+	for _, p := range s.pending {
+		if !held[p.PID] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func procStart(pid int) time.Time {

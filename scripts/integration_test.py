@@ -637,6 +637,21 @@ try:
         ok(sql("select pid from sessions where id='%s'" % C3) == str(bpid) and sql("select pid from sessions where id='%s'" % C1) == "0", "…unless a new conversation starts there: the new one takes the terminal", sql("select id, pid from sessions where cwd='%s'" % cx1))
         ok(sql("select name from sessions where id='%s'" % C3).endswith("-codex") or sql("select name from sessions where id='%s'" % C3).startswith("cx1-codex"), "Codex sessions are named <folder>-codex", sql("select name from sessions where id='%s'" % C3))
 
+        # a new Codex terminal says nothing until its first prompt: listed as pending by folder
+        cx5 = os.path.join(WORK, "cx5"); os.makedirs(cx5)
+        tm("new-session", "-d", "-s", "cx5", "-c", cx5, "-x", "250", "-y", "50", os.path.join(procdir, "codex") + " 900")
+        ppid5 = int(tm("list-panes", "-t", "cx5", "-F", "#{pane_pid}").strip())
+        def pend5():
+            return [p for p in get(7796, "/api/state").get("pending", []) if p["pid"] == ppid5]
+        end = time.time() + 10
+        while time.time() < end and not pend5():
+            time.sleep(0.5)
+        pd = pend5()
+        ok(pd and os.path.realpath(pd[0]["cwd"]) == os.path.realpath(cx5) and pd[0]["agent"] == "codex", "a Codex terminal before its first prompt is listed as pending, by its folder", get(7796, "/api/state").get("pending"))
+        C5 = "01a28896-0000-7000-8000-000000000005"
+        ch(C5, cx5, rollout(C5, "first prompt", "ok"), "SessionStart", source="startup")
+        ok(sql("select pid from sessions where id='%s'" % C5) == str(ppid5) and not pend5(), "…and becomes a session at its first prompt", (sql("select pid from sessions where id='%s'" % C5), pend5()))
+
         ch(C2, cx2, t2, "SessionEnd", reason="other")
         ok(sql("select pid || '|' || (gone_since is not null) from sessions where id='%s'" % C2) == "0|true", "SessionEnd lets go of the terminal and leaves the rest to the watchdog", sql("select pid, gone_since from sessions where id='%s'" % C2))
 
@@ -664,6 +679,9 @@ try:
                 "error": {"message": "You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at %s." % at.strftime("%I:%M %p").lstrip("0"), "codex_error_info": "usage_limit_exceeded"}}}) + "\n")
         lh(C4, cx4, t4, 0, "", "SessionStart", agent="codex", source="startup", model="gpt", permission_mode="default")
         ok(typed(lpane, "update", 20), "a Codex session whose limit has reset is resumed (it is typed into)", (screen(lpane), events(C4, "limited"), events(C4, "resumed")))
+        end = time.time() + 5
+        while time.time() < end and not events(C4, "resumed"):
+            time.sleep(0.3)
         ok("usage limit should have reset" in events(C4, "resumed") and "tomorrow" not in events(C4, "limited"), "…as soon as the reset it was given has passed", (events(C4, "limited"), events(C4, "resumed")))
         # 2. Claude's weekly limit names the day: parked until then, and nothing typed meanwhile
         tm("new-session", "-d", "-s", "wk", "-x", "250", "-y", "50", "cat")

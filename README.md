@@ -203,6 +203,8 @@ or **Open dashboard** in the menu bar.
 
 The pages are the ones in [`redesign/`](redesign), on the Scicom console design system: opened from disk they show mock data, served by the supervisor they show live data.
 
+**A new Codex terminal** writes nothing until its first prompt, so until then the Sessions page lists it as *New Codex terminal* under its folder; it becomes a full session (name, goals, messages) when you type its first prompt. When agent-agent types into a Codex terminal it presses Enter a second time a moment later: Codex can take a fast burst of typing for a paste and keep the first Enter as a new line.
+
 **Menu bar.** The icon shows `working/live` (orange while any session works, yellow when one needs you). Click it for the usage of the Claude account in use and of Codex (5-hour and weekly, with when each resets), the dashboard, **Set all goals…**, every session with its status and goal, and per session: send a message, set or change the goal, nudge it, reopen it.
 
 ## Command line

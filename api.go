@@ -231,6 +231,12 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		sessions = append(sessions, j)
 	}
 	srows.Close()
+	held := map[int]bool{}
+	for _, j := range sessions {
+		if j.PID > 0 {
+			held[j.PID] = true
+		}
+	}
 
 	type msgJSON struct {
 		ID          int64      `json:"id"`
@@ -367,7 +373,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		"machines": machines, "board": facts, "locks": locks, "digests": digests, "telegram": s.tgStatus(),
 		"user":     map[string]string{"name": name, "host": strings.TrimSuffix(host, ".local")},
 		"settings": settings,
-		"sessions": sessions, "goals": goals, "messages": messages, "events": events,
+		"sessions": sessions, "pending": s.pendingTerms(held), "goals": goals, "messages": messages, "events": events,
 		"stats": map[string]int{"nudges_24h": nudges, "wakes_24h": wakes, "messages_24h": msgs24, "goals_done_7d": done7},
 	}, nil
 }

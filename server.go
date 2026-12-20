@@ -34,6 +34,10 @@ type Server struct {
 	limAcct  map[string]string // usage limit: the Claude account in use when it was last tried
 	limMsg   map[string]string // usage limit: the limit message the session is parked on
 
+	pendMu  sync.Mutex
+	pending []pendingTerm // Codex terminals with no session yet (restore.go)
+	pendCwd map[int]string
+
 	lnMu   sync.Mutex // the listener can move between loopback and all interfaces while we run
 	ln     net.Listener
 	lnAddr string

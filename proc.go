@@ -132,7 +132,11 @@ func inject(s *Session, text string) error {
 	if pane != "" {
 		if err := exec.Command("tmux", "send-keys", "-t", pane, "-l", text).Run(); err == nil {
 			time.Sleep(150 * time.Millisecond)
-			return exec.Command("tmux", "send-keys", "-t", pane, "Enter").Run()
+			err := exec.Command("tmux", "send-keys", "-t", pane, "Enter").Run()
+			if err == nil && s.Agent == "codex" {
+				go func() { time.Sleep(time.Second); _ = exec.Command("tmux", "send-keys", "-t", pane, "Enter").Run() }()
+			}
+			return err
 		}
 	}
 	if isLinux() {
@@ -193,6 +197,9 @@ end tell`, asQuote(tty), asQuote(text))
 		if err := os.Rename(tmp, job); err != nil {
 			return err
 		}
+		if s.Agent == "codex" {
+			go codexEnterAgain(dir, job, s.PID)
+		}
 		old := filepath.Join(home, ".claude", "session-restore", "send")
 		if !dirExists(old) {
 			return nil
@@ -208,6 +215,24 @@ end tell`, asQuote(tty), asQuote(text))
 		return nil
 	}
 	return errors.New("don't know how to type into this terminal (run claude in tmux, Terminal.app, iTerm or VS Code)")
+}
+
+// codexEnterAgain: Codex takes keys that arrive in a burst for a paste, and an Enter that comes
+// soon after one is added to it as a new line instead of sending the prompt. Once the text has
+// been typed, press Enter again: if the first one sent it, the box is empty and this does nothing.
+func codexEnterAgain(dir, job string, pid int) {
+	for i := 0; i < 40; i++ { // the extension polls every 1.5 s
+		time.Sleep(250 * time.Millisecond)
+		if _, err := os.Stat(job); err != nil {
+			break // claimed and typed
+		}
+	}
+	time.Sleep(time.Second)
+	b, _ := json.Marshal(map[string]any{"pid": pid, "text": "", "ts": time.Now().Unix()})
+	tmp := filepath.Join(dir, fmt.Sprintf(".%d.enter.tmp", pid))
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		_ = os.Rename(tmp, filepath.Join(dir, fmt.Sprintf("%d-%d.json", pid, time.Now().UnixNano())))
+	}
 }
 
 // notify shows a desktop notification. On a Mac it is posted by the menu bar app, so it carries
