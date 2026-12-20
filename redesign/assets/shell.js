@@ -351,12 +351,20 @@
   }
   // Codex's quota, as of its last turn (read from its own logs: nothing to switch)
   const CODEX_PLAN = { plus: "ChatGPT Plus", pro: "ChatGPT Pro", team: "ChatGPT Team", business: "ChatGPT Business", enterprise: "ChatGPT Enterprise", edu: "ChatGPT Edu", free: "ChatGPT Free" };
+  // "1h 14m", "6d 8h": the way cswap writes Claude's, so both read alike
+  function countdown(at) {
+    const m = Math.round((new Date(at) - Date.now()) / 60000);
+    if (!(m > 0)) return "";
+    if (m < 60) return m + "m";
+    if (m < 1440) return Math.floor(m / 60) + "h " + (m % 60) + "m";
+    return Math.floor(m / 1440) + "d " + Math.floor((m % 1440) / 60) + "h";
+  }
   function codexPart() {
     const C = (ACCTS || {}).codex;
     if (!C) return "";
     const wins = (C.windows || []).map((w) => w.reset
       ? `<div class="aw"><span class="awl">${esc(w.label)}</span><span class="meter good" role="img" aria-label="${esc(w.label)} reset"><i style="width:0%"></i></span><span class="awp num">0%</span><span class="awr">reset since</span></div>`
-      : acctWin(w.label, { pct: w.pct, resetsAt: w.resets_at })).join("");
+      : acctWin(w.label, { pct: w.pct, resetsAt: w.resets_at, countdown: countdown(w.resets_at) })).join("");
     return `<div class="amenu-h ax"><strong>Codex</strong><span class="grow"></span><span class="hint" title="Codex writes its quota after every turn; this is the latest">as of ${esc(rel(C.as_of))}</span></div>
       <div class="arow"><div class="ahead"><span class="anum">${icon("code", "sm")}</span><div class="aname"><strong>Codex</strong><span>${esc(CODEX_PLAN[C.plan] || C.plan || "")}</span></div>${C.reached ? `<span class="chip" style="color:var(--bad)">${icon("hourglass", "sm")}At its limit</span>` : ""}</div>
       ${wins ? `<div class="awins">${wins}</div>` : ""}</div>`;
