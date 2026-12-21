@@ -485,3 +485,47 @@ func TestCodexQuota(t *testing.T) {
 		t.Fatal("no rollouts: no quota")
 	}
 }
+
+func TestResourceClash(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"gpu-1024:0-4", "gpu-1024:4", true},
+		{"gpu-1024:0-4", "gpu-1024:5-7", false},
+		{"gpu-1024:0,2", "gpu-1024:1", false},
+		{"gpu-1024:0,2", "GPU-1024:2-3", true},
+		{"node-3", "node-3:6-7", true},
+		{"node-3:cpu-podcast", "node-3:0-5", false},
+		{"node-3:cpu-podcast", "node-3:cpu-podcast", true},
+		{"gpu-1023:0", "gpu-1024:0", false},
+		{"youtube", "youtube", true},
+	} {
+		if got := clash(c.a, c.b); got != c.want {
+			t.Errorf("clash(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestUsedResource(t *testing.T) {
+	for _, c := range []struct{ cmd, kind, name string }{
+		{"yt-dlp -x --audio-format mp3 https://youtu.be/abc", "youtube", "youtube"},
+		{"python -m yt_dlp URL", "youtube", "youtube"},
+		{"ssh ubuntu@1024 'CUDA_VISIBLE_DEVICES=4,5 nohup python train.py &'", "gpu:1024:4,5", "gpu-1024:4,5"},
+		{"CUDA_VISIBLE_DEVICES=0 python bench.py", "gpu:laptop:0", "gpu-laptop:0"},
+		{"ssh -p 22 node-3 torchrun --nproc_per_node 8 train.py", "gpu:node-3", "gpu-node-3:<ids>"},
+		{"sbatch run.sh", "slurm:laptop", "<node>:<gpu ids>"},
+		{"ls -la && git status", "", ""},
+	} {
+		u := usedResource(c.cmd, "laptop")
+		if u.kind != c.kind || u.name != c.name {
+			t.Errorf("usedResource(%q) = %q %q, want %q %q", c.cmd, u.kind, u.name, c.kind, c.name)
+		}
+	}
+	if !onHost("gpu-1024:4-6", "1024", "5") || onHost("gpu-1024:4-6", "1024", "0") || onHost("gpu-1023:0", "1024", "") || !onHost("node-3:0-5", "node-3", "") {
+		t.Error("onHost does not match a claim to its host and ids")
+	}
+	if commandOf("Bash", []byte(`{"command":"yt-dlp x"}`)) != "yt-dlp x" || commandOf("shell", []byte(`{"command":["bash","-lc","yt-dlp x"]}`)) != "bash -lc yt-dlp x" {
+		t.Error("commandOf does not read Claude Code's or Codex's command")
+	}
+}

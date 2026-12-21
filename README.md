@@ -130,7 +130,7 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 | `goal_set`, `goal_progress`, `goal_done`, `goal_blocked` | manage its own goal |
 | `task_add`, `task_update`, `task_list` | the task board: a card per piece of work, moved through to do, in progress, blocked, done |
 | `board_set`, `board_get`, `board_delete` | facts other sessions may need: an endpoint, a path, a result |
-| `claim`, `release`, `resources` | take a shared resource for a while, give it back, see what is taken |
+| `claim`, `release`, `resources` | claim every shared resource used (GPUs, nodes, ports, YouTube downloads), alone or shared, or wait in line for it; give it back; see who uses what |
 
 **Messages.** A working session reads a message after its next tool call. One that is about to stop reads it before stopping. An idle one is woken up: the supervisor types a short prompt into its terminal.
 
@@ -142,7 +142,15 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 
 These notes reach a session at its next step. They never wake an idle one; a `send` between them still does. `whoami` lists the folder's other sessions. On the dashboard, sessions sharing a folder are grouped under it.
 
-**The board.** `claim gpu-1023:4 for 90 minutes` succeeds for the first session and fails for the second, which is told who holds it and until when. A claim ends when it is released, when its time runs out, or when its session exits. A session is told what is claimed when it starts. You can post facts and release claims from the **Board** page or with `agent-agent board`.
+**Resources.** Every session claims what it uses, so all of them (and you) can see who has what: GPUs as `gpu-<box>:<ids>` (`gpu-1024:4-6`), a whole node (`node-3`), ports, staging boxes, and outside services with limits such as `youtube`. A session is told so when it starts.
+
+- Claims on one box clash when their ids overlap: with `gpu-1024:0-4` held, `gpu-1024:4` is refused and `gpu-1024:5-7` is not. A bare `node-3` clashes with every `node-3:…`.
+- `shared=true` claims something several sessions may use at once (they still see each other); it clashes only with a claim that is not shared.
+- A refused session can `claim` again with `queue=true` to wait in line. The holder gets a message asking it to let go, and when the claim is released, runs out or its session exits, the first in line gets it and is told. A request waits up to 24 hours.
+- A session that runs a GPU job (`CUDA_VISIBLE_DEVICES=…`, `torchrun`, `vllm serve`, `docker run --gpus`, Slurm) or a YouTube download (`yt-dlp`) without a matching claim is reminded right after, with what others hold there. Once per resource per half hour.
+- A claim ends when it is released, when its time runs out, or when its session exits.
+
+The **Resources** page lists what is in use, grouped by box, who waits for what, and recent use; you can release a claim or take a session out of a line. `agent-agent resources` prints the same.
 
 **The task board.** The Board page opens on a kanban: **To do**, **In progress**, **Blocked**, **Done**. Sessions add a card per piece of work (`task_add`) and move it as they go (`task_update`): a card a session starts becomes its own. A card added for another session (`assign`) is sent to it as a message, and the session that asked is told when it is done. Every session's goal is on the board too, as a dashed card in the column where it stands (working, waiting for you, at a usage limit, done); switch **Session goals** off to see only the tasks. Drag a card to move it, filter by project folder, or use `agent-agent tasks`. Done cards stay for two weeks.
 
@@ -198,7 +206,8 @@ or **Open dashboard** in the menu bar.
 | **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; a card per open goal saying in words what is happening now and what happens next, with where the time went since it was set |
 | **Messages** | who writes to whom as a Sankey chart (pick a band or a name to filter the list), messages a day, how long a message waits to be read, and every message relayed, 25 to a page, filtered by sender, recipient, text and whether it was read. `?from=<name>&to=<name>` links to one line |
 | the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
-| **Board** | claimed resources and shared facts |
+| **Board** | the task kanban and shared facts |
+| **Resources** | who uses which GPU, node or service, grouped by box, who is waiting in line, and recent use |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
 | **Digest** | the daily summary, and the last 24 hours on demand |
 | **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram |
@@ -222,6 +231,8 @@ agent-agent model <session|all> <model|default>   # which model checks goals and
 agent-agent wake <session> [text]     # type into its terminal now
 agent-agent resume <session>          # reopen an exited session
 agent-agent board                     # facts and claimed resources
+agent-agent resources                 # who uses what, and who waits
+agent-agent resources release <resource> [session]
 agent-agent board set <key> <value> | rm <key> | release <resource>
 agent-agent tasks                     # the task board, by column
 agent-agent tasks add <title> | mv <id> <todo|doing|blocked|done> | done <id> | give <id> <session> | rm <id>
@@ -369,7 +380,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `folder.go` | sessions in the same folder: who is there, their goals, files both changed |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
-| `board.go` | shared facts and resource claims |
+| `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |
 | `telegram.go`, `digest.go` | the bot, notifications, the daily digest |
 | `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
 | `metrics.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |

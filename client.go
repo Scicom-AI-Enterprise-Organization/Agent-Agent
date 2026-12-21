@@ -142,6 +142,19 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		default:
 			return errors.New("usage: agent-agent board | board set <key> <value> | board rm <key> | board release <resource>")
 		}
+	case "resources":
+		switch {
+		case len(args) == 0:
+			out, err = callOp(cfg, "resources", nil)
+		case len(args) >= 2 && args[0] == "release":
+			a := map[string]string{"resource": args[1]}
+			if len(args) == 3 {
+				a["holder"] = args[2]
+			}
+			out, err = callOp(cfg, "release", a)
+		default:
+			return errors.New("usage: agent-agent resources | resources release <resource> [session]")
+		}
 	case "tasks":
 		switch {
 		case len(args) == 0:
@@ -291,11 +304,11 @@ var mcpTools = []tool{
 		schemaOf(nil, map[string]string{"key": "optional: one key"})},
 	{"board_delete", "Remove a fact from the shared board when it is no longer true.",
 		schemaOf([]string{"key"}, map[string]string{"key": "the key to remove"})},
-	{"claim", "Claim a shared resource before you use it (a GPU, a port, a staging box, a dataset being rewritten), so no other session takes it. Fails and names the holder if another session has it. Call again to extend your own claim.",
-		schemaOf([]string{"resource"}, map[string]string{"resource": "stable name others would use too, e.g. gpu-1023:4", "minutes": "how long you need it (default 60)", "note": "what you are doing with it"})},
-	{"release", "Release a resource you claimed, as soon as you are done with it.",
+	{"claim", "Claim every shared resource before you use it, so the other sessions can see who uses what: GPUs (gpu-<box>:<ids>, e.g. gpu-1024:4-6; claims on the same box clash when their ids overlap), a whole node, a port, a staging box, a dataset being rewritten, or a rate-limited outside service such as YouTube downloads (youtube). Fails and names the holder when it is taken; with queue=true you wait in line instead: the holder is asked, and it becomes yours by itself when they let go. Call again to extend your own claim.",
+		schemaOf([]string{"resource"}, map[string]string{"resource": "stable name others would use too: gpu-1024:4-6, node-3, node-3:0-5, port-8091, youtube", "minutes": "how long you need it (default 60)", "note": "what you are doing with it", "shared": "\"true\" if others may use it at the same time (they still see that you do)", "queue": "\"true\" to wait in line when it is taken"})},
+	{"release", "Release a resource you claimed as soon as you are done with it (it passes to whoever waits for it), or stop waiting for one.",
 		schemaOf([]string{"resource"}, map[string]string{"resource": "the resource name"})},
-	{"resources", "List the shared resources that are claimed right now, by whom and until when.",
+	{"resources", "List the shared resources in use right now (who, what for, until when) and who is waiting for which. Check it before you pick a GPU or a node.",
 		schemaOf(nil, nil)},
 	{"task_add", "Add a card to the task board (a kanban every session and the user can see: to do, in progress, blocked, done). Use one card per piece of work, so everyone can see what is finished and what is still going on. Give it to another session with assign to hand work over: it is told.",
 		schemaOf([]string{"title"}, map[string]string{"title": "the piece of work, short", "note": "optional detail: what done looks like, where things are", "status": "todo (default), doing, blocked or done", "assign": "optional: me, a session's name, or nobody. A card you add as doing or blocked is yours unless you say otherwise"})},

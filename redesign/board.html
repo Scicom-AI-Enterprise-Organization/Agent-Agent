@@ -37,14 +37,6 @@
       </div>
       <div class="kanban" id="kanban"></div>
 
-      <div class="sub-head"><div><h3>Claimed resources<span class="n" id="ln">0</span></h3><p>Things only one session should use at a time: a GPU, a port, a staging box. A session claims one before using it; a second session that asks is told who has it and until when.</p></div></div>
-      <div class="tbl-card">
-        <table class="tbl">
-          <thead><tr><th>Resource</th><th>Held by</th><th>What for</th><th>Until</th><th class="acts"></th></tr></thead>
-          <tbody id="locks"></tbody>
-        </table>
-      </div>
-
       <div class="sub-head"><div><h3>Facts<span class="n" id="fn">0</span></h3><p>What one session found out and another will need: an endpoint, a path, a result, a decision. Sessions read these before asking each other, or you.</p></div></div>
       <div class="tbl-card">
         <table class="tbl">
@@ -52,7 +44,7 @@
           <tbody id="facts-rows"></tbody>
         </table>
       </div>
-      <p class="hint" style="margin-top:12px">Sessions use the <code>task_add</code>, <code>task_update</code> and <code>task_list</code> tools for the tasks, <code>board_set</code> and <code>board_get</code> for facts, and <code>claim</code> and <code>release</code> for resources. A claim ends by itself when its time runs out or its session exits.</p>
+      <p class="hint" style="margin-top:12px">Sessions use the <code>task_add</code>, <code>task_update</code> and <code>task_list</code> tools for the tasks, and <code>board_set</code> and <code>board_get</code> for facts. GPUs, nodes and other shared resources are on the <a class="link" href="resources.html">Resources</a> page.</p>
     </main>
   </div>
 </div>
@@ -212,20 +204,12 @@
     $("[data-go]", s).addEventListener("click", () => run(s, "board_set", { key: $("#bk", s).value.trim(), value: $("#bv", s).value.trim() }, "Posted to the board", "check"));
   }
   UI.page((st) => {
-    const L = st.locks || [], F = st.board || [], T = st.tasks || [];
+    const F = st.board || [], T = st.tasks || [];
     last = st;
     if (!dragging) drawKanban(st);
     const tc = (k) => T.filter((t) => t.status === k).length;
-    $("#facts").innerHTML = `<span><b>${tc("doing")}</b> in progress</span><span><b>${tc("todo")}</b> to do</span>${tc("blocked") ? `<span><b>${tc("blocked")}</b> blocked</span>` : ""}<span><b>${L.length}</b> resource${L.length === 1 ? "" : "s"} claimed</span><span><b>${F.length}</b> fact${F.length === 1 ? "" : "s"}</span>`;
-    $("#ln").textContent = L.length; $("#fn").textContent = F.length;
-    $("#locks").innerHTML = L.map((l) => {
-      const left = (new Date(l.expires_at) - Date.now()) / 60000;
-      return `<tr><td><span class="t mono">${esc(l.resource)}</span></td>
-        <td><a class="tag" href="session.html?id=${l.session_id}">${esc(l.holder)}</a></td>
-        <td>${esc(l.note) || '<span class="muted">—</span>'}</td>
-        <td><span title="${esc(clock(l.expires_at))}">${rel(l.expires_at)}</span>${left < 10 ? '<span class="s" style="color:var(--warn)">about to free up</span>' : `<span class="s">claimed ${rel(l.claimed_at)}</span>`}</td>
-        <td class="acts"><button class="btn sm" data-release="${esc(l.resource)}" data-holder="${esc(l.holder)}">Release</button></td></tr>`;
-    }).join("") || `<tr><td colspan="5" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("lock")}</div><h3>Nothing is claimed</h3><p>When a session claims a GPU, a port or a box, it shows here with who holds it and until when.</p></div></td></tr>`;
+    $("#facts").innerHTML = `<span><b>${tc("doing")}</b> in progress</span><span><b>${tc("todo")}</b> to do</span>${tc("blocked") ? `<span><b>${tc("blocked")}</b> blocked</span>` : ""}<span><b>${F.length}</b> fact${F.length === 1 ? "" : "s"}</span>`;
+    $("#fn").textContent = F.length;
     $("#facts-rows").innerHTML = F.map((f) => `<tr>
         <td><span class="t mono">${esc(f.key)}</span></td>
         <td style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(f.value)}</td>
@@ -237,10 +221,9 @@
   $("#add").addEventListener("click", () => factDialog());
   document.addEventListener("click", (e) => {
     const st = UI.state(); if (!st) return;
-    const ed = e.target.closest("[data-edit]"), rm = e.target.closest("[data-rm]"), rl = e.target.closest("[data-release]");
+    const ed = e.target.closest("[data-edit]"), rm = e.target.closest("[data-rm]");
     if (ed) factDialog((st.board || []).find((f) => f.key === ed.dataset.edit));
     if (rm) confirm({ title: `Remove ${rm.dataset.rm}?`, body: "Sessions will no longer find it on the board.", action: "Remove", danger: true, onConfirm: () => run(null, "board_delete", { key: rm.dataset.rm }, "Removed", "trash-2") });
-    if (rl) confirm({ title: `Release ${rl.dataset.release}?`, body: `${esc(rl.dataset.holder)} is not told. If it is still using it, another session may now take it.`, action: "Release", danger: true, onConfirm: () => run(null, "release", { resource: rl.dataset.release }, "Released", "check") });
   });
 })();
 </script>

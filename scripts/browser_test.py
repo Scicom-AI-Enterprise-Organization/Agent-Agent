@@ -214,6 +214,14 @@ try:
     ok("EXCEPTION" not in log and v[:1] == ["todo:label the new speakers | doing: | blocked: | done:"], "the card is in To do", (v, log))
     ok(v[2:3] == ["todo: | doing:label the new speakers | blocked: | done:"] and sql("select status from tasks where title='label the new speakers'") == "doing", "Move to in progress moves it", v)
     ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
+
+    print("resources page")
+    post("/op", {"op": "claim", "session": SID, "args": {"resource": "gpu-1024:0-3", "note": "pseudo-labels"}})
+    ROWS = "(() => [...document.querySelectorAll('#locks tr:not(.grp) .t')].map((t) => t.textContent).join(',') + ' / ' + document.querySelectorAll('#sidebar .nav-item[href=\"resources.html\"]').length)()"
+    REL = "(() => { const b = document.querySelector('#locks [data-release]'); if (!b) return 'no release button'; b.click(); return 'clicked'; })()"
+    v, log = browse("resources.html", ROWS, REL, CONFIRM, ROWS)
+    ok("EXCEPTION" not in log and v[:1] == ["gpu-1024:0-3 / 1"], "the claim is on the Resources page, which the sidebar links to", (v, log))
+    ok(v[3:4] == [" / 1"] and sql("select count(*) from locks") == "0", "Release lets it go", (v, sql("select resource from locks")))
 finally:
     daemon.terminate()
     subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], stderr=subprocess.DEVNULL)

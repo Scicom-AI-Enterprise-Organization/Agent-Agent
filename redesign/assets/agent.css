@@ -415,3 +415,17 @@
 .kb-row .dd { width: 100%; }
 .kb-tell { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; color: var(--text-2); }
 @media (max-width: 1180px) { .kanban { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Resources: recent use */
+.rhist { display: flex; flex-direction: column; }
+.rh { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.rh:last-child { border-bottom: 0; }
+.rh .ic { flex: none; width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; background: var(--surface-3); color: var(--text-3); }
+.rh .ic.run { color: var(--run); background: var(--run-soft); } .rh .ic.warn { color: var(--warn); background: var(--warn-soft); }
+.rh .w { flex: none; }
+.rh .d { flex: 1; min-width: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.rh .d .mono { color: var(--text); font-size: 12.5px; }
+.rh time { flex: none; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.restbl td .t, .restbl td .tag { white-space: nowrap; }
+.restbl td:nth-child(4) { white-space: nowrap; }
+.restbl td:nth-child(4) .s { display: block; }

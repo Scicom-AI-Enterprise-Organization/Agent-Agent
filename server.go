@@ -249,6 +249,9 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		if w := s.edited(ctx, sess, editedPaths(in.Cwd, in.ToolName, in.ToolInput)); w != "" {
 			extra = append(extra, w)
 		}
+		if w := s.unclaimedUse(ctx, sess, in.ToolName, in.ToolInput); w != "" {
+			extra = append(extra, w)
+		}
 		if t := s.inbox(ctx, sess); t != "" {
 			extra = append(extra, t)
 		}
@@ -519,9 +522,12 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 	fmt.Fprintf(&b, "%s This %s session is registered with agent-agent as `%s`. agent-agent relays messages "+
 		"between Claude Code and Codex sessions and keeps sessions working until their goal is done. Use the agent-agent MCP "+
 		"tools: sessions, send (to a session name or \"all\"), inbox, goal_set, goal_progress, goal_done, goal_blocked. "+
+		"Claim every shared resource before you use it, and release it when you are done, so every session can see who uses "+
+		"what: GPUs (gpu-<box>:<ids>, e.g. gpu-1024:4-6), whole nodes, ports, staging boxes, and rate-limited outside services "+
+		"such as YouTube downloads (youtube). claim with shared=true when others may use it at the same time; if it is taken, "+
+		"claim with queue=true to wait in line, or ask the holder with send. resources lists what is claimed. "+
 		"There is a board shared by all sessions: board_set / board_get for facts another session may need (an endpoint, "+
-		"a path, a result), and claim / release / resources for things only one session should use at a time (a GPU, a "+
-		"port, a staging box). Claim before you use a shared resource. The board also has a task kanban: task_add a card per "+
+		"a path, a result). The board also has a task kanban: task_add a card per "+
 		"piece of work, task_update it to doing when you start and done when it is finished, task_list to see where things stand.",
 		fromAA, kind, sess.Name)
 	if locks, _ := s.st.Locks(ctx); len(locks) > 0 {

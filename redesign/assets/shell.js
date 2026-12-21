@@ -152,7 +152,7 @@
 
   const EVENT = {
     check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""], task: ["clipboard-check", ""],
-    claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
+    claimed: ["lock", "run"], released: ["lock", ""], claim_wait: ["hourglass", "warn"], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], judge_model: ["sparkles", ""], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
     goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], account_switched: ["user-check", "run"], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
@@ -167,6 +167,7 @@
       { id: "goals", label: "Goals", icon: "target", href: "goals.html" },
       { id: "messages", label: "Messages", icon: "messages-square", href: "messages.html" },
       { id: "board", label: "Board", icon: "clipboard", href: "board.html" },
+      { id: "resources", label: "Resources", icon: "cpu", href: "resources.html" },
     ],
     review: [
       { id: "metrics", label: "Metrics", icon: "chart-line", href: "metrics.html" },
@@ -207,9 +208,12 @@
     const unread = st.messages.filter((m) => !m.delivered_at).length;
     nav.supervise[2].count = unread ? String(unread) : "";
     nav.supervise[2].title = unread ? `${unread} not delivered yet` : "";
-    const held = (st.locks || []).length;
-    nav.supervise[3].count = held ? String(held) : "";
-    nav.supervise[3].title = held ? `${held} resource${held > 1 ? "s" : ""} claimed` : "";
+    const doing = (st.tasks || []).filter((t) => t.status === "doing").length;
+    nav.supervise[3].count = doing ? String(doing) : "";
+    nav.supervise[3].title = doing ? `${doing} task${doing > 1 ? "s" : ""} in progress` : "";
+    const held = (st.locks || []).length, waiting = (st.waiting || []).length;
+    nav.supervise[4].count = held ? String(held) : "";
+    nav.supervise[4].title = held ? `${held} resource${held > 1 ? "s" : ""} in use${waiting ? `, ${waiting} waiting` : ""}` : "";
     el.className = "sidebar";
     el.innerHTML = `
       <a class="brand" href="index.html" title="Scicom AI — Agent-Agent">${window.SCICOM_LOGO || ""}<span class="product">Agent-Agent</span></a>
@@ -247,7 +251,7 @@
 
   /* ── Phone: a tab bar in place of the sidebar, and a sheet for the rest ── */
   const TABS = [["sessions", "Sessions", "bot", "index.html"], ["goals", "Goals", "target", "goals.html"], ["messages", "Messages", "messages-square", "messages.html"], ["activity", "Activity", "activity", "activity.html"]];
-  const MORE = [["board", "Board", "clipboard", "board.html", "tasks, claimed resources and shared facts"], ["metrics", "Metrics", "chart-line", "metrics.html", "work, nudges and outcomes over time"], ["digest", "Digest", "scroll-text", "digest.html", "the daily summary"], ["settings", "Settings", "sliders-horizontal", "settings.html", "goals, restarts, Telegram, phone access"], ["guide", "Guide", "book-open", "guide.html", "how it all works"]];
+  const MORE = [["board", "Board", "clipboard", "board.html", "tasks and shared facts"], ["resources", "Resources", "cpu", "resources.html", "who uses which GPU, node or service"], ["metrics", "Metrics", "chart-line", "metrics.html", "work, nudges and outcomes over time"], ["digest", "Digest", "scroll-text", "digest.html", "the daily summary"], ["settings", "Settings", "sliders-horizontal", "settings.html", "goals, restarts, Telegram, phone access"], ["guide", "Guide", "book-open", "guide.html", "how it all works"]];
   function renderTabbar() {
     const side = $("#sidebar");
     if (!side) return;
@@ -300,7 +304,7 @@
         ${crumbs.map((c, i) => {
           const last = i === crumbs.length - 1;
           const text = c.mono ? `<span class="mono">${esc(c.label)}</span>` : esc(c.label);
-          const href = c.href || { Sessions: "index.html", Goals: "goals.html", Messages: "messages.html", Board: "board.html" }[c.label] || "#";
+          const href = c.href || { Sessions: "index.html", Goals: "goals.html", Messages: "messages.html", Board: "board.html", Resources: "resources.html" }[c.label] || "#";
           return (last ? `<span class="here truncate">${text}</span>` : `<a href="${href}"${href !== "#" ? " data-back" : ""}>${href !== "#" ? icon("chevron-left") : ""}${text}</a>`) + (last ? "" : '<span class="sep">/</span>');
         }).join("")}
       </nav>

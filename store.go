@@ -159,6 +159,24 @@ CREATE TABLE IF NOT EXISTS digests (
 );
 
 CREATE TABLE IF NOT EXISTS kv (key text PRIMARY KEY, value text NOT NULL);
+-- a claim can be shared, and several sessions can then hold one resource
+ALTER TABLE locks ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false;
+DO $$ BEGIN
+  IF (SELECT array_length(conkey, 1) FROM pg_constraint WHERE conname='locks_pkey') = 1 THEN
+    ALTER TABLE locks DROP CONSTRAINT locks_pkey;
+    ALTER TABLE locks ADD PRIMARY KEY (resource, session_id);
+  END IF;
+END $$;
+-- sessions waiting in line for a resource another one holds
+CREATE TABLE IF NOT EXISTS lock_requests (
+  id          bigserial PRIMARY KEY,
+  resource    text NOT NULL,
+  session_id  text NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  minutes     int  NOT NULL DEFAULT 60,
+  note        text NOT NULL DEFAULT '',
+  shared      boolean NOT NULL DEFAULT false,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
 -- the kanban on the board: pieces of work, which column they are in and who is on them
 CREATE TABLE IF NOT EXISTS tasks (
   id          bigserial PRIMARY KEY,
