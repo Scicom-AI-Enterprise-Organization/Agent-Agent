@@ -148,7 +148,7 @@
       </tr>`;
   const row = (s, cls) => `
       <tr data-href="session.html?id=${s.id}"${cls ? ` class="${cls}"` : ""}>
-        <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><span class="nm"><a class="t link-plain" href="session.html?id=${s.id}">${esc(s.name)}</a><button class="btn sm icon-only ghost rn-btn" data-act="rename" data-id="${s.id}" title="Rename it${s.status !== "dead" && s.status !== "ended" ? " and its terminal tab" : ""}" aria-label="Rename ${esc(s.name)}">${icon("pencil")}</button></span><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>
+        <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><span class="nm">${UI.numTag(s)}<a class="t link-plain${s.named ? "" : " unnamed"}" href="session.html?id=${s.id}">${esc(s.name)}</a><button class="btn sm icon-only ghost rn-btn" data-act="rename" data-id="${s.id}" title="Rename it${s.status !== "dead" && s.status !== "ended" ? " and its terminal tab" : ""}" aria-label="Rename ${esc(s.name)}">${icon("pencil")}</button></span><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>
         <td>${sessionPill(s)}<span class="when">${agentChip(s)}${hostChip(s.host)}${machineChip(s)}</span></td>
         <td>${goalCell(s)}</td>
         <td class="r num">${s.unread ? `<span class="pill run no-dot" title="Delivered at its next tool call, or by waking it">${s.unread}</span>` : '<span class="muted">0</span>'}</td>

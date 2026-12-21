@@ -257,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let blocked = goal == nil && (lastGoal?["status"] as? String) == "blocked"
         let paused = goal == nil && (lastGoal?["status"] as? String) == "paused"
         let dot = ["busy": "🟢", "idle": "🔵", "waiting": "🟠", "restoring": "🟣"][status] ?? "⚪️"
-        var title = "\(blocked ? "🟠" : dot) \(s["name"] as? String ?? "?")"
+        var title = "\(blocked ? "🟠" : dot) \((s["num"] as? Int).map { "#\($0) " } ?? "")\(s["name"] as? String ?? "?")"
         if status == "waiting" { title += "  · needs permission" }
         else if blocked { title += "  · waiting on you" }
         else if paused { title += "  · goal paused" }

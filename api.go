@@ -128,6 +128,9 @@ type sessionJSON struct {
 	Machine   string      `json:"machine"`
 	Model     string      `json:"judge_model"` // its own model for checks and wake-ups; "" = the default
 	Agent     string      `json:"agent"`       // claude | codex
+	Num       int         `json:"num"`         // #17
+	Named     bool        `json:"named"`       // false: the name only says which folder
+	Aliases   []string    `json:"aliases"`     // old names, still reachable
 	Limited   *time.Time  `json:"limited_until"`
 	Latest    *latestJSON `json:"latest"`
 	Goal      *goalJSON   `json:"goal"`
@@ -221,7 +224,8 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		}
 		j := sessionJSON{ID: x.ID, Name: x.Name, Cwd: x.Cwd, PID: x.PID, Status: x.Status, Mode: x.Mode, Host: x.Host,
 			LastSeen: x.LastSeen, IdleSince: x.IdleSince, Unread: unread[x.ID], Wakes: x.Wakes, Goal: active[x.ID],
-			Machine: x.Machine, Limited: x.LimitedUntil, Latest: latest[x.ID], Model: x.JudgeModel, Agent: x.Agent}
+			Machine: x.Machine, Limited: x.LimitedUntil, Latest: latest[x.ID], Model: x.JudgeModel, Agent: x.Agent,
+			Num: x.Num, Named: x.Named, Aliases: x.Aliases}
 		if j.Goal == nil {
 			j.LastGoal = last[x.ID]
 		}

@@ -296,7 +296,7 @@ var mcpTools = []tool{
 	{"sessions", "List the Claude Code and Codex sessions agent-agent knows about: name, status (busy/idle/waiting), goal, folder. Use the names with send.",
 		schemaOf(nil, map[string]string{"all": "\"true\" to include ended sessions"})},
 	{"send", "Send a message to another Claude Code session (by name from `sessions`, or \"all\" to broadcast). agent-agent delivers it into that session's context; if it's idle it is woken up. Use it to hand off work, share findings, ask another session a question, or report back.",
-		schemaOf([]string{"to", "message"}, map[string]string{"to": "recipient session name, id prefix, or \"all\"", "message": "the message: make it self-contained"})},
+		schemaOf([]string{"to", "message"}, map[string]string{"to": "recipient: its name, its number (#17), or \"all\"", "message": "the message: make it self-contained"})},
 	{"inbox", "Fetch unread messages sent to this session (they're also delivered automatically).",
 		schemaOf(nil, nil)},
 	{"goal_set", "Set this session's goal. agent-agent then keeps this session working until the goal is done: when you stop early it sends you back to work. Write a goal with a clear, checkable finish line.",
@@ -325,8 +325,8 @@ var mcpTools = []tool{
 		schemaOf([]string{"id"}, map[string]string{"id": "the task's number", "status": "todo, doing, blocked or done", "note": "replaces the card's note: the latest state, the result, or why it is blocked", "title": "optional new title", "assign": "optional: me, a session's name, or nobody"})},
 	{"task_list", "Show the task board: the cards in this folder and the ones you are on or added, by column. all=true shows every project's.",
 		schemaOf(nil, map[string]string{"all": "\"true\" for every project's cards", "status": "optional: only todo, doing, blocked or done"})},
-	{"rename", "Rename this session (one word) so other sessions can address it by a meaningful name.",
-		schemaOf([]string{"name"}, map[string]string{"name": "new name, one word"})},
+	{"rename", "Rename yourself after the work you do, so the user and the other sessions can tell you apart: 2-4 words joined by dashes (sidon-wave6-render), not the folder name. Your number (#17) stays, and messages to your old name still reach you.",
+		schemaOf([]string{"name"}, map[string]string{"name": "new name: words joined by dashes, no spaces"})},
 }
 
 type rpcMsg struct {

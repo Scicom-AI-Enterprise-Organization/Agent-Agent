@@ -526,7 +526,7 @@
     const s = modal(`<div class="modal-head"><h2>Send a message</h2><p>It lands in the session's context: a working session reads it after its next tool call, an idle one is woken up to read it.</p></div>
       <div class="modal-body">
         <div class="field"><span class="lbl">To</span>
-          ${dropdown({ attrs: 'id="sd-to"', value: to && L.some((x) => x.name === to) ? to : "all", label: "To", width: "100%", options: [["all", `All live sessions (${L.length})`]].concat(L.map((x) => [x.name, `${x.name} · ${(SESSION[x.status] || ["", x.status])[1]}`])) })}
+          ${dropdown({ attrs: 'id="sd-to"', value: to && L.some((x) => x.name === to) ? to : "all", label: "To", width: "100%", options: [["all", `All live sessions (${L.length})`]].concat(L.map((x) => [x.name, `${x.num ? "#" + x.num + " " : ""}${x.name} · ${(SESSION[x.status] || ["", x.status])[1]}`])) })}
           ${gone ? `<span class="hint" style="color:var(--warn)">${esc(to)} is not running, so this is set to every live session. Pick someone else if that is not what you want.</span>` : ""}</div>
         <div class="field" style="margin-top:12px"><div class="row" style="justify-content:space-between"><label for="sd-body" style="font-size:12.5px;font-weight:550;color:var(--text-2)">Message</label><button class="btn sm ghost" id="sd-ai" type="button" title="Jot a few words, and Claude writes the message out using what the session is working on. Nothing is sent until you press Send.">${icon("sparkles")}Write it with Claude</button></div>
           <textarea class="input" id="sd-body" rows="5" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="Self-contained: the session reads this without your context. Or jot a few words and let Claude write it out."></textarea>
@@ -722,11 +722,12 @@
     const taken = new Set((STATE.sessions || []).filter((x) => x.id !== s.id && x.status !== "dead" && x.status !== "ended").map((x) => x.name));
     return [...new Set(out.filter(Boolean))].filter((n) => n !== s.name && !taken.has(n));
   }
+  const numTag = (s) => (s && s.num ? `<span class="anum" title="Agent #${s.num}: send to it as #${s.num}${s.named ? "" : ". Its name only says which folder it started in; it is asked to name itself after its task"}">#${s.num}</span>` : "");
   const STOP = new Set("the and for with that this into from when then make sure every keep until done all any are its not but has have was will can use using new get got".split(" "));
   function renameDialog(s) {
     const alive = s.status !== "dead" && s.status !== "ended", ideas = nameIdeas(s);
     const vs = s.host === "vscode";
-    const m = modal(`<div class="modal-head"><h2>Rename ${esc(s.name)}</h2><p>Other sessions send to it by this name. One word: letters, digits and dashes.</p></div>
+    const m = modal(`<div class="modal-head"><h2>Rename ${s.num ? "#" + s.num + " " : ""}${esc(s.name)}</h2><p>Name it after the work it does, not the folder: other sessions send to it by this name${s.num ? ` or by #${s.num}, which stays` : ""}. One word: letters, digits and dashes.${s.aliases && s.aliases.length ? ` Its old names still reach it: ${s.aliases.map(esc).join(", ")}.` : ""}</p></div>
       <div class="modal-body">
         <div class="field"><label for="rn">Name</label><input class="input mono" id="rn" value="${esc(s.name)}" maxlength="40" spellcheck="false"></div>
         ${ideas.length ? `<div class="rn-ideas"><span class="muted">Ideas:</span>${ideas.map((n) => `<button type="button" class="chip" data-idea="${esc(n)}">${esc(n)}</button>`).join("")}</div>` : ""}
@@ -815,7 +816,7 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

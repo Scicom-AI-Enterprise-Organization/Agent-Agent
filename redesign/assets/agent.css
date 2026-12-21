@@ -440,3 +440,7 @@ tr:hover .rn-btn, .rn-btn:focus-visible, .page-title .rn-btn { opacity: 1; }
 .page-title > [data-act="rename"] { color: var(--text-3); }
 .rn-ideas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: 12.5px; }
 .rn-ideas .chip { cursor: pointer; font-family: var(--font-mono); }
+/* an agent's number: #17 */
+.anum { flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 5px; margin-right: 6px; border-radius: 5px; background: var(--surface-3); font: 600 11px/1 var(--font-mono); color: var(--text-3); }
+.page-title .anum { height: 22px; font-size: 13px; padding: 0 7px; margin-right: 2px; }
+.who .t.unnamed { font-style: italic; }

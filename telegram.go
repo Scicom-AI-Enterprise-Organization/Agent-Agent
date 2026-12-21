@@ -340,7 +340,7 @@ func (s *Server) tgSessions(ctx context.Context) string {
 	var b strings.Builder
 	for _, x := range live {
 		dot := map[string]string{"busy": "🟢", "idle": "🔵", "waiting": "🟠", "restoring": "🟣"}[x.Status]
-		line := dot + " " + x.Name
+		line := dot + " " + x.Tag()
 		if g, _ := s.st.ActiveGoal(ctx, x.ID); g != nil {
 			state := fmt.Sprintf("goal %d/%d", g.Nudges, g.MaxNudges)
 			if g.RecheckAt != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -159,6 +160,23 @@ CREATE TABLE IF NOT EXISTS digests (
 );
 
 CREATE TABLE IF NOT EXISTS kv (key text PRIMARY KEY, value text NOT NULL);
+-- every agent has a short number (#17) to address it by, kept across /clear in the same terminal;
+-- named is false while its name only says which folder it started in; aliases are its old names
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS num     int;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS named   boolean NOT NULL DEFAULT false;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS aliases text[]  NOT NULL DEFAULT '{}';
+CREATE SEQUENCE IF NOT EXISTS sessions_num_seq;
+DO $$ DECLARE r record; BEGIN
+  IF EXISTS (SELECT 1 FROM sessions WHERE num IS NULL) THEN
+    -- the live ones first, so the agents running now get the small numbers
+    FOR r IN SELECT id FROM sessions WHERE num IS NULL ORDER BY (status IN ('ended','dead')), created_at, id LOOP
+      UPDATE sessions SET num = nextval('sessions_num_seq') WHERE id = r.id AND num IS NULL;
+    END LOOP;
+    UPDATE sessions SET named = true WHERE id IN (SELECT session_id FROM events WHERE kind = 'renamed');
+  END IF;
+END $$;
+ALTER TABLE sessions ALTER COLUMN num SET DEFAULT nextval('sessions_num_seq');
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_num ON sessions(num);
 -- a claim can be shared, and several sessions can then hold one resource
 ALTER TABLE locks ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false;
 DO $$ BEGIN
@@ -226,8 +244,19 @@ type Session struct {
 	CreatedAt                 time.Time
 	Machine                   string
 	LimitedUntil              *time.Time
-	JudgeModel                string // its own model for checks and wake-ups; empty = Config.JudgeModel
-	Agent                     string // claude (Claude Code) or codex (Codex CLI)
+	JudgeModel                string   // its own model for checks and wake-ups; empty = Config.JudgeModel
+	Agent                     string   // claude (Claude Code) or codex (Codex CLI)
+	Num                       int      // its short number: #17
+	Named                     bool     // false while the name only says which folder it started in
+	Aliases                   []string // names it had before, still reachable by them
+}
+
+// Tag is how an agent is shown and addressed: "#17 sidon-wave6".
+func (s *Session) Tag() string {
+	if s.Num > 0 {
+		return fmt.Sprintf("#%d %s", s.Num, s.Name)
+	}
+	return s.Name
 }
 
 type Goal struct {
@@ -250,6 +279,7 @@ type Goal struct {
 
 type Message struct {
 	ID        int64
+	FromNum   int
 	FromName  string
 	Body      string
 	CreatedAt time.Time
@@ -257,14 +287,14 @@ type Message struct {
 
 const sessionCols = `id, name, cwd, transcript, pid, tmux_pane, status, last_event, last_seen,
   idle_since, tools_since_stop, empty_stops, wakes, last_wake, mode, host, boot, gone_since,
-  resume_tries, resume_at, created_at, machine, limited_until, judge_model, agent`
+  resume_tries, resume_at, created_at, machine, limited_until, judge_model, agent, coalesce(num, 0), named, aliases`
 
 func scanSession(r pgx.Row) (*Session, error) {
 	var s Session
 	err := r.Scan(&s.ID, &s.Name, &s.Cwd, &s.Transcript, &s.PID, &s.Pane, &s.Status, &s.LastEvent,
 		&s.LastSeen, &s.IdleSince, &s.ToolsSinceStop, &s.EmptyStops, &s.Wakes, &s.LastWake,
 		&s.Mode, &s.Host, &s.Boot, &s.GoneSince, &s.ResumeTries, &s.ResumeAt, &s.CreatedAt,
-		&s.Machine, &s.LimitedUntil, &s.JudgeModel, &s.Agent)
+		&s.Machine, &s.LimitedUntil, &s.JudgeModel, &s.Agent, &s.Num, &s.Named, &s.Aliases)
 	if err != nil {
 		return nil, err
 	}
@@ -385,6 +415,7 @@ type touch struct {
 	ID, Cwd, Transcript, Pane, Event string
 	Mode, Host                       string
 	Agent                            string // claude (default) or codex
+	Source                           string // SessionStart's source: startup, resume, clear, compact
 	PID                              int
 	Boot                             int64
 }
@@ -406,12 +437,19 @@ func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
 		return nil, false, err
 	}
 	if old == nil {
+		prev := st.sameTerminal(ctx, t)
 		name := st.uniqueName(ctx, nameDir(t))
+		if prev != nil {
+			name = prev.Name
+		}
 		s, err := scanSession(st.db.QueryRow(ctx, `INSERT INTO sessions
 			(id, name, cwd, transcript, pid, tmux_pane, last_event, status, idle_since, mode, host, boot, machine, agent)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,'idle',now(),$8,$9,$10,$11,COALESCE(NULLIF($12::text,''),'claude'))
 			ON CONFLICT (id) DO UPDATE SET last_seen=now()
 			RETURNING `+sessionCols, t.ID, name, t.Cwd, t.Transcript, t.PID, t.Pane, t.Event, t.Mode, t.Host, t.Boot, st.Machine, t.Agent))
+		if err == nil && prev != nil {
+			s = st.inherit(ctx, s, prev)
+		}
 		return s, false, err
 	}
 	revived := old.Status == "ended" || old.Status == "dead"
@@ -443,6 +481,48 @@ func (st *Store) Touch(ctx context.Context, t touch) (*Session, bool, error) {
 	return s, revived, err
 }
 
+// sameTerminal: the conversation this one replaces in the same terminal (/clear starts a new
+// session in the same claude process), so the agent keeps its name and number.
+func (st *Store) sameTerminal(ctx context.Context, t touch) *Session {
+	if t.PID <= 0 || t.Source != "clear" {
+		return nil
+	}
+	s, err := scanSession(st.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions
+		WHERE machine=$1 AND pid=$2 AND id<>$3 AND status IN ('ended','dead') AND agent=COALESCE(NULLIF($4::text,''),'claude')
+		AND last_seen > now() - interval '10 minutes'
+		AND NOT EXISTS (SELECT 1 FROM sessions o WHERE o.name=sessions.name AND o.status NOT IN ('ended','dead') AND o.id<>$3)
+		ORDER BY last_seen DESC LIMIT 1`, st.Machine, t.PID, t.ID, t.Agent))
+	if err != nil {
+		return nil
+	}
+	return s
+}
+
+// inherit moves an agent's number, naming and old names from the conversation it left to the new one.
+func (st *Store) inherit(ctx context.Context, s, prev *Session) *Session {
+	tx, err := st.db.Begin(ctx)
+	if err != nil {
+		return s
+	}
+	defer tx.Rollback(ctx)
+	// swap the numbers: the new conversation is the agent, the old one keeps a number of its own
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET num=-num WHERE id=$1`, prev.ID); err != nil {
+		return s
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET num=$2, named=$3, aliases=$4 WHERE id=$1`, s.ID, prev.Num, prev.Named, prev.Aliases); err != nil {
+		return s
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET num=$2 WHERE id=$1`, prev.ID, s.Num); err != nil {
+		return s
+	}
+	if tx.Commit(ctx) != nil {
+		return s
+	}
+	s.Num, s.Named, s.Aliases = prev.Num, prev.Named, prev.Aliases
+	st.Event(ctx, s.ID, "renamed", fmt.Sprintf("carries on as #%d %s after a new conversation in the same terminal", s.Num, s.Name))
+	return s
+}
+
 func (st *Store) SetStatus(ctx context.Context, id, status string) error {
 	_, err := st.db.Exec(ctx, `UPDATE sessions SET status=$2::text,
 		idle_since = CASE WHEN $2::text='idle' THEN COALESCE(CASE WHEN status='idle' THEN idle_since END, now()) ELSE NULL END
@@ -459,7 +539,9 @@ func (st *Store) Rename(ctx context.Context, id, name string) error {
 	if clash {
 		return fmt.Errorf("name %q is taken by another live session", name)
 	}
-	_, err := st.db.Exec(ctx, `UPDATE sessions SET name=$2 WHERE id=$1`, id, name)
+	_, err := st.db.Exec(ctx, `UPDATE sessions SET named=true,
+		aliases = CASE WHEN name=$2 OR name = ANY(aliases) THEN array_remove(aliases, $2) ELSE (array_remove(aliases, $2) || name)[greatest(1, cardinality(aliases)-3):] END,
+		name=$2 WHERE id=$1`, id, name)
 	return err
 }
 
@@ -486,6 +568,21 @@ func (st *Store) Resolve(ctx context.Context, spec string) ([]*Session, error) {
 			return []*Session{s}, nil
 		}
 	}
+	if m := numRe.FindStringSubmatch(spec); m != nil { // #17, or 17
+		if s, err := scanSession(st.db.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE num=$1`, m[1])); err == nil {
+			return []*Session{s}, nil
+		}
+		if strings.HasPrefix(spec, "#") {
+			return nil, fmt.Errorf("no agent is #%s", m[1])
+		}
+	}
+	for _, s := range live { // a name it had before
+		for _, a := range s.Aliases {
+			if a == spec {
+				return []*Session{s}, nil
+			}
+		}
+	}
 	rows, err := st.db.Query(ctx, `SELECT `+sessionCols+` FROM sessions WHERE name=$1::text OR id LIKE $1::text || '%'
 		ORDER BY (status NOT IN ('ended','dead')) DESC, last_seen DESC`, spec)
 	if err != nil {
@@ -508,6 +605,8 @@ func (st *Store) Resolve(ctx context.Context, spec string) ([]*Session, error) {
 	}
 	return out[:1], nil
 }
+
+var numRe = regexp.MustCompile(`^#?(\d{1,6})$`)
 
 // SessionsMine: the live sessions this supervisor is responsible for.
 func (st *Store) SessionsMine(ctx context.Context) ([]*Session, error) {
@@ -672,7 +771,7 @@ func (st *Store) Send(ctx context.Context, fromID, fromName string, to []*Sessio
 func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, error) {
 	rows, err := st.db.Query(ctx, `UPDATE messages SET delivered_at=now()
 		WHERE to_session=$1 AND delivered_at IS NULL
-		RETURNING id, from_name, body, created_at`, sessionID)
+		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), from_name, body, created_at`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -680,7 +779,7 @@ func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, e
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.FromName, &m.Body, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.FromNum, &m.FromName, &m.Body, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

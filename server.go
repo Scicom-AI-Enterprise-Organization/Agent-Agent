@@ -185,7 +185,7 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		}
 	}
 	sess, revived, err := st.Touch(ctx, touch{ID: in.SessionID, Cwd: in.Cwd, Transcript: in.TranscriptPath,
-		Pane: req.Pane, Event: in.Event, PID: req.PID, Mode: mode, Host: req.Host, Boot: bootTime(), Agent: req.Agent})
+		Pane: req.Pane, Event: in.Event, PID: req.PID, Mode: mode, Host: req.Host, Boot: bootTime(), Agent: req.Agent, Source: in.Source})
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +221,18 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		}
 		human := !job && !strings.HasPrefix(p, fromAA) && p != s.c().ResumeText &&
 			!strings.HasPrefix(p, "The laptop restarted while you were working")
+		if human && !sess.Named {
+			s.folder.mu.Lock()
+			s.folder.init()
+			first := s.folder.once("name:"+sess.ID, 6*time.Hour)
+			s.folder.mu.Unlock()
+			if first {
+				extra = append(extra, fmt.Sprintf("%s Your agent-agent name `%s` (#%d) only comes from your folder, so the user and the other sessions "+
+					"cannot tell what you do. Before you start, call the agent-agent rename tool with a short name for this task: 2-4 words joined by "+
+					"dashes, saying what or where you work (e.g. `sidon-wave6-render`, `b300-uplink-watch`). Your number #%d stays the same, and "+
+					"messages to your old name still reach you.", fromAA, sess.Name, sess.Num, sess.Num))
+			}
+		}
 		if human {
 			// a human is engaged: reset the nudge count, and re-open a goal that was waiting
 			// on them
@@ -522,7 +534,7 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 	if sess.Agent == "codex" {
 		kind = "Codex"
 	}
-	fmt.Fprintf(&b, "%s This %s session is registered with agent-agent as `%s`. agent-agent relays messages "+
+	fmt.Fprintf(&b, "%s This %s session is registered with agent-agent as `%s`, agent #%d (others can address you by either). agent-agent relays messages "+
 		"between Claude Code and Codex sessions and keeps sessions working until their goal is done. Use the agent-agent MCP "+
 		"tools: sessions, send (to a session name or \"all\"), inbox, goal_set, goal_progress, goal_done, goal_blocked. "+
 		"Claim every shared resource before you use it, and release it when you are done, so every session can see who uses "+
@@ -532,7 +544,11 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		"There is a board shared by all sessions: board_set / board_get for facts another session may need (an endpoint, "+
 		"a path, a result). The board also has a task kanban: task_add a card per "+
 		"piece of work, task_update it to doing when you start and done when it is finished, task_list to see where things stand.",
-		fromAA, kind, sess.Name)
+		fromAA, kind, sess.Name, sess.Num)
+	if !sess.Named {
+		fmt.Fprintf(&b, " Your name `%s` only says which folder you started in. Once you know what your task is, call rename with a short name "+
+			"for the work (2-4 words joined by dashes, e.g. `sidon-wave6-render`, `b300-uplink-watch`), so the user and the other sessions can tell you apart.", sess.Name)
+	}
 	if locks, _ := s.st.Locks(ctx); len(locks) > 0 {
 		b.WriteString(" Claimed right now: ")
 		for i, l := range locks {
@@ -575,11 +591,15 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 	if notes != "" {
 		b.WriteString(notes + "\n\n")
 	}
-	fmt.Fprintf(&b, "%s %d new message(s) relayed to you (`%s`):\n", fromAA, len(msgs), sess.Name)
+	fmt.Fprintf(&b, "%s %d new message(s) relayed to you (`%s`, #%d):\n", fromAA, len(msgs), sess.Name, sess.Num)
 	for _, m := range msgs {
-		fmt.Fprintf(&b, "\n--- from %s, %s ago ---\n%s\n", m.FromName, ago(m.CreatedAt), m.Body)
+		from := m.FromName
+		if m.FromNum > 0 {
+			from = fmt.Sprintf("#%d %s", m.FromNum, m.FromName)
+		}
+		fmt.Fprintf(&b, "\n--- from %s, %s ago ---\n%s\n", from, ago(m.CreatedAt), m.Body)
 	}
-	b.WriteString("\nAct on them. To reply, call the agent-agent send tool with to=<sender name>.")
+	b.WriteString("\nAct on them. To reply, call the agent-agent send tool with to=<sender name or #number>.")
 	s.st.Event(ctx, sess.ID, "delivered", fmt.Sprintf("%d message(s)", len(msgs)))
 	return b.String()
 }

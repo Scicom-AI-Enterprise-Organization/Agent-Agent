@@ -132,6 +132,11 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 | `board_set`, `board_get`, `board_delete` | facts other sessions may need: an endpoint, a path, a result |
 | `claim`, `release`, `resources` | claim every shared resource used (GPUs, nodes, ports, YouTube downloads), alone or shared, or wait in line for it; give it back; see who uses what |
 
+**Names and numbers.** Every agent has a number, shown as `#17`, and a name. Send to either: `send #17 …`, `agent-agent send 17 …`.
+- The number stays for the agent's life, also after `/clear` in the same terminal (a new conversation there carries on as the same agent, with the same name).
+- A new agent starts with its folder's name, which says little when several work in one folder or a session works on a remote box. So it is told the name is a placeholder, and on its first prompt it is asked to `rename` itself after its task, in 2 to 4 words (`sidon-wave6-render`, `b300-uplink-watch`). You can rename any agent from the dashboard (the pencil by its name) or with `agent-agent rename`.
+- Its old names keep working: a message to one reaches it. Messages say who sent them by number and name: `from #12 sidon-codex`.
+
 **Messages.** A working session reads a message after its next tool call. One that is about to stop reads it before stopping. An idle one is woken up: the supervisor types a short prompt into its terminal.
 
 **Sessions in the same folder.** A Claude Code and a Codex session on one repo (or two of either) share its files, so they are put in touch:

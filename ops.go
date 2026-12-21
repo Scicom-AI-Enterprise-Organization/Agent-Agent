@@ -358,17 +358,18 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return "", err
 		}
 		name := strings.TrimSpace(a["name"])
-		if name == "" || strings.ContainsAny(name, " \t\n") || name == "all" || name == "user" {
-			return "", fmt.Errorf("name must be one word, not 'all' or 'user'")
+		if name == "" || strings.ContainsAny(name, " \t\n") || name == "all" || name == "user" || numRe.MatchString(name) || strings.HasPrefix(name, "#") {
+			return "", fmt.Errorf("name must be one word (dashes are fine), not 'all', 'user' or a number")
 		}
 		if err := st.Rename(ctx, me.ID, name); err != nil {
 			return "", err
 		}
 		st.Event(ctx, me.ID, "renamed", me.Name+" -> "+name)
-		out := "You are now `" + name + "`."
+		out := fmt.Sprintf("You are now `%s` (#%d). Messages to your old name still reach you.", name, me.Num)
 		if !req.fromSession() {
-			out = me.Name + " is now `" + name + "`."
+			out = fmt.Sprintf("#%d %s is now `%s`.", me.Num, me.Name, name)
 		}
+		s.tellMates(ctx, me, fmt.Sprintf("is now called `%s` (#%d)", name, me.Num))
 		if a["terminal"] != "false" && (s.c().TermTitles || a["terminal"] == "true") && me.Status != "dead" && me.Status != "ended" {
 			me.Name = name
 			if _, err := s.titleTerm(ctx, me); err != nil {
@@ -550,7 +551,10 @@ func (s *Server) target(ctx context.Context, req opReq, a map[string]string) (*S
 
 func (s *Server) describe(ctx context.Context, me *Session) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are `%s` (session %s, %s).\n", me.Name, me.ID, me.Cwd)
+	fmt.Fprintf(&b, "You are `%s`, agent #%d (session %s, %s).\n", me.Name, me.Num, me.ID, me.Cwd)
+	if !me.Named {
+		b.WriteString("Your name only comes from your folder: once you know your task, call rename with a short name for the work.\n")
+	}
 	if g, _ := s.st.ActiveGoal(ctx, me.ID); g != nil {
 		fmt.Fprintf(&b, "Active goal (nudge %d/%d): %s\n", g.Nudges, g.MaxNudges, g.Text)
 		if g.CheckCmd != "" {
@@ -589,7 +593,7 @@ func (s *Server) table(ctx context.Context, all bool, me *Session) (string, erro
 	}
 	var b strings.Builder
 	tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSTATUS\tSINCE\tUNREAD\tGOAL\tFOLDER")
+	fmt.Fprintln(tw, "ID\tNAME\tSTATUS\tSINCE\tUNREAD\tGOAL\tFOLDER")
 	for _, x := range list {
 		name := x.Name
 		if me != nil && x.ID == me.ID {
@@ -608,7 +612,7 @@ func (s *Server) table(ctx context.Context, all bool, me *Session) (string, erro
 		} else if g, _ := s.st.LastGoal(ctx, x.ID); g != nil && g.Status != "replaced" {
 			goal = fmt.Sprintf("(%s) %s", g.Status, head(g.Text, 55))
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n", name, x.Status, since, s.st.UnreadCount(ctx, x.ID), goal, shortPath(x.Cwd))
+		fmt.Fprintf(tw, "#%d\t%s\t%s\t%s\t%d\t%s\t%s\n", x.Num, name, x.Status, since, s.st.UnreadCount(ctx, x.ID), goal, shortPath(x.Cwd))
 	}
 	tw.Flush()
 	return b.String(), nil

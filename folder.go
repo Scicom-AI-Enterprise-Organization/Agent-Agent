@@ -98,7 +98,7 @@ func mateLine(ctx context.Context, st *Store, o *Session) string {
 	if state == "" {
 		state = o.Status
 	}
-	line := fmt.Sprintf("`%s` (%s, %s", o.Name, agentKind(o), state)
+	line := fmt.Sprintf("`%s` #%d (%s, %s", o.Name, o.Num, agentKind(o), state)
 	if g, _ := st.ActiveGoal(ctx, o.ID); g != nil {
 		line += ", goal: " + head(oneLine(g.Text), 160)
 	}

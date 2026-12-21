@@ -166,6 +166,40 @@ try:
     ok(op(7799, "task_delete", {"id": "2"})["ok"] and sql("select count(*) from tasks") == "1", "the human removes one")
     ok("task_add" in hook(7799, "SessionStart", B, "/tmp/projB", source="resume")["hookSpecificOutput"]["additionalContext"], "a starting session is told about the task board")
 
+    print("agent numbers and names")
+    N = "dddddddd-0000-0000-0000-00000000000%d"
+    def hk(ev, sid, pid, **kw):
+        return post(7799, "/hook", {"input": dict(hook_event_name=ev, session_id=sid, cwd="/tmp/projN", transcript_path="", **kw), "pid": pid, "pane": ""})
+    me_pid = os.getpid()  # a process that is alive, standing in for its claude
+    intro = hk("SessionStart", N % 1, me_pid, source="startup")["hookSpecificOutput"]["additionalContext"]
+    num1 = int(sql("select num from sessions where id='%s'" % (N % 1)))
+    ok(num1 > 0 and ("agent #%d" % num1) in intro, "a new agent gets a number, and is told it", intro[:200])
+    ok("only says which folder you started in" in intro, "…and that its folder name is only a placeholder", intro[:600])
+    c = hk("UserPromptSubmit", N % 1, me_pid, prompt="watch the B300 uplink and tell me who saturates it").get("hookSpecificOutput", {}).get("additionalContext", "")
+    ok("call the agent-agent rename tool" in c, "its first real prompt asks it to name itself after the task", c)
+    c = hk("UserPromptSubmit", N % 1, me_pid, prompt="and the reranker p99 too").get("hookSpecificOutput", {}).get("additionalContext", "")
+    ok("rename tool" not in c, "only once", c)
+    r = op(7799, "rename", {"name": "b300-uplink-watch"}, session=N % 1)
+    ok(r["ok"] and "#%d" % num1 in r["text"], "it renames itself and keeps its number", r)
+    ok(sql("select named, aliases from sessions where id='%s'" % (N % 1)) == "t|{projn}", "the old name is kept as an alias", sql("select named, aliases from sessions where id='%s'" % (N % 1)))
+    sql("delete from messages")
+    ok(op(7799, "send", {"to": "#%d" % num1, "message": "by number"})["ok"] and op(7799, "send", {"to": "projn", "message": "by old name"})["ok"], "it can be sent to by #number and by its old name")
+    ok(sql("select count(*) from messages where to_session='%s'" % (N % 1)) == "2", "both arrive", sql("select to_session, body from messages"))
+    r = op(7799, "rename", {"name": "42"}, session=N % 1)
+    ok(not r["ok"], "a name cannot be a number", r)
+    inbox = hk("UserPromptSubmit", N % 2, 0, prompt="hello")  # another agent, to see a message's sender
+    op(7799, "send", {"to": "#%d" % int(sql("select num from sessions where id='%s'" % (N % 2))), "message": "ping"}, session=N % 1)
+    c = hk("PostToolUse", N % 2, 0, tool_name="Read", tool_input={}).get("hookSpecificOutput", {}).get("additionalContext", "")
+    ok(("from #%d b300-uplink-watch" % num1) in c, "a message says who sent it by number and name", c)
+    # /clear: a new conversation in the same terminal is the same agent
+    hk("SessionEnd", N % 1, me_pid, reason="clear")
+    hk("SessionStart", N % 3, me_pid, source="clear")
+    ok(sql("select num || ' ' || name || ' ' || named from sessions where id='%s'" % (N % 3)) == "%d b300-uplink-watch true" % num1, "after /clear the agent keeps its number and name", sql("select num, name, named from sessions where id in ('%s','%s')" % (N % 1, N % 3)))
+    ok(sql("select num <> %d from sessions where id='%s'" % (num1, N % 1)) == "t", "the old conversation gets a number of its own")
+    ok("No agent is" in op(7799, "send", {"to": "#99999", "message": "x"})["text"].replace("no agent is", "No agent is"), "an unknown number says so")
+    for i in (2, 3):
+        hk("SessionEnd", N % i, 0, reason="prompt_input_exit")
+
     print("two machines, one database")
     hook(7798, "SessionStart", R, "/data/train", source="startup")
     ok(sql("select machine from sessions where id='%s'" % R) == "gpubox", "a session on the box is recorded as the box's")
@@ -174,7 +208,7 @@ try:
     ok({m["name"] for m in st["machines"]} == {"laptop", "gpubox"}, "the dashboard lists both machines", st["machines"])
     ok(any(s["id"] == R and s["machine"] == "gpubox" for s in st["sessions"]), "the laptop's dashboard shows the box's session")
     r = op(7799, "send", {"to": "train", "message": "use gpu 3"}, session=A)
-    ok(r["ok"], "a laptop session messages a box session", r)
+    ok(r["ok"], "a laptop session messages a box session", (r, sql("select name, machine, status, num from sessions where id='%s'" % R)))
     out = hook(7798, "PostToolUse", R, "/data/train", tool_name="Bash")
     ok("use gpu 3" in json.dumps(out), "the box session receives it at its next tool call", out)
     r = op(7799, "wake", {"to": R})
@@ -384,7 +418,7 @@ try:
     n1 = sql("select name from sessions where id='%s'" % F1)
     c = cx("SessionStart", source="startup")
     n2 = sql("select name from sessions where id='%s'" % F2)
-    ok("Working in this same folder: `%s` (Claude Code" % n1 in c, "a Codex session starting in a folder is told about the Claude Code session there", c[-300:])
+    ok("Working in this same folder: `%s` #%s (Claude Code" % (n1, sql("select num from sessions where id='%s'" % F1)) in c, "a Codex session starting in a folder is told about the Claude Code session there", c[-300:])
     c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
     ok("`%s` (Codex) started in your folder" % n2 in c, "…and the Claude Code session hears about it at its next step (no wake-up)", c)
     ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Edit", tool_input={"file_path": os.path.join(fold, "train.py")}))
@@ -400,7 +434,7 @@ try:
     c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
     ok("is now working on: make training 2x faster" in c, "a goal set in one is passed to the other", c)
     r = op(7799, "whoami", session=F1)
-    ok("Same folder: `%s` (Codex" % n2 in r.get("text", ""), "whoami lists the folder's other sessions", r)
+    ok("Same folder: `%s` #%s (Codex" % (n2, sql("select num from sessions where id='%s'" % F2)) in r.get("text", ""), "whoami lists the folder's other sessions", r)
     # a Codex session's tools, on the shared Codex server: no pid, known by its folder
     r = post(7799, "/op", {"op": "send", "pid": 0, "agent": "codex", "cwd": fold, "args": {"to": n1, "message": "take over, my quota is out"}})
     ok(r.get("ok") and sql("select from_session || '|' || from_name from messages where body = 'take over, my quota is out'") == "%s|%s" % (F2, n2), "a message from a Codex session carries its name, not \"user\"", (r, sql("select from_session, from_name from messages where body like 'take over%'")))
