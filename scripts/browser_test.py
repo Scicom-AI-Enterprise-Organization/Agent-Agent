@@ -222,6 +222,12 @@ try:
     v, log = browse("resources.html", ROWS, REL, CONFIRM, ROWS)
     ok("EXCEPTION" not in log and v[:1] == ["gpu-1024:0-3 / 1"], "the claim is on the Resources page, which the sidebar links to", (v, log))
     ok(v[3:4] == [" / 1"] and sql("select count(*) from locks") == "0", "Release lets it go", (v, sql("select resource from locks")))
+
+    print("rename")
+    RN = "(() => { const b = document.querySelector('#rows tr[data-href*=\"%s\"] .rn-btn'); if (!b) return 'no rename button'; b.click(); const m = document.querySelector('.scrim:not([hidden])'); if (!m) return 'no dialog'; const ideas = [...m.querySelectorAll('[data-idea]')].map((x) => x.textContent).join(','); m.querySelector('#rn').value = 'click-renamed'; m.querySelector('[data-go]').click(); return ideas; })()" % SID
+    v, log = browse("index.html", RN, "(() => [...document.querySelectorAll('#rows .nm .t')].map((t) => t.textContent).join(','))()")
+    ok("EXCEPTION" not in log and "clickproj" in (v[:1] or [""])[0], "each session has a rename button, and the dialog offers names from its folder", (v, log))
+    ok(sql("select name from sessions where id='%s'" % SID) == "click-renamed" and "click-renamed" in (v[1:2] or [""])[0], "Rename renames it", (v, sql("select name from sessions where id='%s'" % SID)))
 finally:
     daemon.terminate()
     subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], stderr=subprocess.DEVNULL)

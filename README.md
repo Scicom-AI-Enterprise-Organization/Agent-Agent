@@ -201,7 +201,7 @@ or **Open dashboard** in the menu bar.
 
 | Page | What is on it |
 | --- | --- |
-| **Sessions** | every session, its status, its goal and the latest progress line, with sessions that share a folder grouped under it (**Group by folder** turns that off); **Set all goals**; what needs you |
+| **Sessions** | every session, its status, its goal and the latest progress line, with sessions that share a folder grouped under it (**Group by folder** turns that off); a pencil by each name to rename the session and its terminal tab, with name ideas from its folder and goal; **Name terminals**; **Set all goals**; what needs you |
 | a session's own page | its goal and notes, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
 | **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; a card per open goal saying in words what is happening now and what happens next, with where the time went since it was set |
 | **Messages** | who writes to whom as a Sankey chart (pick a band or a name to filter the list), messages a day, how long a message waits to be read, and every message relayed, 25 to a page, filtered by sender, recipient, text and whether it was read. `?from=<name>&to=<name>` links to one line |
@@ -232,6 +232,8 @@ agent-agent wake <session> [text]     # type into its terminal now
 agent-agent resume <session>          # reopen an exited session
 agent-agent board                     # facts and claimed resources
 agent-agent resources                 # who uses what, and who waits
+agent-agent rename <session> <name>   # rename a session and its terminal tab
+agent-agent rename --terminals all    # name every terminal tab after its session
 agent-agent resources release <resource> [session]
 agent-agent board set <key> <value> | rm <key> | release <resource>
 agent-agent tasks                     # the task board, by column
@@ -303,6 +305,7 @@ While the database is unreachable (the Mac is asleep, say), the other machines' 
 - **Hooks** (`SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`) report every session to the supervisor. The `Stop` hook is where a goal is enforced: its answer can block the stop. `PostToolUse` and `UserPromptSubmit` are where messages are injected. If the supervisor is down, the hooks do nothing and Claude carries on.
 - **The watchdog** runs every 15 seconds. It reopens sessions from before a reboot, marks dead ones, finds `claude` processes the hooks never reported, resumes sessions stuck on a network error or a usage limit, wakes idle sessions that have unread messages or an unfinished goal, frees expired claims, samples what every session is doing once a minute, and writes the daily digest.
 - **Typing into a session** is only done when it is idle at its prompt. In VS Code this goes through the extension (job files in `~/.agent-agent/send` and `~/.agent-agent/pending`); Terminal.app and iTerm are driven with AppleScript, tmux with `send-keys`.
+- **Terminal tabs** are named after their sessions (`AA_TERMINAL_TITLES`, on by default): when a session starts or is reopened, when it is renamed, and for every live session with **Name terminals** on the Sessions page or `agent-agent rename --terminals all`. VS Code can only rename the active terminal, so the extension (2.1 or later: reload VS Code windows after installing) shows the terminal for a moment, names it and puts back the one that was showing (jobs in `~/.agent-agent/title`). tmux renames the window, Terminal.app sets the tab's custom title, iTerm the session name.
 - **Mac notifications** are posted by the menu bar app, so they carry Agent-Agent's name and icon, and a click opens the session's page. macOS asks once whether Agent-Agent may show notifications; until you allow it they fall back to `osascript`, which shows Script Editor's icon.
 - **Postgres** tables: `sessions`, `goals`, `messages`, `events`, `board`, `locks`, `samples`, `notifications`, `digests`, `machines`, `commands`.
 

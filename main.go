@@ -35,6 +35,8 @@ Everyday:
   agent-agent model <session|all> <model|default>  which model checks goals and writes wake-ups
   agent-agent wake <session> [text]    type text into a session's terminal now
   agent-agent resume <session>         reopen an exited session
+  agent-agent rename <session> <name>  rename a session, and its terminal tab
+  agent-agent rename --terminals <session|all>  name terminal tabs after their sessions
   agent-agent board                    shared facts and claimed resources
   agent-agent resources                who uses which GPU, node or service, and who waits
   agent-agent resources release <resource> [session]
@@ -86,7 +88,7 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "tasks", "resources", "digest", "notify":
+	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "tasks", "resources", "rename", "digest", "notify":
 		err = runCLI(cfg, cmd, args)
 	case "version", "--version", "-v":
 		fmt.Println("agent-agent", version)

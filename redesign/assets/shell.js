@@ -684,6 +684,7 @@
     const alive = s.status !== "dead" && s.status !== "ended";
     return `<div class="menu" hidden style="right:0;top:calc(100% + 4px)">
       <button data-act="send" data-id="${s.id}">${icon("send")}Send a message</button>
+      <button data-act="rename" data-id="${s.id}">${icon("pencil")}Rename${alive ? " it and its terminal" : ""}</button>
       <button data-act="goal" data-id="${s.id}">${icon("target")}${s.goal ? "Change the goal" : paused(s) ? "Set a new goal" : "Set a goal"}</button>
       ${paused(s) ? `<button data-act="unpause" data-id="${s.id}" title="Check, push and wake it for this goal again">${icon("play")}Resume the goal</button>` : ""}
       ${canPause(s) ? `<button data-act="pause" data-id="${s.id}" title="Stop checking, pushing and waking it for this goal until you resume it">${icon("pause")}Pause the goal</button>` : ""}
@@ -699,6 +700,7 @@
     if (!s) return;
     if (name === "send") return sendDialog(s.name);
     if (name === "goal") return goalDialog(s, s.goal);
+    if (name === "rename") return renameDialog(s);
     if (name === "wake") return run(null, "wake", { to: s.id }, `Typed a nudge into ${s.name}`, "zap");
     if (name === "resume") return run(null, "resume", { session: s.id }, `Reopening ${s.name}`, "play");
     const g = s.goal || s.last_goal || {};
@@ -706,6 +708,45 @@
     if (name === "unpause") return run(null, "goal_resume", { session: s.id, reason: "from the dashboard" }, `Resumed ${s.name}'s goal`, "play");
     if (name === "done") return confirm({ title: `Mark ${s.name}'s goal done?`, body: esc(g.text), action: "Mark done", icon: "circle-check", onConfirm: () => run(null, "goal_done", { session: s.id, evidence: "marked done from the dashboard" }, "Goal marked done", "circle-check") });
     if (name === "cancel") return confirm({ title: `Drop ${s.name}'s goal?`, body: "The session stops being pushed to finish it. " + esc(g.text), action: "Drop goal", danger: true, onConfirm: () => run(null, "goal_cancel", { session: s.id, reason: "dropped from the dashboard" }, "Goal dropped", "x") });
+  }
+
+  // A better name for a session, and its terminal tab named after it. Suggestions come from its
+  // folder and its goal, which say more than "claude" or "node".
+  const slug = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/, "");
+  function nameIdeas(s) {
+    const dir = slug(String(s.cwd || "").split("/").filter(Boolean).pop());
+    const g = (s.goal || s.last_goal || {}).text || "";
+    const words = g.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)).slice(0, 3);
+    const out = [dir && (s.agent === "codex" ? dir + "-codex" : dir), words.length ? slug((dir ? dir.split("-")[0] + "-" : "") + words.join("-")) : ""];
+    if (dir && s.agent !== "codex") out.push(dir + "-claude");
+    const taken = new Set((STATE.sessions || []).filter((x) => x.id !== s.id && x.status !== "dead" && x.status !== "ended").map((x) => x.name));
+    return [...new Set(out.filter(Boolean))].filter((n) => n !== s.name && !taken.has(n));
+  }
+  const STOP = new Set("the and for with that this into from when then make sure every keep until done all any are its not but has have was will can use using new get got".split(" "));
+  function renameDialog(s) {
+    const alive = s.status !== "dead" && s.status !== "ended", ideas = nameIdeas(s);
+    const vs = s.host === "vscode";
+    const m = modal(`<div class="modal-head"><h2>Rename ${esc(s.name)}</h2><p>Other sessions send to it by this name. One word: letters, digits and dashes.</p></div>
+      <div class="modal-body">
+        <div class="field"><label for="rn">Name</label><input class="input mono" id="rn" value="${esc(s.name)}" maxlength="40" spellcheck="false"></div>
+        ${ideas.length ? `<div class="rn-ideas"><span class="muted">Ideas:</span>${ideas.map((n) => `<button type="button" class="chip" data-idea="${esc(n)}">${esc(n)}</button>`).join("")}</div>` : ""}
+        ${alive ? `<label class="kb-tell"><input type="checkbox" id="rt" checked>Rename its ${vs ? "VS Code " : ""}terminal tab too</label>` : ""}
+      </div>
+      <div class="modal-foot"><div class="hint" data-err style="color:var(--bad);display:flex;gap:6px;align-items:flex-start;margin-right:auto;text-align:left"></div><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon("pencil")}Rename</button></div>`);
+    const input = $("#rn", m);
+    m.addEventListener("click", (e) => { const b = e.target.closest("[data-idea]"); if (b) { input.value = b.dataset.idea; input.focus(); } });
+    const go = () => {
+      const name = input.value.trim().replace(/\s+/g, "-");
+      const t = $("#rt", m);
+      if (name === s.name) {
+        if (t && t.checked) return run(m, "terminal_title", { session: s.id }, `Named ${s.name}'s terminal`, "pencil");
+        return close(m);
+      }
+      run(m, "rename", { session: s.id, name, terminal: t && t.checked ? "true" : "false" }, `${s.name} is now ${name}`, "pencil");
+    };
+    $("[data-go]", m).addEventListener("click", go);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+    setTimeout(() => { input.focus(); input.select(); }, 30);
   }
 
   function closeMenus(except) {
@@ -774,7 +815,7 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

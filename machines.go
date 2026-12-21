@@ -86,6 +86,10 @@ func (s *Server) commands(ctx context.Context) {
 				if err := s.reopen(ctx, sess, false, "reopened by you"); err != nil {
 					result = err.Error()
 				}
+			case "title":
+				if err := titleTerminal(sess, c.text); err != nil {
+					result = err.Error()
+				}
 			default:
 				result = "unknown command " + c.kind
 			}
@@ -95,6 +99,17 @@ func (s *Server) commands(ctx context.Context) {
 			_ = s.st.Exec(ctx, `UPDATE commands SET result=$2 WHERE id=$1`, c.id, result)
 		}
 	}
+}
+
+// titleTerm names a session's terminal tab after it, wherever it runs.
+func (s *Server) titleTerm(ctx context.Context, sess *Session) (string, error) {
+	if !s.mine(sess) {
+		return s.remote(ctx, sess, "title", sess.Name)
+	}
+	if err := titleTerminal(sess, sess.Name); err != nil {
+		return "", err
+	}
+	return "Named " + sess.Name + "'s terminal.", nil
 }
 
 // typeInto types into a session wherever it runs: directly when it is ours, through the

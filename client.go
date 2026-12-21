@@ -142,6 +142,15 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		default:
 			return errors.New("usage: agent-agent board | board set <key> <value> | board rm <key> | board release <resource>")
 		}
+	case "rename":
+		switch {
+		case len(args) == 2 && args[0] == "--terminals":
+			out, err = callOp(cfg, "terminal_title", map[string]string{"session": args[1]})
+		case len(args) == 2:
+			out, err = callOp(cfg, "rename", map[string]string{"session": args[0], "name": args[1]})
+		default:
+			return errors.New("usage: agent-agent rename <session> <new-name> | rename --terminals <session|all>")
+		}
 	case "resources":
 		switch {
 		case len(args) == 0:

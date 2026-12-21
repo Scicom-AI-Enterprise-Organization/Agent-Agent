@@ -211,7 +211,7 @@ try:
     op(7799, "goal_blocked", {"reason": "Which egress IP should I allow-list?"}, session=B)
     time.sleep(4.5)
     asks = [m for m in sent() if m["text"].startswith("✋")]
-    ok(len(asks) == 1 and "egress IP" in asks[0]["text"], "a blocked goal reaches Telegram with the question", [m["text"][:60] for m in sent()])
+    ok(len(asks) == 1 and "egress IP" in asks[0]["text"], "a blocked goal reaches Telegram with the question", ([m["text"][:60] for m in sent()], sql("select id, kind, title, tg_sent_at is not null, created_at from notifications order by id"), sql("select status from goals where session_id='%s'" % B)))
     tgmsg(5, "use 10.2.3.4", reply_to=asks[0]["message_id"]); time.sleep(2)
     ok("use 10.2.3.4" in sql("select body from messages where to_session='%s' order by id desc limit 1" % B), "replying to it sends the answer to that session")
     ok(sql("select status from goals where session_id='%s' order by id desc limit 1" % B) == "active", "…and re-opens its goal")
@@ -499,6 +499,26 @@ try:
             return sql("select status || '|' || coalesce(round(extract(epoch from recheck_at - now()) / 60)::text, '-') || '|' || wake_msg from goals where session_id='%s' order by id desc limit 1" % sid).split("|", 2)
         def events(sid, kind):
             return sql("select detail from events where session_id='%s' and kind='%s' order by id" % (sid, kind))
+
+        # 0. terminal tabs named after their sessions
+        W0, p0, h0 = session()
+        def wname(p, want, secs=5):
+            end, got = time.time() + secs, tm("display-message", "-p", "-t", p, "#{window_name}").strip()
+            while time.time() < end:
+                got = tm("display-message", "-p", "-t", p, "#{window_name}").strip()
+                if got == want:
+                    return got
+                time.sleep(0.3)
+            return got
+        n0 = sql("select name from sessions where id='%s'" % W0)
+        ok(wname(p0, n0) == n0, "a starting session's terminal is named after it", (wname(p0, n0, 0), n0))
+        r = op(7796, "rename", {"session": W0, "name": "tab-check", "terminal": "true"})
+        ok(r["ok"] and "tab-check" in r["text"] and wname(p0, "tab-check") == "tab-check", "renaming it from the dashboard renames its tab", (r, wname(p0, "tab-check", 0)))
+        tm("rename-window", "-t", p0, "zsh")
+        r = op(7796, "terminal_title", {"session": "all"})
+        ok(r["ok"] and wname(p0, "tab-check") == "tab-check", "Name terminals names them all again", r)
+        r = op(7796, "rename", {"session": W0, "name": "two words"})
+        ok(not r["ok"], "a name must be one word", r)
 
         # 1. a job with an ETA: left alone until then, then told what it was waiting for
         W1, p1, h1 = session()

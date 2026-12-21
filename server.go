@@ -198,6 +198,9 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		st.Event(ctx, sess.ID, "start", in.Source)
 		_ = st.SetStatus(ctx, sess.ID, "idle")
 		s.mateStarted(ctx, sess, in.Source)
+		if s.c().TermTitles && (in.Source == "startup" || in.Source == "resume") {
+			go func(x Session) { _ = titleTerminal(&x, x.Name) }(*sess)
+		}
 		return addContext(in.Event, s.intro(ctx, sess)+s.inbox(ctx, sess)), nil
 
 	case "UserPromptSubmit":

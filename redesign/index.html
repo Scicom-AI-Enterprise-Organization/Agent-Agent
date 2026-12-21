@@ -26,7 +26,7 @@
           <div class="page-title"><h1>Claude Code sessions</h1></div>
           <div class="facts" id="facts"></div>
         </div>
-        <div class="actions"><div class="pick" id="jm-all" title="The model that checks each goal when a session stops, decides when to wake the session and writes what it is told. Choosing one here applies it to every session."></div><button class="btn" id="bc"><i data-icon="send"></i>Message all</button><button class="btn primary" id="sg" title="Read each session's history, propose its goal, and set them together"><i data-icon="sparkles"></i>Set all goals</button></div>
+        <div class="actions"><div class="pick" id="jm-all" title="The model that checks each goal when a session stops, decides when to wake the session and writes what it is told. Choosing one here applies it to every session."></div><button class="btn" id="tt" title="Name every session's terminal tab after the session, so the tabs in VS Code say which is which"><i data-icon="terminal"></i>Name terminals</button><button class="btn" id="bc"><i data-icon="send"></i>Message all</button><button class="btn primary" id="sg" title="Read each session's history, propose its goal, and set them together"><i data-icon="sparkles"></i>Set all goals</button></div>
       </div>
 
       <div id="attn" style="margin-top:18px"></div>
@@ -148,7 +148,7 @@
       </tr>`;
   const row = (s, cls) => `
       <tr data-href="session.html?id=${s.id}"${cls ? ` class="${cls}"` : ""}>
-        <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><a class="t link-plain" href="session.html?id=${s.id}">${esc(s.name)}</a><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>
+        <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><span class="nm"><a class="t link-plain" href="session.html?id=${s.id}">${esc(s.name)}</a><button class="btn sm icon-only ghost rn-btn" data-act="rename" data-id="${s.id}" title="Rename it${s.status !== "dead" && s.status !== "ended" ? " and its terminal tab" : ""}" aria-label="Rename ${esc(s.name)}">${icon("pencil")}</button></span><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>
         <td>${sessionPill(s)}<span class="when">${agentChip(s)}${hostChip(s.host)}${machineChip(s)}</span></td>
         <td>${goalCell(s)}</td>
         <td class="r num">${s.unread ? `<span class="pill run no-dot" title="Delivered at its next tool call, or by waking it">${s.unread}</span>` : '<span class="muted">0</span>'}</td>
@@ -157,6 +157,7 @@
       </tr>`;
 
   $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#tt").addEventListener("click", () => UI.confirm({ title: "Name every terminal after its session?", body: "Each live session's terminal tab is renamed to the session's name, in VS Code, tmux, Terminal and iTerm. In VS Code each terminal is shown for a moment while it is renamed. New sessions are named when they start, and a rename here renames the tab too.", action: "Name terminals", icon: "terminal", onConfirm: () => UI.run(null, "terminal_title", { session: "all" }, "Terminal tabs named", "terminal") }));
   $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; history.replaceState(null, "", "#" + filter); document.dispatchEvent(new CustomEvent("aa-changed")); });
   window.addEventListener("hashchange", () => { filter = (location.hash || "").slice(1) || "live"; document.dispatchEvent(new CustomEvent("aa-changed")); });
   $("#rows").addEventListener("click", (e) => { if (e.target.closest("button, a, .menu")) return; const tr = e.target.closest("tr[data-href]"); if (tr) location.href = tr.dataset.href; });

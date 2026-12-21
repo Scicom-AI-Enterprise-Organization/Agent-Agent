@@ -551,7 +551,7 @@ func installExtension(cfg Config) error {
 	put("extension.vsixmanifest", []byte(`<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
-    <Identity Language="en-US" Id="agent-agent" Version="2.0.0" Publisher="scicom"/>
+    <Identity Language="en-US" Id="agent-agent" Version="2.1.0" Publisher="scicom"/>
     <DisplayName>Agent-Agent</DisplayName>
     <Description xml:space="preserve">Lets the Agent-Agent supervisor reopen Claude Code sessions in integrated terminals and type into them.</Description>
     <Properties>

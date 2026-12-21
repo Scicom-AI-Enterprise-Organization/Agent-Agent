@@ -217,7 +217,7 @@ func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why st
 			return err
 		}
 		job, _ := json.Marshal(map[string]any{"sid": sess.ID, "cwd": sess.Cwd, "launcher": launcher,
-			"busy": wasBusy, "name": prog + ": " + filepath.Base(sess.Cwd)})
+			"busy": wasBusy, "name": termName(cfg, sess, prog)})
 		tmp := filepath.Join(dir, "."+sess.ID+".tmp")
 		if err := os.WriteFile(tmp, job, 0o644); err != nil {
 			return err
@@ -507,4 +507,12 @@ func (s *Server) autoResume(ctx context.Context, alive []*Session) {
 		}
 		s.st.Event(ctx, sess.ID, "resumed", fmt.Sprintf("API reachable again, typed %q (attempt %d)", cfg.ResumeText, sess.ResumeTries+1))
 	}
+}
+
+// termName: what a reopened VS Code terminal is called.
+func termName(cfg Config, sess *Session, prog string) string {
+	if cfg.TermTitles && sess.Name != "" {
+		return sess.Name
+	}
+	return prog + ": " + filepath.Base(sess.Cwd)
 }

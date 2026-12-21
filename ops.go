@@ -346,8 +346,14 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		return fmt.Sprintf("Resumed %s's goal: %s\nIt is checked again the next time it stops.", me.Name, head(g.Text, 200)), nil
 
-	case "rename":
-		me, err := s.caller(ctx, req)
+	case "rename": // a session renames itself; the dashboard and the CLI name the session
+		var me *Session
+		var err error
+		if req.fromSession() {
+			me, err = s.caller(ctx, req)
+		} else {
+			me, err = s.target(ctx, req, a)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -359,7 +365,51 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return "", err
 		}
 		st.Event(ctx, me.ID, "renamed", me.Name+" -> "+name)
-		return "You are now `" + name + "`.", nil
+		out := "You are now `" + name + "`."
+		if !req.fromSession() {
+			out = me.Name + " is now `" + name + "`."
+		}
+		if a["terminal"] != "false" && (s.c().TermTitles || a["terminal"] == "true") && me.Status != "dead" && me.Status != "ended" {
+			me.Name = name
+			if _, err := s.titleTerm(ctx, me); err != nil {
+				out += " Its terminal tab was not renamed: " + err.Error()
+			} else {
+				out += " Its terminal tab is named after it."
+			}
+		}
+		return out, nil
+
+	case "terminal_title": // name terminal tabs after their sessions: one, or every live one
+		var list []*Session
+		if a["session"] == "all" {
+			all, err := st.Sessions(ctx, false)
+			if err != nil {
+				return "", err
+			}
+			list = all
+		} else {
+			l, err := st.Resolve(ctx, a["session"])
+			if err != nil {
+				return "", err
+			}
+			list = l
+		}
+		var done, failed []string
+		for _, x := range list {
+			if _, err := s.titleTerm(ctx, x); err != nil {
+				failed = append(failed, x.Name+" ("+err.Error()+")")
+			} else {
+				done = append(done, x.Name)
+			}
+		}
+		if len(done) == 0 && len(failed) > 0 {
+			return "", fmt.Errorf("no terminal was named: %s", strings.Join(failed, "; "))
+		}
+		out := fmt.Sprintf("Named %d terminal tab%s after %s.", len(done), map[bool]string{true: "", false: "s"}[len(done) == 1], map[bool]string{true: "its session", false: "their sessions"}[len(done) == 1])
+		if len(failed) > 0 {
+			out += " Not named: " + strings.Join(failed, "; ") + "."
+		}
+		return out, nil
 
 	// ---- human-only (CLI, dashboard, menu bar) ----
 	case "judge_model": // which model checks goals, decides when to wake and writes the wake-ups

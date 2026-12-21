@@ -373,7 +373,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		"AA_RESTORE": bool01(cfg.Restore), "AA_TARGET": cfg.Target, "AA_VSCODE_WORKSPACE": cfg.Workspace,
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
 		"AA_CHECK_TIMEOUT": shortDur(cfg.CheckTime), "AA_DIGEST_AT": cfg.DigestAt,
-		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_INFER_MODEL": cfg.InferModel,
+		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_TERMINAL_TITLES": bool01(cfg.TermTitles), "AA_INFER_MODEL": cfg.InferModel,
 	}
 	return map[string]any{
 		"daemon": map[string]any{"version": version, "addr": cfg.Addr, "postgres": true, "dsn": maskDSN(cfg.DSN),

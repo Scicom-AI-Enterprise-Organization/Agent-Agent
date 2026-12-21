@@ -185,16 +185,8 @@ end tell`, asQuote(tty), asQuote(text))
 	case "vscode":
 		home, _ := os.UserHomeDir()
 		dir := filepath.Join(home, ".agent-agent", "send")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		b, _ := json.Marshal(map[string]any{"pid": s.PID, "text": text, "ts": time.Now().Unix()})
-		tmp := filepath.Join(dir, fmt.Sprintf(".%d.tmp", s.PID))
-		if err := os.WriteFile(tmp, b, 0o644); err != nil {
-			return err
-		}
-		job := filepath.Join(dir, fmt.Sprintf("%d-%d.json", s.PID, time.Now().UnixNano()))
-		if err := os.Rename(tmp, job); err != nil {
+		job, err := vscodeJob(s.PID, map[string]any{"text": text})
+		if err != nil {
 			return err
 		}
 		if s.Agent == "codex" {
@@ -215,6 +207,85 @@ end tell`, asQuote(tty), asQuote(text))
 		return nil
 	}
 	return errors.New("don't know how to type into this terminal (run claude in tmux, Terminal.app, iTerm or VS Code)")
+}
+
+// vscodeJob leaves a job for the extension in the VS Code window that owns the terminal of pid:
+// text to type (send/), or a name for its tab (title/: a folder the extension before 2.1 never
+// reads, so a window not reloaded since cannot take a name for text to type).
+func vscodeJob(pid int, fields map[string]any) (string, error) {
+	home, _ := os.UserHomeDir()
+	sub := "send"
+	if _, ok := fields["title"]; ok {
+		sub = "title"
+	}
+	dir := filepath.Join(home, ".agent-agent", sub)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	fields["pid"], fields["ts"] = pid, time.Now().Unix()
+	b, _ := json.Marshal(fields)
+	tmp := filepath.Join(dir, fmt.Sprintf(".%d-%d.tmp", pid, time.Now().UnixNano()))
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return "", err
+	}
+	job := filepath.Join(dir, fmt.Sprintf("%d-%d.json", pid, time.Now().UnixNano()))
+	return job, os.Rename(tmp, job)
+}
+
+// titleTerminal names the terminal tab a session runs in: VS Code through the extension, tmux by
+// renaming its window, Terminal.app and iTerm through AppleScript.
+func titleTerminal(s *Session, title string) error {
+	if s.PID <= 0 {
+		return errors.New("its terminal is not known yet (it has not reported a process)")
+	}
+	host := hostApp(s.PID)
+	pane := s.Pane
+	if pane == "" && (host == "tmux" || isLinux()) {
+		pane = tmuxPaneOf(s.PID)
+	}
+	if pane != "" {
+		return exec.Command("tmux", "rename-window", "-t", pane, title).Run()
+	}
+	switch host {
+	case "vscode":
+		_, err := vscodeJob(s.PID, map[string]any{"title": title})
+		return err
+	case "terminal", "iterm":
+		tty := ttyOf(s.PID)
+		if tty == "" {
+			return errors.New("no tty")
+		}
+		script := fmt.Sprintf(`tell application "Terminal"
+  repeat with w in windows
+    repeat with t in tabs of w
+      if tty of t is %s then
+        set custom title of t to %s
+        return "ok"
+      end if
+    end repeat
+  end repeat
+end tell`, asQuote(tty), asQuote(title))
+		if host == "iterm" {
+			script = fmt.Sprintf(`tell application "iTerm2"
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with ss in sessions of t
+        if tty of ss is %s then
+          tell ss to set name to %s
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end repeat
+end tell`, asQuote(tty), asQuote(title))
+		}
+		out, err := exec.Command("osascript", "-e", script).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "ok") {
+			return fmt.Errorf("its tab was not found: %s %v", strings.TrimSpace(string(out)), err)
+		}
+		return nil
+	}
+	return errors.New("its terminal cannot be named from here (VS Code, tmux, Terminal.app and iTerm can)")
 }
 
 // codexEnterAgain: Codex takes keys that arrive in a burst for a paste, and an Enter that comes

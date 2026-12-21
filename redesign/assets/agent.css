@@ -429,3 +429,14 @@
 .restbl td .t, .restbl td .tag { white-space: nowrap; }
 .restbl td:nth-child(4) { white-space: nowrap; }
 .restbl td:nth-child(4) .s { display: block; }
+
+/* Rename: a pencil by each session's name, shown on hover */
+.who .nm { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.who .nm .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rn-btn { width: 24px; height: 22px; flex: none; opacity: 0; transition: opacity .12s; }
+.rn-btn .icon { width: 13px; height: 13px; }
+tr:hover .rn-btn, .rn-btn:focus-visible, .page-title .rn-btn { opacity: 1; }
+@media (hover: none) { .rn-btn { opacity: .7; } }
+.page-title > [data-act="rename"] { color: var(--text-3); }
+.rn-ideas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: 12.5px; }
+.rn-ideas .chip { cursor: pointer; font-family: var(--font-mono); }

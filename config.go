@@ -37,6 +37,7 @@ type Config struct {
 	TGChat     string        // the chat the bot talks to (set by pairing)
 	TGNotify   string        // which notifications go to Telegram
 	TGAPI      string        // API base, overridable for tests
+	TermTitles bool          // name each session's terminal tab after the session
 }
 
 func defaultTarget() string {
@@ -61,7 +62,7 @@ func hostName() string {
 // settingKeys are the keys the dashboard may write to ~/.agent-agent/env.
 var settingKeys = []string{"AA_JUDGE", "AA_JUDGE_MODEL", "AA_INFER_MODEL", "AA_MAX_NUDGES", "AA_MAX_WAKES", "AA_IDLE_WAKE",
 	"AA_RECHECK", "AA_SMART_WAKE", "AA_WAKE_MAX", "AA_MSG_WAKE", "AA_RESTORE", "AA_TARGET", "AA_VSCODE_WORKSPACE", "AA_AUTO_RESUME", "AA_RESUME_TEXT",
-	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY"}
+	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY", "AA_TERMINAL_TITLES"}
 
 // saveSettings rewrites the given keys in ~/.agent-agent/env and keeps every other line.
 func saveSettings(dir string, kv map[string]string) error {
@@ -169,5 +170,6 @@ func loadConfig() Config {
 		TGChat:     get("AA_TELEGRAM_CHAT", ""),
 		TGNotify:   get("AA_TELEGRAM_NOTIFY", "blocked,stalled,done,permission,limited,dead,digest"),
 		TGAPI:      get("AA_TELEGRAM_API", "https://api.telegram.org"),
+		TermTitles: get("AA_TERMINAL_TITLES", "1") != "0",
 	}
 }
