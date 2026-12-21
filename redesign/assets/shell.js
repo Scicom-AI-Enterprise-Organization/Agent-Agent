@@ -157,7 +157,7 @@
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
     goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], account_switched: ["user-check", "run"], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
     same_file: ["files", "warn"], progress: ["flag", ""], restored: ["history", "good"], resumed: ["refresh-cw", "good"], dead: ["power", "bad"],
-    start: ["play", ""], end: ["power", ""], revived: ["history", "good"], renamed: ["pencil", ""], judge_error: ["triangle-alert", "warn"], stop_failure: ["wifi-off", "warn"],
+    start: ["play", ""], end: ["power", ""], restarted: ["rotate-cw", "good"], restart_failed: ["triangle-alert", "bad"], run_queued: ["hourglass", ""], compacted: ["minimize-2", ""], revived: ["history", "good"], renamed: ["pencil", ""], judge_error: ["triangle-alert", "warn"], stop_failure: ["wifi-off", "warn"],
   };
 
   /* ── Sidebar ── */
@@ -691,6 +691,7 @@
       ${s.goal || paused(s) ? `<button data-act="done" data-id="${s.id}">${icon("circle-check")}Mark goal done</button><button data-act="cancel" data-id="${s.id}">${icon("x")}Drop the goal</button>` : ""}
       <hr>
       ${alive ? `<button data-act="wake" data-id="${s.id}" title="Type a continue prompt into its terminal">${icon("zap")}Nudge it now</button>` : `<button data-act="resume" data-id="${s.id}">${icon("play")}Reopen the session</button>`}
+      ${alive ? `${s.agent !== "codex" ? `<button data-act="run" data-id="${s.id}">${icon("microchip")}Change model or effort</button>` : ""}<button data-act="compact" data-id="${s.id}" title="Type /compact into it${s.status === "busy" ? " when it stops" : ""}">${icon("minimize-2")}Compact its context</button>` : ""}
       <button data-copy="${esc(resumeCmd(s))}" data-copy-label="Resume command copied">${icon("terminal")}Copy resume command</button>
       <button data-copy="${esc(s.id)}" data-copy-label="Session ID copied">${icon("copy")}Copy session ID</button>
     </div>`;
@@ -701,6 +702,8 @@
     if (name === "send") return sendDialog(s.name);
     if (name === "goal") return goalDialog(s, s.goal);
     if (name === "rename") return renameDialog(s);
+    if (name === "run") return runDialog(s);
+    if (name === "compact") return runDialog(s, true);
     if (name === "wake") return run(null, "wake", { to: s.id }, `Typed a nudge into ${s.name}`, "zap");
     if (name === "resume") return run(null, "resume", { session: s.id }, `Reopening ${s.name}`, "play");
     const g = s.goal || s.last_goal || {};
@@ -724,6 +727,53 @@
   }
   const numTag = (s) => (s && s.num ? `<span class="anum" title="Agent #${s.num}: send to it as #${s.num}${s.named ? "" : ". Its name only says which folder it started in; it is asked to name itself after its task"}">#${s.num}</span>` : "");
   const STOP = new Set("the and for with that this into from when then make sure every keep until done all any are its not but has have was will can use using new get got".split(" "));
+  // The model and effort a session runs on. Claude Code's own /model and /effort would also
+  // change the default for every new session, so a change here restarts just this one in its
+  // terminal, on the same conversation, with --model and --effort.
+  const RUN_MODELS = [["claude-opus-5-6", "Opus 5.6"], ["claude-opus-5-6[1m]", "Opus 5.6, 1M context"], ["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"], ["claude-fable-5-2", "Fable 5.2"]];
+  const EFFORTS = [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
+  function modelName(m) {
+    if (!m) return "";
+    const k = RUN_MODELS.find((x) => x[0] === m);
+    if (k) return k[1];
+    const c = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/.exec(m);
+    return c ? `${c[1][0].toUpperCase() + c[1].slice(1)} ${c[2]}${c[3] ? "." + c[3] : ""}${c[4] ? ", 1M" : ""}` : m;
+  }
+  function runChip(s) {
+    if (!s.model && !s.run_queued) return "";
+    const t = [modelName(s.model), s.effort].filter(Boolean).join(" · ");
+    return `<span class="chip runchip" title="${esc(`Its last turn ran on ${s.model || "?"}${s.effort ? ", effort " + s.effort : ""}`)}${s.run_queued ? esc(`. When it stops: ${s.run_queued}`) : ""}">${icon("microchip")}${esc(t || "…")}${s.run_queued ? `<span class="rq">${icon("hourglass")}</span>` : ""}</span>`;
+  }
+  function runDialog(s, compactOnly) {
+    const codex = s.agent === "codex", busy = s.status === "busy" || s.status === "waiting";
+    const models = RUN_MODELS.some((x) => x[0] === s.model) || !s.model ? RUN_MODELS : [[s.model, modelName(s.model)]].concat(RUN_MODELS);
+    const showRun = !codex && !compactOnly;
+    const m = modal(`<div class="modal-head"><h2>${compactOnly ? "Compact" : "Model and effort for"} ${s.num ? "#" + s.num + " " : ""}${esc(s.name)}</h2><p>${showRun
+      ? `A new model or effort restarts it in its terminal on the same conversation, with <code>--model</code> and <code>--effort</code> for this session only. Your default for new sessions stays as it is. Anything it runs in the background stops with it.`
+      : `Types <code>/compact</code> into it: its conversation so far is summed up to free its context.`}${busy ? " <b>It is working, so this happens when it stops.</b>" : ""}</p></div>
+      <div class="modal-body">
+        ${showRun ? `<div class="run-grid"><div class="field"><label>Model</label>${dropdown({ attrs: 'id="rm"', value: s.model || "", options: (s.model ? [] : [["", "Unknown: keep it"]]).concat(models) })}</div>
+        <div class="field"><label>Effort</label>${dropdown({ attrs: 'id="re"', value: s.effort || "", options: (s.effort ? [] : [["", "Unknown: keep it"]]).concat(EFFORTS) })}</div></div>
+        <label class="kb-tell"><input type="checkbox" id="rc">Compact its context too</label>` : `<input type="checkbox" id="rc" checked hidden>`}
+        <div class="field" id="rf-w"${showRun ? " hidden" : ""}><label for="rf">What the summary should keep <span class="muted">(optional)</span></label><input class="input" id="rf" maxlength="400" placeholder="e.g. the open TODOs and the last eval numbers"></div>
+        ${s.run_queued ? `<div class="notice" style="margin-top:12px">${icon("hourglass")}<div>Already waiting for it to stop: ${esc(s.run_queued)}. This replaces it.</div></div>` : ""}
+      </div>
+      <div class="modal-foot"><div class="hint" data-err style="color:var(--bad);display:flex;gap:6px;align-items:flex-start;margin-right:auto;text-align:left"></div><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon(showRun ? "rotate-cw" : "minimize-2")}${showRun ? "Apply" : "Compact"}</button></div>`);
+    const rc = $("#rc", m);
+    if (showRun) rc.addEventListener("change", () => { $("#rf-w", m).hidden = !rc.checked; });
+    $("[data-go]", m).addEventListener("click", () => {
+      const a = { session: s.id };
+      if (showRun) {
+        const mv = $("#rm", m).value, ev = $("#re", m).value;
+        if (mv && mv !== s.model) a.model = mv;
+        if (ev && ev !== s.effort) a.effort = ev;
+      }
+      if (rc.checked) { a.compact = "true"; a.focus = $("#rf", m).value.trim(); }
+      if (!a.model && !a.effort && !a.compact) return close(m);
+      run(m, "run_set", a, null, a.model || a.effort ? "rotate-cw" : "minimize-2");
+    });
+  }
+
   function renameDialog(s) {
     const alive = s.status !== "dead" && s.status !== "ended", ideas = nameIdeas(s);
     const vs = s.host === "vscode";
@@ -816,7 +866,7 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

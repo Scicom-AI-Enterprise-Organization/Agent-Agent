@@ -151,6 +151,28 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		default:
 			return errors.New("usage: agent-agent rename <session> <new-name> | rename --terminals <session|all>")
 		}
+	case "restart":
+		a := map[string]string{}
+		for i := 0; i < len(args); i++ {
+			switch {
+			case (args[i] == "--model" || args[i] == "--effort") && i+1 < len(args):
+				a[args[i][2:]] = args[i+1]
+				i++
+			case a["session"] == "" && !strings.HasPrefix(args[i], "-"):
+				a["session"] = args[i]
+			default:
+				return errors.New("usage: agent-agent restart <session> [--model <model>] [--effort low|medium|high|xhigh|max]")
+			}
+		}
+		if a["session"] == "" || (a["model"] == "" && a["effort"] == "") {
+			return errors.New("usage: agent-agent restart <session> [--model <model>] [--effort low|medium|high|xhigh|max]")
+		}
+		out, err = callOp(cfg, "run_set", a)
+	case "compact":
+		if len(args) == 0 {
+			return errors.New("usage: agent-agent compact <session> [what to keep]")
+		}
+		out, err = callOp(cfg, "run_set", map[string]string{"session": args[0], "compact": "true", "focus": strings.Join(args[1:], " ")})
 	case "resources":
 		switch {
 		case len(args) == 0:

@@ -162,7 +162,7 @@ func (s *Server) restoreAll(ctx context.Context, list []*Session) {
 }
 
 // reopen starts `claude --resume` for a session in the configured place (VS Code or Terminal).
-func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why string) error {
+func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why string, extra ...string) error {
 	cfg := s.c()
 	if sessionRunning(sess.ID) || (sess.PID > 0 && agentAlive(sess)) {
 		return fmt.Errorf("already running")
@@ -180,6 +180,9 @@ func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why st
 		}
 	case sess.Mode == "acceptEdits", sess.Mode == "auto", sess.Mode == "bypassPermissions", sess.Mode == "dontAsk", sess.Mode == "plan":
 		args = append(args, "--permission-mode", sess.Mode)
+	}
+	if sess.Agent != "codex" {
+		args = append(args, extra...)
 	}
 	if wasBusy {
 		args = append(args, "The laptop restarted while you were working on this. Continue where you left off.")

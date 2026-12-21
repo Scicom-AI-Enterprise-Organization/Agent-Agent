@@ -200,6 +200,36 @@ try:
     for i in (2, 3):
         hk("SessionEnd", N % i, 0, reason="prompt_input_exit")
 
+    print("model, effort, compact")
+    tr = os.path.join(WORK, "run.jsonl")
+    later = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 120))
+    open(tr, "w").write('{"type":"assistant","timestamp":"%s","effort":"high","message":{"model":"claude-opus-5-5"}}\n' % later)
+    post(7799, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=N % 4, cwd="/tmp/projM", transcript_path=tr, source="startup"), "pid": me_pid, "pane": ""})
+    me = [x for x in get(7799, "/api/state")["sessions"] if x["id"] == N % 4]
+    ok(me and me[0].get("model") == "claude-opus-5-5" and me[0].get("effort") == "high", "the dashboard shows the model and effort of its last turn", me)
+    r = op(7799, "run_set", {"session": N % 4, "effort": "ultra"})
+    ok(not r["ok"] and "xhigh" in r["text"], "an unknown effort is refused, with the ones there are", r)
+    ok(not op(7799, "run_set", {"session": N % 4})["ok"], "asking for nothing is refused")
+    post(7799, "/hook", {"input": dict(hook_event_name="UserPromptSubmit", session_id=N % 4, cwd="/tmp/projM", transcript_path=tr, prompt="go"), "pid": me_pid, "pane": ""})
+    r = op(7799, "run_set", {"session": N % 4, "effort": "low", "model": "claude-opus-5-6"})
+    ok(r["ok"] and "when it stops" in r["text"], "a working session gets the change when it stops", r)
+    me = [x for x in get(7799, "/api/state")["sessions"] if x["id"] == N % 4]
+    ok(me and me[0].get("run_queued") == "model claude-opus-5-6, effort low", "the dashboard shows what is waiting", me)
+    post(7799, "/hook", {"input": dict(hook_event_name="Stop", session_id=N % 4, cwd="/tmp/projM", transcript_path=tr, last_assistant_message="done"), "pid": me_pid, "pane": ""})
+    got = ""
+    for _ in range(30):
+        got = sql("select detail from events where session_id='%s' and kind='restart_failed'" % (N % 4))
+        if got:
+            break
+        time.sleep(1)
+    ok("not running" in got, "once it stops the change is carried out, and only on a real claude process (this one is not)", got)
+    CX = "eeeeeeee-0000-0000-0000-0000000000d1"
+    post(7799, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=CX, cwd="/tmp/projM", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
+    r = op(7799, "run_set", {"session": CX, "model": "gpt-5"})
+    ok(not r["ok"] and "/model" in r["text"], "Codex keeps its own /model menu", r)
+    sql("update sessions set status='ended' where id='%s'" % CX)
+    hk("SessionEnd", N % 4, 0, reason="prompt_input_exit")
+
     print("two machines, one database")
     hook(7798, "SessionStart", R, "/data/train", source="startup")
     ok(sql("select machine from sessions where id='%s'" % R) == "gpubox", "a session on the box is recorded as the box's")
@@ -411,31 +441,45 @@ try:
     print("sessions in the same folder")
     fold = os.path.join(WORK, "shared"); os.makedirs(fold)
     F1, F2 = "f0000000-0000-0000-0000-00000000000f", "f0000000-0000-0000-0000-0000000000f2"
+    # these sessions have no live process, so a watchdog sweep would mark them gone and no longer
+    # folder mates: each step stands in for the processes they would have
+    def here(): sql("update sessions set gone_since=null where id in ('%s','%s')" % (F1, F2))
     def ctx_(r): return (r or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
     def cx(ev, **kw):  # the Codex session, its hook run by the shared Codex server
         return ctx_(post(7799, "/hook", {"input": dict(hook_event_name=ev, session_id=F2, cwd=fold, transcript_path="", **kw), "pid": 0, "pane": "", "agent": "codex"}))
     hook(7799, "SessionStart", F1, cwd=fold, source="startup")
     n1 = sql("select name from sessions where id='%s'" % F1)
+    here()
     c = cx("SessionStart", source="startup")
     n2 = sql("select name from sessions where id='%s'" % F2)
     ok("Working in this same folder: `%s` #%s (Claude Code" % (n1, sql("select num from sessions where id='%s'" % F1)) in c, "a Codex session starting in a folder is told about the Claude Code session there", c[-300:])
+    here()
     c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
     ok("`%s` (Codex) started in your folder" % n2 in c, "…and the Claude Code session hears about it at its next step (no wake-up)", c)
+    here()
     ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Edit", tool_input={"file_path": os.path.join(fold, "train.py")}))
+    here()
     c = cx("PostToolUse", tool_name="apply_patch", tool_input={"command": "*** Begin Patch\n*** Update File: train.py\n@@\n-a\n+b\n*** End Patch"})
     ok("`%s` (Claude Code, same folder) also changed train.py" % n1 in c, "changing a file the other changed minutes ago warns the one changing it", c)
+    here()
     c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
     ok("`%s` (Codex, same folder) just changed train.py" % n2 in c, "…and tells the other one", c)
+    here()
     c = cx("PostToolUse", tool_name="apply_patch", tool_input={"command": "*** Begin Patch\n*** Update File: train.py\n*** End Patch"})
     ok("also changed" not in c, "the same clash is not repeated on every change", c)
+    here()
     c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Write", tool_input={"file_path": os.path.join(fold, "notes.md")}))
     ok(c == "", "a file only one of them changed says nothing", c)
+    here()
     cx("UserPromptSubmit", prompt="goal: make training 2x faster")
+    here()
     c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
     ok("is now working on: make training 2x faster" in c, "a goal set in one is passed to the other", c)
+    here()
     r = op(7799, "whoami", session=F1)
     ok("Same folder: `%s` #%s (Codex" % (n2, sql("select num from sessions where id='%s'" % F2)) in r.get("text", ""), "whoami lists the folder's other sessions", r)
     # a Codex session's tools, on the shared Codex server: no pid, known by its folder
+    here()
     r = post(7799, "/op", {"op": "send", "pid": 0, "agent": "codex", "cwd": fold, "args": {"to": n1, "message": "take over, my quota is out"}})
     ok(r.get("ok") and sql("select from_session || '|' || from_name from messages where body = 'take over, my quota is out'") == "%s|%s" % (F2, n2), "a message from a Codex session carries its name, not \"user\"", (r, sql("select from_session, from_name from messages where body like 'take over%'")))
     op(7799, "goal_cancel", {"session": F2})

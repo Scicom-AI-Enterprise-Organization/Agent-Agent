@@ -37,6 +37,8 @@ Everyday:
   agent-agent resume <session>         reopen an exited session
   agent-agent rename <session> <name>  rename a session, and its terminal tab
   agent-agent rename --terminals <session|all>  name terminal tabs after their sessions
+  agent-agent restart <session> [--model <model>] [--effort <level>]  restart it on another model or effort, same conversation
+  agent-agent compact <session> [what to keep]  type /compact into it (when it stops, if it is working)
   agent-agent board                    shared facts and claimed resources
   agent-agent resources                who uses which GPU, node or service, and who waits
   agent-agent resources release <resource> [session]
@@ -88,7 +90,7 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "tasks", "resources", "rename", "digest", "notify":
+	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "tasks", "resources", "rename", "restart", "compact", "digest", "notify":
 		err = runCLI(cfg, cmd, args)
 	case "version", "--version", "-v":
 		fmt.Println("agent-agent", version)

@@ -178,6 +178,14 @@
           </div>
         </div>
         <div class="stack">
+          ${alive ? `<div class="card">
+            <div class="card-head"><div><h2>${icon("microchip")}Model</h2><p>${s.agent === "codex" ? "What its last turn ran on. Codex changes these in its own <code>/model</code> menu." : "What its last turn ran on. A change restarts this session alone on the same conversation; new sessions keep your default."}</p></div></div>
+            <div class="card-body"><div class="runbox">
+              <span>Model <span class="rv">${esc(UI.modelName(s.model) || "not known yet")}</span></span><span>Effort <span class="rv">${esc(s.effort || "—")}</span></span>
+              <span class="sp" style="flex:1"></span>
+              ${s.agent !== "codex" ? `<button class="btn sm" data-act="run" data-id="${s.id}">${icon("sliders-horizontal")}Change</button>` : ""}<button class="btn sm" data-act="compact" data-id="${s.id}" title="Type /compact into it${s.status === "busy" ? " when it stops" : ""}">${icon("minimize-2")}Compact</button>
+            </div>${s.run_queued ? `<div class="notice" style="margin-top:12px">${icon("hourglass")}<div>When it stops: ${esc(s.run_queued)}.</div></div>` : ""}</div>
+          </div>` : ""}
           <div class="card">
             <div class="card-head"><div><h2>${icon("messages-square")}Messages</h2><p>Relayed to and from this session.</p></div><button class="btn sm" data-act="send" data-id="${s.id}">${icon("plus")}New</button></div>
             <div class="thread">${msgs.map((m) => { const out = m.from_id === s.id; const other = out ? m.to : m.from; return `<div class="msg ${out ? "out" : "in"}"><div class="hd">${out ? `to <span class="tag">${esc(other)}</span>` : `from <span class="tag ${other === "user" ? "you" : ""}">${other === "user" ? "you" : esc(other)}</span>`}<span class="sp"></span>${out ? "" : m.delivered_at ? `<span title="Read ${esc(clock(m.delivered_at))}">${icon("check", "sm")}</span>` : '<span class="pill warn">not read yet</span>'}<span>${rel(m.created_at)}</span></div><div class="bd">${esc(m.body)}</div></div>`; }).join("") || '<div class="card-empty">No messages. Other sessions reach this one with the <code>send</code> tool, by its name.</div>'}</div>

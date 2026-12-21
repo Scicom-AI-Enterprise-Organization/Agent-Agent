@@ -34,6 +34,9 @@ type Server struct {
 	limAcct  map[string]string // usage limit: the Claude account in use when it was last tried
 	limMsg   map[string]string // usage limit: the limit message the session is parked on
 
+	wants  sync.Map // session id -> runWant: model, effort or compaction for when it stops (runmodel.go)
+	runSet sync.Map // session id -> runWant: what a restart set, until its transcript shows it
+
 	pendMu  sync.Mutex
 	pending []pendingTerm // Codex terminals with no session yet (restore.go)
 	pendCwd map[int]string
@@ -100,6 +103,7 @@ func runServe(cfg Config) error {
 	}
 	go s.watchdog(ctx)
 	go s.commands(ctx)
+	go s.runWants(ctx)
 	go s.telegram(ctx)
 	log.Printf("agent-agent %s on %s (judge=%s)", version, cfg.Addr, cfg.Judge)
 	<-ctx.Done()

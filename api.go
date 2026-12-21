@@ -132,6 +132,9 @@ type sessionJSON struct {
 	Named     bool        `json:"named"`       // false: the name only says which folder
 	Aliases   []string    `json:"aliases"`     // old names, still reachable
 	Limited   *time.Time  `json:"limited_until"`
+	RunModel  string      `json:"model,omitempty"`      // the model its last turn ran on
+	Effort    string      `json:"effort,omitempty"`     // and its effort
+	RunQueued string      `json:"run_queued,omitempty"` // a change waiting for it to stop
 	Latest    *latestJSON `json:"latest"`
 	Goal      *goalJSON   `json:"goal"`
 	LastGoal  *goalJSON   `json:"last_goal,omitempty"`
@@ -231,6 +234,11 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		}
 		if x.Status == "dead" || x.Status == "ended" {
 			j.PID = 0
+		} else if s.mine(x) {
+			j.RunModel, j.Effort = s.runOf(x)
+			if v, ok := s.wants.Load(x.ID); ok {
+				j.RunQueued = v.(runWant).String()
+			}
 		}
 		sessions = append(sessions, j)
 	}

@@ -199,11 +199,18 @@ try:
 
     print("folders")
     post("/hook", {"input": dict(hook_event_name="SessionStart", session_id="eeeeeeee-0000-0000-0000-0000000000c5", cwd="/tmp/clickproj", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
-    GRP = "(() => [document.querySelectorAll('#rows tr.grp').length, document.querySelectorAll('#rows tr.in-grp').length, (document.querySelector('#rows .grp-n') || {}).textContent || ''].join(' / '))()"
+    # every folder gets a header (one session or more), so no row looks like it is in the folder above
+    GRP = "(() => { const h = [...document.querySelectorAll('#rows tr.grp')], cp = h.find((x) => x.dataset.fold === '/tmp/clickproj'); return [h.length, new Set(h.map((x) => x.dataset.fold)).size, document.querySelectorAll('#rows tr[data-href]').length - document.querySelectorAll('#rows tr.in-grp').length, cp ? cp.querySelector('.grp-n').textContent : 'no clickproj'].join(' / '); })()"
     TOG = "(() => { document.querySelector('#grp').click(); return 'clicked'; })()"
     v, log = browse("index.html", GRP, TOG, GRP, TOG, GRP)
-    ok("EXCEPTION" not in log and v[:1] == ["1 / 2 / 1 Claude Code \u00b7 1 Codex"], "sessions in the same folder are grouped under it", (v, log))
-    ok(v[2:3] == ["0 / 0 / "] and v[4:5] == v[:1], "Group by folder turns it off and on", v)
+    g = (v[0] if v else "").split(" / ")
+    ok("EXCEPTION" not in log and len(g) == 4 and g[0] == g[1] and g[2] == "0" and g[3] == "1 Claude Code \u00b7 1 Codex", "every folder has a header and every session is under one; sessions in the same folder share it", (v, log))
+    ok(v[2:3] and v[2].startswith("0 / 0 / ") and v[4:5] == v[:1], "Group by folder turns it off and on", v)
+    FOLD = "(() => { document.querySelector('#rows tr[data-fold=\"/tmp/clickproj\"] .grp-tg').click(); return 'clicked'; })()"
+    SHUT = "(() => { const h = document.querySelector('#rows tr[data-fold=\"/tmp/clickproj\"]'); return [document.querySelectorAll('#rows tr.in-grp').length, h.classList.contains('folded'), (h.querySelector('.grp-sum') || {}).textContent || ''].join(' / '); })()"
+    v, log = browse("index.html", SHUT, FOLD, SHUT, FOLD, SHUT)
+    a, b = (v[0] if v else "0").split(" / ")[0], (v[2] if len(v) > 2 else "0").split(" / ")[0]
+    ok("EXCEPTION" not in log and len(v) == 5 and int(a) - int(b) == 2 and " / true / " in v[2] and "idle" in v[2] and v[4] == v[0], "a click on a folder folds its sessions into one line and back", (v, log))
 
     print("task board")
     post("/op", {"op": "task_add", "args": {"title": "label the new speakers", "note": "212 to 214"}})

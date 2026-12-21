@@ -206,8 +206,8 @@ or **Open dashboard** in the menu bar.
 
 | Page | What is on it |
 | --- | --- |
-| **Sessions** | every session, its status, its goal and the latest progress line, with sessions that share a folder grouped under it (**Group by folder** turns that off); a pencil by each name to rename the session and its terminal tab, with name ideas from its folder and goal; **Name terminals**; **Set all goals**; what needs you |
-| a session's own page | its goal and notes, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
+| **Sessions** | every session, its status, its goal and the latest progress line, grouped under a header per folder (click a header to fold that folder to one line with how many work and how many are idle, **Fold all** for every folder; **Group by folder** turns grouping off); the model and effort each one runs on; a pencil by each name to rename the session and its terminal tab, with name ideas from its folder and goal; **Name terminals**; **Set all goals**; what needs you |
+| a session's own page | its goal and notes, its model and effort with **Change** and **Compact**, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
 | **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; a card per open goal saying in words what is happening now and what happens next, with where the time went since it was set |
 | **Messages** | who writes to whom as a Sankey chart (pick a band or a name to filter the list), messages a day, how long a message waits to be read, and every message relayed, 25 to a page, filtered by sender, recipient, text and whether it was read. `?from=<name>&to=<name>` links to one line |
 | the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
@@ -221,6 +221,8 @@ or **Open dashboard** in the menu bar.
 The pages are the ones in [`redesign/`](redesign), on the Scicom console design system: opened from disk they show mock data, served by the supervisor they show live data.
 
 **A new Codex terminal** writes nothing until its first prompt, so until then the Sessions page lists it as *New Codex terminal* under its folder; it becomes a full session (name, goals, messages) when you type its first prompt. When agent-agent types into a Codex terminal it presses Enter a second time a moment later: Codex can take a fast burst of typing for a paste and keep the first Enter as a new line.
+
+**Model, effort and compact.** A session's page, and **Change model or effort** / **Compact its context** in its `…` menu, change what a running session runs on. Claude Code's own `/model` and `/effort` also make the choice your default for every new session (and `/effort` reaches every open session on that model), so the dashboard does not type them: it stops that one Claude Code process and starts it again in the same terminal with `claude --resume <id> --model <m> --effort <e>`, which keeps the conversation and holds for that process only. Anything the session was running in the background stops with it. **Compact** types `/compact`, with what the summary should keep if you give it. A session that is working gets the change when it next stops. Codex sessions show their model and effort and can be compacted; Codex changes model in its own `/model` menu.
 
 **Menu bar.** The icon shows `working/live` (orange while any session works, yellow when one needs you). Click it for the usage of the Claude account in use and of Codex (5-hour and weekly, with when each resets), the dashboard, **Set all goals…**, every session with its status and goal, and per session: send a message, set or change the goal, nudge it, reopen it.
 
@@ -239,6 +241,8 @@ agent-agent board                     # facts and claimed resources
 agent-agent resources                 # who uses what, and who waits
 agent-agent rename <session> <name>   # rename a session and its terminal tab
 agent-agent rename --terminals all    # name every terminal tab after its session
+agent-agent restart <session> [--model <m>] [--effort low|medium|high|xhigh|max]  # same conversation, new model or effort
+agent-agent compact <session> [what to keep]  # type /compact (when it stops, if it is working)
 agent-agent resources release <resource> [session]
 agent-agent board set <key> <value> | rm <key> | release <resource>
 agent-agent tasks                     # the task board, by column

@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"runtime"
@@ -84,6 +85,13 @@ func (s *Server) commands(ctx context.Context) {
 				}
 			case "resume":
 				if err := s.reopen(ctx, sess, false, "reopened by you"); err != nil {
+					result = err.Error()
+				}
+			case "runset":
+				var w runWant
+				if err := json.Unmarshal([]byte(c.text), &w); err != nil {
+					result = err.Error()
+				} else if _, err := s.setRun(ctx, sess, w); err != nil {
 					result = err.Error()
 				}
 			case "title":

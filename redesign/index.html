@@ -36,6 +36,7 @@
         <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search name, folder or goal"></label>
         <div class="row wrap" id="chips"></div>
         <button class="btn sm gtoggle" id="grp" aria-pressed="true" title="Put sessions working in the same folder together"><i data-icon="folder"></i>Group by folder</button>
+        <button class="btn sm ghost" id="fold-all" hidden title="Fold every folder group to one line, or open them all again"></button>
         <span class="totals" id="totals"></span>
       </div>
       <div class="tbl-card">
@@ -57,6 +58,9 @@
   const { $, $$, esc, icon, rel, home, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, live, needsYou, paused, canPause } = UI;
   let filter = (location.hash || "").slice(1) || "live", q = "";
   let group = (() => { try { return localStorage.getItem("agent-agent-group") !== "0"; } catch (e) { return true; } })();
+  // folders folded shut by a click on their header, remembered across visits
+  const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("aa-folded") || "[]"); } catch (e) { return []; } })());
+  const saveFolded = () => { try { localStorage.setItem("aa-folded", JSON.stringify([...folded])); } catch (e) {} };
   const FILTERS = [
     ["live", "Live", "", (s) => s.status !== "dead" && s.status !== "ended"],
     ["working", "Working", "run", (s) => s.status === "busy"],
@@ -114,8 +118,8 @@
     const F = FILTERS.find((f) => f[0] === filter) || FILTERS[0];
     const rows = st.sessions.filter((s) => pass(F, s)).filter((s) => !q || (s.name + " " + s.cwd + " " + ((s.goal || s.last_goal || {}).text || "")).toLowerCase().includes(q));
     $("#totals").innerHTML = `<b>${rows.length}</b> of ${st.sessions.length} sessions`;
-    // Sessions sharing a folder go together under the folder, where the first of them would be;
-    // a folder with one session is an ordinary row.
+    // Each folder gets a header, where its first session would be, with its sessions under it,
+    // so a session never looks like it belongs to the folder above.
     const empty = `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("bot")}</div><h3>${st.sessions.length ? "No session matches" : "No sessions yet"}</h3><p>${st.sessions.length ? "Clear the search or pick another filter." : "Start <code>claude</code> or <code>codex</code> in any folder. It shows up here as soon as its first hook fires."}</p></div></td></tr>`;
     const byDir = {};
     rows.forEach((s) => { (byDir[s.cwd] = byDir[s.cwd] || []).push(s); });
@@ -125,14 +129,22 @@
       rows.forEach((s) => {
         if (done.has(s.cwd)) return;
         const mates = byDir[s.cwd];
-        if (mates.length < 2) return void seq.push({ s });
         done.add(s.cwd);
         seq.push({ dir: s.cwd, list: mates });
-        mates.forEach((m, i) => seq.push({ s: m, grouped: true, last: i === mates.length - 1 }));
+        if (!folded.has(s.cwd)) mates.forEach((m, i) => seq.push({ s: m, grouped: true, last: i === mates.length - 1 }));
       });
     } else rows.forEach((s) => seq.push({ s }));
     const kinds = (list) => { const c = list.filter((x) => x.agent === "codex").length, k = list.length - c; return [k ? `${k} Claude Code` : "", c ? `${c} Codex` : ""].filter(Boolean).join(" · "); };
-    const head = (x) => `<tr class="grp"><td colspan="6"><div class="grp-h">${icon("folder")}<span class="mono grp-p" title="${esc(x.dir)}">${esc(home(x.dir))}</span><span class="grp-n">${kinds(x.list)}</span><span class="grp-note">${x.list.filter((m) => m.status !== "dead" && m.status !== "ended").length > 1 ? "Told about each other, and warned when they change the same file" : ""}</span></div></td></tr>`;
+    const shut = (list) => {
+      const n = (st) => list.filter((m) => m.status === st).length, w = n("busy"), i = n("idle"), u = list.reduce((a, m) => a + (m.unread || 0), 0);
+      const ask = list.filter((m) => ny.includes(m)).length;
+      return [w ? `<span class="d run"></span>${w} working` : "", i ? `${i} idle` : "", ask ? `<b style="color:var(--warn)">${ask} need${ask > 1 ? "" : "s"} you</b>` : "", u ? `${u} unread` : "", `<span class="grp-names">${list.map((m) => esc(m.name)).join(", ")}</span>`].filter(Boolean).join(" · ");
+    };
+    const head = (x) => { const f = folded.has(x.dir); return `<tr class="grp${f ? " folded" : ""}" data-fold="${esc(x.dir)}"><td colspan="6"><div class="grp-h"><button class="grp-tg" aria-expanded="${!f}" title="${f ? "Show" : "Hide"} the sessions in this folder">${icon(f ? "chevron-right" : "chevron-down")}${icon("folder")}<span class="mono grp-p" title="${esc(x.dir)}">${esc(home(x.dir))}</span></button><span class="grp-n">${kinds(x.list)}</span>${f ? `<span class="grp-sum">${shut(x.list)}</span>` : `<span class="grp-note">${x.list.filter((m) => m.status !== "dead" && m.status !== "ended").length > 1 ? "Told about each other, and warned when they change the same file" : ""}</span>`}</div></td></tr>`; };
+    const dirs = seq.filter((x) => x.dir).map((x) => x.dir);
+    $("#fold-all").hidden = !dirs.length;
+    $("#fold-all").dataset.dirs = JSON.stringify(dirs);
+    $("#fold-all").innerHTML = dirs.length && dirs.every((d) => folded.has(d)) ? `${icon("chevrons-up-down")}Unfold all` : `${icon("chevrons-up-down")}Fold all`;
     // Codex terminals that have not had their first prompt: Codex says nothing until then
     const pend = F[0] === "live" ? (st.pending || []).filter((p) => !q || p.cwd.toLowerCase().includes(q)) : [];
     $("#rows").innerHTML = pend.map(pendRow).join("") + seq.map((x) => x.dir ? head(x) : row(x.s, x.grouped ? (x.last ? "in-grp last" : "in-grp") : "")).join("") || empty;
@@ -149,7 +161,7 @@
   const row = (s, cls) => `
       <tr data-href="session.html?id=${s.id}"${cls ? ` class="${cls}"` : ""}>
         <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><span class="nm">${UI.numTag(s)}<a class="t link-plain${s.named ? "" : " unnamed"}" href="session.html?id=${s.id}">${esc(s.name)}</a><button class="btn sm icon-only ghost rn-btn" data-act="rename" data-id="${s.id}" title="Rename it${s.status !== "dead" && s.status !== "ended" ? " and its terminal tab" : ""}" aria-label="Rename ${esc(s.name)}">${icon("pencil")}</button></span><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>
-        <td>${sessionPill(s)}<span class="when">${agentChip(s)}${hostChip(s.host)}${machineChip(s)}</span></td>
+        <td>${sessionPill(s)}<span class="when">${agentChip(s)}${hostChip(s.host)}${machineChip(s)}${UI.runChip(s)}</span></td>
         <td>${goalCell(s)}</td>
         <td class="r num">${s.unread ? `<span class="pill run no-dot" title="Delivered at its next tool call, or by waking it">${s.unread}</span>` : '<span class="muted">0</span>'}</td>
         <td><span title="${esc(s.last_seen)}">${rel(s.status === "idle" && s.idle_since ? s.idle_since : s.last_seen)}</span>${s.status === "idle" ? '<span class="s">idle since</span>' : ""}</td>
@@ -160,7 +172,21 @@
   $("#tt").addEventListener("click", () => UI.confirm({ title: "Name every terminal after its session?", body: "Each live session's terminal tab is renamed to the session's name, in VS Code, tmux, Terminal and iTerm. In VS Code each terminal is shown for a moment while it is renamed. New sessions are named when they start, and a rename here renames the tab too.", action: "Name terminals", icon: "terminal", onConfirm: () => UI.run(null, "terminal_title", { session: "all" }, "Terminal tabs named", "terminal") }));
   $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; history.replaceState(null, "", "#" + filter); document.dispatchEvent(new CustomEvent("aa-changed")); });
   window.addEventListener("hashchange", () => { filter = (location.hash || "").slice(1) || "live"; document.dispatchEvent(new CustomEvent("aa-changed")); });
-  $("#rows").addEventListener("click", (e) => { if (e.target.closest("button, a, .menu")) return; const tr = e.target.closest("tr[data-href]"); if (tr) location.href = tr.dataset.href; });
+  $("#rows").addEventListener("click", (e) => {
+    const g = e.target.closest("tr[data-fold]");
+    if (g && !e.target.closest("a, .menu")) {
+      const d = g.dataset.fold;
+      folded.has(d) ? folded.delete(d) : folded.add(d);
+      saveFolded();
+      return void document.dispatchEvent(new CustomEvent("aa-changed"));
+    }
+    if (e.target.closest("button, a, .menu")) return; const tr = e.target.closest("tr[data-href]"); if (tr) location.href = tr.dataset.href; });
+  $("#fold-all").addEventListener("click", (e) => {
+    const dirs = JSON.parse(e.currentTarget.dataset.dirs || "[]"), all = dirs.every((d) => folded.has(d));
+    dirs.forEach((d) => (all ? folded.delete(d) : folded.add(d)));
+    saveFolded();
+    document.dispatchEvent(new CustomEvent("aa-changed"));
+  });
   $("#grp").setAttribute("aria-pressed", String(group));
   $("#grp").addEventListener("click", () => {
     group = !group;

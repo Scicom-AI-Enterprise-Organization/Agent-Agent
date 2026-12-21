@@ -493,6 +493,21 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		return "Reopening " + ss[0].Name + " in " + where + ".", nil
 
+	case "run_set": // model, effort, compaction, from the dashboard and the CLI
+		ss, err := st.Resolve(ctx, a["session"])
+		if err != nil {
+			return "", err
+		}
+		w := runWant{Model: strings.TrimSpace(a["model"]), Effort: strings.ToLower(strings.TrimSpace(a["effort"])),
+			Compact: a["compact"] == "true" || a["compact"] == "1", Focus: a["focus"]}
+		if w.Model != "" && !modelRe.MatchString(w.Model) {
+			return "", fmt.Errorf("model %q: use opus, sonnet, haiku, fable or a full model id", w.Model)
+		}
+		if w.Effort != "" && !validEffort(w.Effort) {
+			return "", fmt.Errorf("effort %q: use %s", w.Effort, strings.Join(efforts, ", "))
+		}
+		return s.setRun(ctx, ss[0], w)
+
 	case "wake":
 		ss, err := st.Resolve(ctx, a["to"])
 		if err != nil {
