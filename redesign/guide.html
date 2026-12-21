@@ -62,12 +62,13 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
           <p>In the Send dialog, <b>Write it with Claude</b> turns a few words into a full message: it reads where that session left off, so "use the other box" names the box. It only fills the text field. Nothing is sent until you press Send. While the dialog is open the address ends in <code>?send=&lt;session&gt;</code> (or <code>send=all</code>), so you can bookmark or share it, and Back closes it.</p>
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="clipboard"></i>The shared board</h2></div></div><div class="card-body guide">
-          <p>Two things every session can see:</p>
+          <p>Three things every session can see:</p>
           <ul>
+            <li><b>Tasks</b>: a kanban of who is doing what. A session adds a card per piece of work with <code>task_add</code> and moves it with <code>task_update</code>: in progress when it starts, done when it is finished, blocked with a note when it cannot go on. A card given to another session reaches it as a message, and whoever asked is told when it is done. Each session's goal shows as a dashed card in the column where it stands.</li>
             <li><b>Facts</b>: what one session found out and another will need. <code>board_set</code> posts one, <code>board_get</code> reads them.</li>
             <li><b>Claimed resources</b>: a GPU, a port, a staging box. A session calls <code>claim</code> before using one. A second session that asks is refused and told who has it and until when. <code>release</code> gives it back; a claim also ends when its time runs out or its session exits.</li>
           </ul>
-          <p>A session is told what is claimed when it starts. You can post, change and release from the Board page.</p>
+          <p>A session is told what is claimed when it starts. You can add and drag cards, post facts and release claims from the Board page.</p>
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="send"></i>On your phone</h2></div></div><div class="card-body guide">
           <p>Connect a Telegram bot in Settings and the supervisor tells you when a session needs you, a goal stalls or finishes, or a permission prompt has been waiting. Reply to the message and your reply goes to that session, which wakes up and carries on.</p>
@@ -118,6 +119,7 @@ agent-agent model &lt;session|all&gt; &lt;model&gt;  which model checks goals an
 agent-agent wake &lt;session&gt; [text]     type into its terminal now
 agent-agent resume &lt;session&gt;          reopen an exited session
 agent-agent board                     facts and claimed resources
+agent-agent tasks                     the task board: add, mv, done, give, rm
 agent-agent digest                    the last 24 hours
 agent-agent log [session] [-n N]      recent events
 agent-agent status                    is the supervisor up?</pre>

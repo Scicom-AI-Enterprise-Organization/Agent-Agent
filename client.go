@@ -142,6 +142,23 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		default:
 			return errors.New("usage: agent-agent board | board set <key> <value> | board rm <key> | board release <resource>")
 		}
+	case "tasks":
+		switch {
+		case len(args) == 0:
+			out, err = callOp(cfg, "task_list", nil)
+		case len(args) >= 2 && args[0] == "add":
+			out, err = callOp(cfg, "task_add", map[string]string{"title": strings.Join(args[1:], " ")})
+		case len(args) == 3 && args[0] == "mv":
+			out, err = callOp(cfg, "task_update", map[string]string{"id": args[1], "status": args[2]})
+		case len(args) == 3 && args[0] == "give":
+			out, err = callOp(cfg, "task_update", map[string]string{"id": args[1], "assign": args[2]})
+		case len(args) == 2 && args[0] == "done":
+			out, err = callOp(cfg, "task_update", map[string]string{"id": args[1], "status": "done"})
+		case len(args) == 2 && args[0] == "rm":
+			out, err = callOp(cfg, "task_delete", map[string]string{"id": args[1]})
+		default:
+			return errors.New("usage: agent-agent tasks | tasks add <title> | tasks mv <id> <todo|doing|blocked|done> | tasks done <id> | tasks give <id> <session> | tasks rm <id>")
+		}
 	case "digest":
 		out, err = callOp(cfg, "digest", nil)
 	case "notify":
@@ -280,6 +297,12 @@ var mcpTools = []tool{
 		schemaOf([]string{"resource"}, map[string]string{"resource": "the resource name"})},
 	{"resources", "List the shared resources that are claimed right now, by whom and until when.",
 		schemaOf(nil, nil)},
+	{"task_add", "Add a card to the task board (a kanban every session and the user can see: to do, in progress, blocked, done). Use one card per piece of work, so everyone can see what is finished and what is still going on. Give it to another session with assign to hand work over: it is told.",
+		schemaOf([]string{"title"}, map[string]string{"title": "the piece of work, short", "note": "optional detail: what done looks like, where things are", "status": "todo (default), doing, blocked or done", "assign": "optional: me, a session's name, or nobody. A card you add as doing or blocked is yours unless you say otherwise"})},
+	{"task_update", "Move a card on the task board, or change it: doing when you start it, done when it is finished and checked, blocked (with a note saying why) when you cannot go on. Keep your cards current: it is how the user and the other sessions see where things are.",
+		schemaOf([]string{"id"}, map[string]string{"id": "the task's number", "status": "todo, doing, blocked or done", "note": "replaces the card's note: the latest state, the result, or why it is blocked", "title": "optional new title", "assign": "optional: me, a session's name, or nobody"})},
+	{"task_list", "Show the task board: the cards in this folder and the ones you are on or added, by column. all=true shows every project's.",
+		schemaOf(nil, map[string]string{"all": "\"true\" for every project's cards", "status": "optional: only todo, doing, blocked or done"})},
 	{"rename", "Rename this session (one word) so other sessions can address it by a meaningful name.",
 		schemaOf([]string{"name"}, map[string]string{"name": "new name, one word"})},
 }

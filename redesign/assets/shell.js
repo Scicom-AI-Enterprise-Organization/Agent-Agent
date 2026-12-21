@@ -151,7 +151,7 @@
   });
 
   const EVENT = {
-    check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""],
+    check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""], task: ["clipboard-check", ""],
     claimed: ["lock", "run"], released: ["lock", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], judge_model: ["sparkles", ""], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
@@ -247,7 +247,7 @@
 
   /* ── Phone: a tab bar in place of the sidebar, and a sheet for the rest ── */
   const TABS = [["sessions", "Sessions", "bot", "index.html"], ["goals", "Goals", "target", "goals.html"], ["messages", "Messages", "messages-square", "messages.html"], ["activity", "Activity", "activity", "activity.html"]];
-  const MORE = [["board", "Board", "clipboard", "board.html", "claimed resources and shared facts"], ["metrics", "Metrics", "chart-line", "metrics.html", "work, nudges and outcomes over time"], ["digest", "Digest", "scroll-text", "digest.html", "the daily summary"], ["settings", "Settings", "sliders-horizontal", "settings.html", "goals, restarts, Telegram, phone access"], ["guide", "Guide", "book-open", "guide.html", "how it all works"]];
+  const MORE = [["board", "Board", "clipboard", "board.html", "tasks, claimed resources and shared facts"], ["metrics", "Metrics", "chart-line", "metrics.html", "work, nudges and outcomes over time"], ["digest", "Digest", "scroll-text", "digest.html", "the daily summary"], ["settings", "Settings", "sliders-horizontal", "settings.html", "goals, restarts, Telegram, phone access"], ["guide", "Guide", "book-open", "guide.html", "how it all works"]];
   function renderTabbar() {
     const side = $("#sidebar");
     if (!side) return;

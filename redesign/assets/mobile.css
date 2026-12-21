@@ -235,3 +235,11 @@
   .tbl-card .tbl tr.in-grp { border-left: 3px solid var(--border-strong); }
   .tbl tr.in-grp td:first-child { box-shadow: none; }
 }
+
+/* Board kanban on a phone: the columns side by side, swiped through */
+@media (max-width: 720px) {
+  .kanban { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 10px; margin: 0 -14px; padding: 0 14px 6px; }
+  .kcol { flex: 0 0 84%; scroll-snap-align: center; }
+  .kb-tools .kb-dd { width: auto; flex: 1 1 140px; }
+  .kb-row { grid-template-columns: 1fr; }
+}

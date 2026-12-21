@@ -37,6 +37,8 @@ Everyday:
   agent-agent resume <session>         reopen an exited session
   agent-agent board                    shared facts and claimed resources
   agent-agent board set <key> <value> | rm <key> | release <resource>
+  agent-agent tasks                    the task board: to do, in progress, blocked, done
+  agent-agent tasks add <title> | mv <id> <column> | done <id> | give <id> <session> | rm <id>
   agent-agent digest                   what happened in the last 24 hours
   agent-agent notify                   send a test message to Telegram
   agent-agent phone [off]              open the dashboard to your phone: prints the address and a pairing code
@@ -82,7 +84,7 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "digest", "notify":
+	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "tasks", "digest", "notify":
 		err = runCLI(cfg, cmd, args)
 	case "version", "--version", "-v":
 		fmt.Println("agent-agent", version)

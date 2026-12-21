@@ -45,7 +45,7 @@
   const { $, esc, icon, rel, clock, EVENT } = UI;
   let filter = "all", q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
   $("#q").value = q;
-  const GROUPS = { all: null, nudges: ["nudge", "wake", "wake_planned", "wake_failed", "verdict", "check", "stuck"], goals: ["goal_set", "goal_done", "goal_blocked", "goal_stalled", "goal_cancelled", "goal_reopened", "goal_paused", "goal_resumed", "goal_suggested", "progress"], messages: ["message", "delivered", "message_drafted"], board: ["board", "claimed", "released"], lifecycle: ["start", "end", "dead", "restored", "revived", "resumed", "renamed", "stop_failure", "judge_error", "judge_model", "limited", "restore_failed", "digest"], telegram: ["telegram", "telegram_sent", "telegram_received", "telegram_failed"] };
+  const GROUPS = { all: null, nudges: ["nudge", "wake", "wake_planned", "wake_failed", "verdict", "check", "stuck"], goals: ["goal_set", "goal_done", "goal_blocked", "goal_stalled", "goal_cancelled", "goal_reopened", "goal_paused", "goal_resumed", "goal_suggested", "progress"], messages: ["message", "delivered", "message_drafted"], board: ["board", "task", "claimed", "released"], lifecycle: ["start", "end", "dead", "restored", "revived", "resumed", "renamed", "stop_failure", "judge_error", "judge_model", "limited", "restore_failed", "digest"], telegram: ["telegram", "telegram_sent", "telegram_received", "telegram_failed"] };
   const LABEL = { all: "All", nudges: "Nudges & checks", goals: "Goals", messages: "Messages", board: "Board", lifecycle: "Restarts & lifecycle", telegram: "Telegram" };
   const PER = 50;
   let page = 0, sig = "", at = 0, seq = 0, timer = 0;

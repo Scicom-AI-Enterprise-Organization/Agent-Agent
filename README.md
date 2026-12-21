@@ -128,6 +128,7 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 | `send` | message one session by name, or `all` |
 | `inbox`, `whoami`, `rename` | read messages, see own name and goal, take a better name |
 | `goal_set`, `goal_progress`, `goal_done`, `goal_blocked` | manage its own goal |
+| `task_add`, `task_update`, `task_list` | the task board: a card per piece of work, moved through to do, in progress, blocked, done |
 | `board_set`, `board_get`, `board_delete` | facts other sessions may need: an endpoint, a path, a result |
 | `claim`, `release`, `resources` | take a shared resource for a while, give it back, see what is taken |
 
@@ -142,6 +143,8 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 These notes reach a session at its next step. They never wake an idle one; a `send` between them still does. `whoami` lists the folder's other sessions. On the dashboard, sessions sharing a folder are grouped under it.
 
 **The board.** `claim gpu-1023:4 for 90 minutes` succeeds for the first session and fails for the second, which is told who holds it and until when. A claim ends when it is released, when its time runs out, or when its session exits. A session is told what is claimed when it starts. You can post facts and release claims from the **Board** page or with `agent-agent board`.
+
+**The task board.** The Board page opens on a kanban: **To do**, **In progress**, **Blocked**, **Done**. Sessions add a card per piece of work (`task_add`) and move it as they go (`task_update`): a card a session starts becomes its own. A card added for another session (`assign`) is sent to it as a message, and the session that asked is told when it is done. Every session's goal is on the board too, as a dashed card in the column where it stands (working, waiting for you, at a usage limit, done); switch **Session goals** off to see only the tasks. Drag a card to move it, filter by project folder, or use `agent-agent tasks`. Done cards stay for two weeks.
 
 ## On your phone
 
@@ -220,6 +223,8 @@ agent-agent wake <session> [text]     # type into its terminal now
 agent-agent resume <session>          # reopen an exited session
 agent-agent board                     # facts and claimed resources
 agent-agent board set <key> <value> | rm <key> | release <resource>
+agent-agent tasks                     # the task board, by column
+agent-agent tasks add <title> | mv <id> <todo|doing|blocked|done> | done <id> | give <id> <session> | rm <id>
 agent-agent digest                    # the last 24 hours
 agent-agent notify                    # send a test message to Telegram
 agent-agent log [session] [-n N]      # recent events

@@ -521,7 +521,8 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		"tools: sessions, send (to a session name or \"all\"), inbox, goal_set, goal_progress, goal_done, goal_blocked. "+
 		"There is a board shared by all sessions: board_set / board_get for facts another session may need (an endpoint, "+
 		"a path, a result), and claim / release / resources for things only one session should use at a time (a GPU, a "+
-		"port, a staging box). Claim before you use a shared resource.",
+		"port, a staging box). Claim before you use a shared resource. The board also has a task kanban: task_add a card per "+
+		"piece of work, task_update it to doing when you start and done when it is finished, task_list to see where things stand.",
 		fromAA, kind, sess.Name)
 	if locks, _ := s.st.Locks(ctx); len(locks) > 0 {
 		b.WriteString(" Claimed right now: ")

@@ -159,6 +159,21 @@ CREATE TABLE IF NOT EXISTS digests (
 );
 
 CREATE TABLE IF NOT EXISTS kv (key text PRIMARY KEY, value text NOT NULL);
+-- the kanban on the board: pieces of work, which column they are in and who is on them
+CREATE TABLE IF NOT EXISTS tasks (
+  id          bigserial PRIMARY KEY,
+  title       text NOT NULL,
+  note        text NOT NULL DEFAULT '',
+  status      text NOT NULL DEFAULT 'todo',   -- todo | doing | blocked | done
+  session_id  text REFERENCES sessions(id) ON DELETE SET NULL,  -- who is on it
+  folder      text NOT NULL DEFAULT '',
+  by_name     text NOT NULL DEFAULT '',
+  by_session  text REFERENCES sessions(id) ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  done_at     timestamptz
+);
+CREATE INDEX IF NOT EXISTS tasks_session ON tasks(session_id) WHERE status <> 'done';
 -- phones and other devices allowed to open a machine's dashboard; only a hash of the key is kept
 CREATE TABLE IF NOT EXISTS devices (
   id          bigserial PRIMARY KEY,

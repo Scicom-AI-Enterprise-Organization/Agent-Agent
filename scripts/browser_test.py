@@ -204,6 +204,16 @@ try:
     v, log = browse("index.html", GRP, TOG, GRP, TOG, GRP)
     ok("EXCEPTION" not in log and v[:1] == ["1 / 2 / 1 Claude Code \u00b7 1 Codex"], "sessions in the same folder are grouped under it", (v, log))
     ok(v[2:3] == ["0 / 0 / "] and v[4:5] == v[:1], "Group by folder turns it off and on", v)
+
+    print("task board")
+    post("/op", {"op": "task_add", "args": {"title": "label the new speakers", "note": "212 to 214"}})
+    COLS = "(() => [...document.querySelectorAll('#kanban .kcol')].map((c) => c.dataset.col + ':' + [...c.querySelectorAll('.kc[data-task] .kc-t')].map((t) => t.textContent).join(',')).join(' | '))()"
+    MOVE = "(() => { const b = document.querySelector('#kanban [data-mv][data-to=\"doing\"]'); if (!b) return 'no move button'; b.click(); return 'clicked'; })()"
+    ADD = "(() => { document.querySelector('#add-task').click(); const s = document.querySelector('.scrim:not([hidden])'); s.querySelector('#tt').value = 'write it up'; s.querySelector('[data-go]').click(); return 'clicked'; })()"
+    v, log = browse("board.html", COLS, MOVE, COLS, ADD, COLS)
+    ok("EXCEPTION" not in log and v[:1] == ["todo:label the new speakers | doing: | blocked: | done:"], "the card is in To do", (v, log))
+    ok(v[2:3] == ["todo: | doing:label the new speakers | blocked: | done:"] and sql("select status from tasks where title='label the new speakers'") == "doing", "Move to in progress moves it", v)
+    ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
 finally:
     daemon.terminate()
     subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], stderr=subprocess.DEVNULL)

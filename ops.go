@@ -194,6 +194,16 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		return s.boardOp(ctx, req.Op, me, a)
 
+	case "task_add", "task_update", "task_delete", "task_list":
+		var me *Session
+		if req.fromSession() {
+			var err error
+			if me, err = s.caller(ctx, req); err != nil {
+				return "", err
+			}
+		}
+		return s.taskOp(ctx, req.Op, me, a)
+
 	case "notify_test": // prove the path to the phone works
 		cfg := s.c()
 		if cfg.TGToken == "" || cfg.TGChat == "" {
@@ -505,6 +515,12 @@ func (s *Server) describe(ctx context.Context, me *Session) string {
 		fmt.Fprintf(&b, "No active goal (last one %s: %s)\n", g.Status, head(g.Text, 200))
 	} else {
 		b.WriteString("No goal.\n")
+	}
+	if ts := s.st.myTasks(ctx, me.ID); len(ts) > 0 {
+		b.WriteString("Your tasks on the board:\n")
+		for _, t := range ts {
+			fmt.Fprintf(&b, "  %s: %s\n", taskCols[t.Status], taskLine(t))
+		}
 	}
 	fmt.Fprintf(&b, "Unread messages: %d\n", s.st.UnreadCount(ctx, me.ID))
 	for _, o := range s.mates(ctx, me) {

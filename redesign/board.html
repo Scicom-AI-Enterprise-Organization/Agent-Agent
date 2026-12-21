@@ -26,10 +26,18 @@
           <div class="page-title"><h1>Shared board</h1></div>
           <div class="facts" id="facts"></div>
         </div>
-        <div class="actions"><button class="btn primary" id="add"><i data-icon="plus"></i>Post a fact</button></div>
+        <div class="actions"><button class="btn" id="add"><i data-icon="clipboard"></i>Post a fact</button><button class="btn primary" id="add-task"><i data-icon="plus"></i>Add a task</button></div>
       </div>
 
-      <div class="sub-head" style="margin-top:22px"><div><h3>Claimed resources<span class="n" id="ln">0</span></h3><p>Things only one session should use at a time: a GPU, a port, a staging box. A session claims one before using it; a second session that asks is told who has it and until when.</p></div></div>
+      <div class="sub-head" style="margin-top:22px"><div><h3>Tasks<span class="n" id="tn">0</span></h3><p>Who is doing what, across every session. Sessions add a card per piece of work and move it as they go; drag a card to move it yourself. A session's goal shows here too, in the column where it stands.</p></div></div>
+      <div class="toolbar kb-tools">
+        <span id="kb-proj"></span>
+        <label class="kb-sw" title="Show each session's goal as a card"><span class="switch"><input type="checkbox" id="kb-goals" checked><span></span></span>Session goals</label>
+        <label class="search"><i data-icon="search"></i><input class="input" id="kb-q" placeholder="Search tasks"></label>
+      </div>
+      <div class="kanban" id="kanban"></div>
+
+      <div class="sub-head"><div><h3>Claimed resources<span class="n" id="ln">0</span></h3><p>Things only one session should use at a time: a GPU, a port, a staging box. A session claims one before using it; a second session that asks is told who has it and until when.</p></div></div>
       <div class="tbl-card">
         <table class="tbl">
           <thead><tr><th>Resource</th><th>Held by</th><th>What for</th><th>Until</th><th class="acts"></th></tr></thead>
@@ -44,7 +52,7 @@
           <tbody id="facts-rows"></tbody>
         </table>
       </div>
-      <p class="hint" style="margin-top:12px">Sessions use the <code>board_set</code>, <code>board_get</code>, <code>claim</code> and <code>release</code> tools. A claim ends by itself when its time runs out or its session exits.</p>
+      <p class="hint" style="margin-top:12px">Sessions use the <code>task_add</code>, <code>task_update</code> and <code>task_list</code> tools for the tasks, <code>board_set</code> and <code>board_get</code> for facts, and <code>claim</code> and <code>release</code> for resources. A claim ends by itself when its time runs out or its session exits.</p>
     </main>
   </div>
 </div>
@@ -54,7 +62,145 @@
 <script src="assets/shell.js"></script>
 <script>
 (function () {
-  const { $, esc, icon, rel, clock, modal, confirm, run } = UI;
+  const { $, $$, esc, icon, rel, clock, modal, confirm, run, dropdown, home } = UI;
+  // ---- the task kanban ----
+  const COLS = [
+    ["todo", "To do", "circle-dashed", "", "Not started, or on hold"],
+    ["doing", "In progress", "activity", "run", "Someone is on it"],
+    ["blocked", "Blocked", "octagon-alert", "warn", "Waiting on you, a session or a limit"],
+    ["done", "Done", "circle-check", "good", "Finished in the last two weeks"],
+  ];
+  const COL = Object.fromEntries(COLS.map((c) => [c[0], c]));
+  const base = (p) => String(p || "").replace(/\/+$/, "").split("/").pop() || p || "";
+  const hhmm = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  let proj = new URLSearchParams(location.search).get("project") || "", kq = "", showGoals = true, dragging = false, moreDone = false, last = null;
+  try { showGoals = localStorage.getItem("aa-kb-goals") !== "0"; } catch (e) {}
+  $("#kb-goals").checked = showGoals;
+  // where a session's goal stands, as a card in one of the four columns
+  function goalCard(g, s) {
+    if (g.status === "done") return { col: "done", pill: ["good", "Done"], at: g.updated_at };
+    if (g.status === "paused") return { col: "todo", pill: ["", "Paused"], at: g.updated_at };
+    if (g.status === "blocked") return { col: "blocked", pill: ["warn", "Needs you"], at: g.updated_at };
+    if (g.status === "stalled") return { col: "blocked", pill: ["bad", "Stalled"], at: g.updated_at };
+    if (g.status !== "active") return null;
+    if (!s || s.status === "dead" || s.status === "ended") return { col: "blocked", pill: ["bad", "Session not running"], at: g.updated_at };
+    if (s.limited_until) return { col: "blocked", pill: ["violet", "Usage limit till " + hhmm(s.limited_until)], at: g.updated_at };
+    if (s.status === "waiting") return { col: "blocked", pill: ["warn", "Needs permission"], at: g.updated_at };
+    if (s.status === "busy") return { col: "doing", pill: ["run pulse", "Working now"], at: g.updated_at };
+    return { col: "doing", pill: ["", g.recheck_at ? "Waiting on a job" : "Stopped"], at: g.updated_at };
+  }
+  function cards(st) {
+    const sess = Object.fromEntries(st.sessions.map((s) => [s.id, s]));
+    const out = (st.tasks || []).map((t) => ({ kind: "task", t, col: t.status, folder: t.folder, at: t.status === "done" ? t.done_at || t.updated_at : t.updated_at, text: t.title + " " + t.note + " " + t.owner + " " + t.by }));
+    if (showGoals) {
+      const seen = new Set();
+      for (const g of st.goals || []) {
+        const s = sess[g.session_id], mine = s && ((s.goal && s.goal.id === g.id) || (s.last_goal && s.last_goal.id === g.id));
+        if (g.status === "done" ? Date.now() - new Date(g.updated_at) > 14 * 864e5 : !mine) continue;
+        if (seen.has(g.id)) continue; seen.add(g.id);
+        const w = goalCard(g, s); if (!w) continue;
+        out.push({ kind: "goal", g, s, w, col: w.col, folder: s ? s.cwd : "", at: w.at, text: g.text + " " + g.session + " " + (g.note || "") });
+      }
+    }
+    return out;
+  }
+  function taskCard(t) {
+    const note = (t.note || "").split("\n").filter(Boolean).pop() || "";
+    const who = t.owner ? `<a class="tag${t.owner_up ? "" : " gone"}" href="session.html?id=${esc(t.session_id)}" title="${t.owner_up ? "On it" : "Its session is not running"}">${esc(t.owner)}</a>` : '<span class="kc-nobody">nobody yet</span>';
+    const moves = COLS.filter((c) => c[0] !== t.status).map((c) => `<button data-mv="${t.id}" data-to="${c[0]}">${icon(c[2])}Move to ${c[1].toLowerCase()}</button>`).join("");
+    const at = t.status === "done" ? t.done_at || t.updated_at : t.updated_at;
+    return `<article class="kc" draggable="true" data-task="${t.id}" id="t-${t.id}">
+      <div class="kc-top"><span class="kc-id">#${t.id}</span><div class="kc-t" title="${esc(t.title)}">${esc(t.title)}</div>
+        <div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Task actions">${icon("ellipsis")}</button><div class="menu" hidden style="right:0;top:calc(100% + 4px)">${moves}<button data-tedit="${t.id}">${icon("pencil")}Change</button><button class="danger" data-trm="${t.id}">${icon("trash-2")}Remove</button></div></div></div>
+      ${note ? `<div class="kc-note" title="${esc(t.note)}">${esc(note)}</div>` : ""}
+      <div class="kc-meta">${who}${t.folder ? `<span class="kc-f" title="${esc(home(t.folder))}">${icon("folder")}${esc(base(t.folder))}</span>` : ""}<time title="${esc((t.status === "done" ? "done " : "updated ") + clock(at))}">${rel(at)}</time></div>
+    </article>`;
+  }
+  function goalCardHTML(c) {
+    const { g, s, w } = c, lastLine = (g.note || "").split("\n").filter(Boolean).pop() || "";
+    return `<a class="kc goal" href="session.html?id=${esc(g.session_id)}" title="Open the session">
+      <div class="kc-top"><span class="kc-kind">${icon("target")}Goal</span><span class="pill ${w.pill[0]}">${esc(w.pill[1])}</span></div>
+      <div class="kc-t" title="${esc(g.text)}">${esc(g.text)}</div>
+      ${lastLine ? `<div class="kc-note" title="${esc(g.note)}">${esc(lastLine)}</div>` : ""}
+      <div class="kc-meta"><span class="tag${s && s.status !== "dead" && s.status !== "ended" ? "" : " gone"}">${esc(g.session)}</span>${s && s.cwd ? `<span class="kc-f" title="${esc(home(s.cwd))}">${icon("folder")}${esc(base(s.cwd))}</span>` : ""}<time title="${esc(clock(c.at))}">${rel(c.at)}</time></div>
+    </a>`;
+  }
+  function drawKanban(st) {
+    const all = cards(st);
+    // the project menu: every folder a card belongs to
+    const folders = [...new Set(all.map((c) => c.folder).filter(Boolean))].sort((a, b) => base(a).localeCompare(base(b)));
+    if (proj && !folders.includes(proj)) folders.push(proj);
+    const dup = (f) => folders.filter((x) => base(x) === base(f)).length > 1;
+    $("#kb-proj").innerHTML = dropdown({ attrs: 'id="kb-p"', value: proj, label: "Project", cls: "kb-dd", options: [["", "All projects"], ...folders.map((f) => [f, dup(f) ? home(f) : base(f)])] });
+    const shown = all.filter((c) => (!proj || c.folder === proj) && (!kq || c.text.toLowerCase().includes(kq)));
+    $("#tn").textContent = (st.tasks || []).filter((t) => t.status !== "done").length;
+    const by = Object.fromEntries(COLS.map((c) => [c[0], []]));
+    shown.forEach((c) => by[c.col] && by[c.col].push(c));
+    by.todo.sort((a, b) => (a.kind === "task" ? a.t.id : 1e12) - (b.kind === "task" ? b.t.id : 1e12));
+    ["doing", "blocked", "done"].forEach((k) => by[k].sort((a, b) => new Date(b.at) - new Date(a.at)));
+    const any = all.length > 0;
+    $("#kanban").innerHTML = COLS.map(([k, name, ic, tone, say]) => {
+      let list = by[k], more = "";
+      if (k === "done" && !moreDone && list.length > 8) { more = `<button class="btn sm ghost kb-more" id="kb-more">Show ${list.length - 8} more</button>`; list = list.slice(0, 8); }
+      return `<section class="kcol ${tone}" data-col="${k}" aria-label="${name}">
+        <header><span class="kh">${icon(ic)}${name}</span><span class="n">${by[k].length}</span><span class="s">${say}</span></header>
+        <div class="kcards">${list.map((c) => (c.kind === "task" ? taskCard(c.t) : goalCardHTML(c))).join("") || `<div class="kempty">${k === "todo" && !any ? "No tasks yet. Add one, or let the sessions add theirs." : "Nothing here"}</div>`}${more}</div>
+      </section>`;
+    }).join("");
+  }
+  function taskDialog(t, col) {
+    const st = UI.state() || { sessions: [] };
+    const live = st.sessions.filter((s) => s.status !== "dead" && s.status !== "ended").sort((a, b) => a.name.localeCompare(b.name));
+    const folders = [...new Set([...live.map((s) => s.cwd), ...(st.tasks || []).map((x) => x.folder)].filter(Boolean))].sort((a, b) => base(a).localeCompare(base(b)));
+    const owners = [["nobody", "Nobody yet"], ...live.map((x) => [x.name, x.name])];
+    if (t && t.owner && !live.some((x) => x.name === t.owner)) owners.push([t.owner, t.owner + " (not running)"]);
+    const s = modal(`<div class="modal-head"><h2>${t ? `Change task #${t.id}` : "Add a task"}</h2><p>${t ? "Every session can see it with <code>task_list</code>." : "A card on the board. Give it to a session and it is told by message."}</p></div>
+      <div class="modal-body">
+        <div class="field"><label for="tt">Task</label><input class="input" id="tt" value="${esc(t ? t.title : "")}" placeholder="Benchmark the new checkpoint on box 1024" maxlength="200"></div>
+        <div class="field" style="margin-top:12px"><label for="tn2">Note</label><textarea class="input" id="tn2" rows="3" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="What done looks like, where things are">${esc(t ? t.note : "")}</textarea></div>
+        <div class="kb-row" style="margin-top:12px">
+          <div class="field"><label>Column</label>${dropdown({ attrs: 'id="tc"', value: t ? t.status : col || "todo", label: "Column", options: COLS.map((c) => [c[0], c[1]]) })}</div>
+          <div class="field"><label>Who is on it</label>${dropdown({ attrs: 'id="ta"', value: t && t.owner ? t.owner : "nobody", label: "Who is on it", options: owners })}</div>
+        </div>
+        ${t ? "" : `<div class="field" style="margin-top:12px"><label>Project</label>${dropdown({ attrs: 'id="tf"', value: proj || "", label: "Project", options: [["", "The folder of whoever is on it"], ...folders.map((f) => [f, home(f)])] })}</div>`}
+        <label class="kb-tell"><input type="checkbox" id="tl" checked>Tell the session by message when it is given the task</label>
+      </div>
+      <div class="modal-foot">${errRow}<button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon("save")}${t ? "Save" : "Add"}</button></div>`);
+    $("[data-go]", s).addEventListener("click", () => {
+      const a = { title: $("#tt", s).value.trim(), note: $("#tn2", s).value.trim(), status: $("#tc", s).value, assign: $("#ta", s).value, tell: $("#tl", s).checked ? "true" : "false" };
+      if (t) { a.id = String(t.id); if (a.assign === (t.owner || "nobody")) delete a.assign; return run(s, "task_update", a, `Task #${t.id} saved`, "check"); }
+      a.folder = $("#tf", s).value;
+      run(s, "task_add", a, "Task added", "check");
+    });
+    setTimeout(() => $("#tt", s).focus(), 30);
+  }
+  const move = (id, to) => run(null, "task_update", { id: String(id), status: to }, `#${id} moved to ${COL[to][1].toLowerCase()}`, COL[to][2]);
+  $("#add-task").addEventListener("click", () => taskDialog(null));
+  $("#kb-goals").addEventListener("change", (e) => { showGoals = e.target.checked; try { localStorage.setItem("aa-kb-goals", showGoals ? "1" : "0"); } catch (x) {} if (last) drawKanban(last); });
+  $("#kb-q").addEventListener("input", (e) => { kq = e.target.value.trim().toLowerCase(); if (last) drawKanban(last); });
+  $("#kb-proj").addEventListener("change", (e) => { proj = e.target.value; const u = new URL(location.href); proj ? u.searchParams.set("project", proj) : u.searchParams.delete("project"); history.replaceState(null, "", u); if (last) drawKanban(last); });
+  const kb = $("#kanban");
+  kb.addEventListener("click", (e) => {
+    const st = UI.state(); if (!st) return;
+    const mv = e.target.closest("[data-mv]"), ed = e.target.closest("[data-tedit]"), rm = e.target.closest("[data-trm]");
+    if (e.target.closest("#kb-more")) { moreDone = true; return drawKanban(st); }
+    if (mv) return move(mv.dataset.mv, mv.dataset.to);
+    if (ed) return taskDialog((st.tasks || []).find((t) => String(t.id) === ed.dataset.tedit));
+    if (rm) { const t = (st.tasks || []).find((x) => String(x.id) === rm.dataset.trm); return confirm({ title: `Remove task #${rm.dataset.trm}?`, body: esc(t ? t.title : ""), action: "Remove", danger: true, onConfirm: () => run(null, "task_delete", { id: rm.dataset.trm }, "Task removed", "trash-2") }); }
+    const card = e.target.closest(".kc[data-task]");
+    if (card && !e.target.closest("a,button,.menu")) taskDialog((st.tasks || []).find((t) => String(t.id) === card.dataset.task));
+  });
+  // drag a card to another column
+  kb.addEventListener("dragstart", (e) => { const c = e.target.closest(".kc[data-task]"); if (!c) return; dragging = true; c.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.dataset.task); });
+  kb.addEventListener("dragend", () => { dragging = false; $$(".kc.dragging,.kcol.over", kb).forEach((x) => x.classList.remove("dragging", "over")); if (last) drawKanban(last); });
+  kb.addEventListener("dragover", (e) => { const col = e.target.closest(".kcol"); if (!col || !dragging) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; $$(".kcol.over", kb).forEach((x) => x !== col && x.classList.remove("over")); col.classList.add("over"); });
+  kb.addEventListener("dragleave", (e) => { const col = e.target.closest(".kcol"); if (col && !col.contains(e.relatedTarget)) col.classList.remove("over"); });
+  kb.addEventListener("drop", (e) => {
+    const col = e.target.closest(".kcol"); if (!col) return; e.preventDefault();
+    const id = e.dataTransfer.getData("text/plain"), t = ((UI.state() || {}).tasks || []).find((x) => String(x.id) === id);
+    dragging = false; col.classList.remove("over");
+    if (t && t.status !== col.dataset.col) { t.status = col.dataset.col; if (last) drawKanban(last); move(id, col.dataset.col); }
+  });
   const errRow = '<div class="hint" data-err style="color:var(--bad);display:flex;gap:6px;align-items:flex-start;margin-right:auto;text-align:left"></div>';
   function factDialog(f) {
     const s = modal(`<div class="modal-head"><h2>${f ? "Change a fact" : "Post a fact"}</h2><p>Every session can read it. Posting to a key that exists replaces its value.</p></div>
@@ -66,8 +212,11 @@
     $("[data-go]", s).addEventListener("click", () => run(s, "board_set", { key: $("#bk", s).value.trim(), value: $("#bv", s).value.trim() }, "Posted to the board", "check"));
   }
   UI.page((st) => {
-    const L = st.locks || [], F = st.board || [];
-    $("#facts").innerHTML = `<span><b>${L.length}</b> resource${L.length === 1 ? "" : "s"} claimed</span><span><b>${F.length}</b> fact${F.length === 1 ? "" : "s"}</span>`;
+    const L = st.locks || [], F = st.board || [], T = st.tasks || [];
+    last = st;
+    if (!dragging) drawKanban(st);
+    const tc = (k) => T.filter((t) => t.status === k).length;
+    $("#facts").innerHTML = `<span><b>${tc("doing")}</b> in progress</span><span><b>${tc("todo")}</b> to do</span>${tc("blocked") ? `<span><b>${tc("blocked")}</b> blocked</span>` : ""}<span><b>${L.length}</b> resource${L.length === 1 ? "" : "s"} claimed</span><span><b>${F.length}</b> fact${F.length === 1 ? "" : "s"}</span>`;
     $("#ln").textContent = L.length; $("#fn").textContent = F.length;
     $("#locks").innerHTML = L.map((l) => {
       const left = (new Date(l.expires_at) - Date.now()) / 60000;
