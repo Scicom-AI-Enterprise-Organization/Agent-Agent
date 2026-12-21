@@ -866,7 +866,9 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
-  window.UI = { runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  // is the page laid out to fit the window (the same rule as .page.fit in agent.css)?
+  const fits = () => matchMedia("(min-width: 1101px) and (min-height: 700px)").matches && !!document.querySelector(".page.fit");
+  window.UI = { fits, runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

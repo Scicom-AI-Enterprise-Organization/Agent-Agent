@@ -45,11 +45,17 @@ def choose(which, model):
     return "(() => { const o = document.querySelector('input[data-jm=\"%s\"]')?.closest('.dd').querySelector('.dd-menu:not([hidden]) [data-dd=\"%s\"]'); if (!o) return 'no such option showing'; o.click(); return 'clicked'; })()" % (which, model)
 TOAST = "(() => (document.querySelector('.toast') || {}).textContent || 'no toast')()"
 
-def browse(page, *steps):
+def browse(page, *steps, size=None):
     """Run the steps in the page; returns (what each step returned, the rest of the output)."""
-    out = subprocess.run(["node", os.path.join(HERE, "cdp.mjs"), URL + "/" + page] + list(steps), capture_output=True, text=True)
+    env = dict(os.environ, W=str(size[0]), H=str(size[1])) if size else None
+    out = subprocess.run(["node", os.path.join(HERE, "cdp.mjs"), URL + "/" + page] + list(steps), capture_output=True, text=True, env=env)
     vals = [json.loads(l.split(": ", 1)[1]) for l in out.stdout.splitlines() if l.startswith("step ")]
     return vals, out.stdout + out.stderr
+# a page laid out to fit the window: it does not scroll itself, and nothing in it is squeezed to nothing
+FITS = "(() => document.documentElement.scrollHeight <= innerHeight && [...document.querySelectorAll('.pane')].every((p) => p.clientHeight > 80) ? 'fits' : 'page ' + document.documentElement.scrollHeight + ' of ' + innerHeight + ', panes ' + [...document.querySelectorAll('.pane')].map((p) => p.clientHeight))()"
+def fits(page):
+    got = [browse(page, FITS, size=x) for x in ((1440, 900), (1280, 720))]
+    ok(all(v == ["fits"] and "EXCEPTION" not in log for v, log in got), "it fits the window, also on a small laptop", got)
 def events():
     return sql("select coalesce(string_agg(kind, ',' order by id), '') from events where kind like 'goal_%' and kind <> 'goal_set'")
 def fresh_goal():
@@ -145,6 +151,14 @@ try:
     ok(v[2].startswith("5 / 0,0,0,1,0 / ") and "/ Paused /" in v[2] and events() == "goal_paused,goal_resumed", "Pause and Resume on the card work, and the tiles follow", (v, events()))
     ok(v[5:6] == ["0 cards, 0 finished, 0 of 1 goals · only finished Show all"], "a tile filters the page", v)
 
+    v, log = browse("goals.html", "[...document.querySelectorAll('#shares .shr')].map((x) => x.querySelector('.shr-v').textContent).join(',')")
+    ok("EXCEPTION" not in log and len(v) == 1 and v[0] in ("75% of 2 h", "76% of 1 h 59 min", "75% of 1 h 59 min"), "the share of its time the goal was worked on is drawn", (v, log))
+    sql("insert into goals (id, session_id, text, status, max_nudges, created_at, updated_at) select -i, '%s', 'finished ' || i, 'done', 25, now() - interval '2 days', now() - (i || ' hours')::interval from generate_series(1, 20) i" % SID)
+    FIGS = "(() => [document.querySelectorAll('#fin svg.chart').length, document.querySelectorAll('#done .gdone').length].join(' / '))()"
+    v, log = browse("goals.html", FIGS, "(() => { document.querySelectorAll('#done .gdone')[2].click(); return 'clicked'; })()", "document.querySelectorAll('#open .goalc').length + ' ' + document.querySelector('#open .gtxt').textContent")
+    ok("EXCEPTION" not in log and v == ["1 / 20", "clicked", "1 finished 3"], "goals finished a day are drawn, and a finished goal opens for reading", (v, log))
+    fits("goals.html")
+
     print("messages page")
     MSG = "(() => [document.querySelectorAll('#tiles .stat').length, (document.querySelector('#tiles .stat .v') || {}).textContent, document.querySelectorAll('#perday svg.chart').length, [...document.querySelectorAll('#pairs .sk-node')].map((x) => x.textContent).join(','), (document.querySelector('#feed .msg .hd') || {}).textContent.includes('read after')].join(' / '))()"
     sql("update messages set delivered_at = created_at + interval '5 seconds'")
@@ -161,6 +175,10 @@ try:
     ok(v[3:4] == ["31 of 31 messages / 26\u201331 of 31Page 2 of 2NewerOlder / 6"], "Older shows the rest", v)
     ok(v[6:8] == ["?from=you", "1 of 31 messages / no pager / 1"], "picking a sender in who-writes-to-whom shows only theirs, and says so in the address", v)
     v, log = browse("messages.html?from=%s&to=%s" % (name, name), PAGE)
+    READ = "(() => { document.querySelector('#feed .bd').click(); return [...document.querySelectorAll('#reads .hb-track b')].map((x) => x.textContent).join(',') + ' / ' + document.querySelectorAll('#feed .msg.open').length; })()"
+    r, rlog = browse("messages.html", READ)
+    ok("EXCEPTION" not in rlog and len(r) == 1 and r[0].endswith(" / 1") and sum(map(int, r[0].split(" / ")[0].split(","))) == 31, "how long until they are read counts every message, and a click opens one", (r, rlog))
+    fits("messages.html")
     ok(v[:1] == ["30 of 31 messages / 1\u201325 of 30Page 1 of 2NewerOlder / 25"], "a from and to in the address filter the list", (v, log))
 
     print("claude accounts")
@@ -224,8 +242,13 @@ try:
 
     print("resources page")
     post("/op", {"op": "claim", "session": SID, "args": {"resource": "gpu-1024:0-3", "note": "pseudo-labels"}})
-    ROWS = "(() => [...document.querySelectorAll('#locks tr:not(.grp) .t')].map((t) => t.textContent).join(',') + ' / ' + document.querySelectorAll('#sidebar .nav-item[href=\"resources.html\"]').length)()"
+    ROWS = "(() => [...document.querySelectorAll('#locks .clm .t')].map((t) => t.textContent).join(',') + ' / ' + document.querySelectorAll('#sidebar .nav-item[href=\"resources.html\"]').length)()"
     REL = "(() => { const b = document.querySelector('#locks [data-release]'); if (!b) return 'no release button'; b.click(); return 'clicked'; })()"
+    FIGS = "(() => [document.querySelectorAll('#held .ck-g.live').length, document.querySelectorAll('#map .gc.free').length, document.querySelector('#map .gm-f').textContent, document.querySelectorAll('#hours .hb').length].join(' / '))()"
+    PICK = "(() => { document.querySelector('#map [data-who]').click(); return document.querySelector('#unpick').textContent; })()"
+    v, log = browse("resources.html", FIGS, PICK, "document.querySelector('#unpick').textContent")
+    ok("EXCEPTION" not in log and v[:1] == ["1 / 4 / 4 free / 1"] and v[2:3] == ["Only %s" % sql("select name from sessions where id='%s'" % SID)], "the claim is drawn over time, on the map of free GPUs and in GPU-hours, and can be picked", (v, log))
+    fits("resources.html")
     v, log = browse("resources.html", ROWS, REL, CONFIRM, ROWS)
     ok("EXCEPTION" not in log and v[:1] == ["gpu-1024:0-3 / 1"], "the claim is on the Resources page, which the sidebar links to", (v, log))
     ok(v[3:4] == [" / 1"] and sql("select count(*) from locks") == "0", "Release lets it go", (v, sql("select resource from locks")))

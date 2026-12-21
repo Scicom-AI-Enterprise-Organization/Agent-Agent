@@ -156,6 +156,10 @@ type msgPair struct {
 	Unread int    `json:"unread"`
 }
 
+// readSteps are the upper ends, in seconds, of the "read after" bars: under 10 s, under a minute,
+// under 10 minutes, under an hour, and longer.
+var readSteps = []float64{10, 60, 600, 3600}
+
 // GET /api/msgstats?days=14 : messages a day, who writes to whom, and how fast they are read.
 func (s *Server) handleMsgStats(w http.ResponseWriter, r *http.Request) {
 	ctx, db := r.Context(), s.st.db
@@ -177,6 +181,7 @@ func (s *Server) handleMsgStats(w http.ResponseWriter, r *http.Request) {
 	}
 	byDay, pairs := map[string]*msgDay{}, map[[2]string]*msgPair{}
 	var waits []float64
+	reads := make([]int, len(readSteps)+1) // how long messages waited to be read, by readSteps
 	total, unread, you := 0, 0, 0
 	for rows.Next() {
 		var at time.Time
@@ -214,6 +219,11 @@ func (s *Server) handleMsgStats(w http.ResponseWriter, r *http.Request) {
 			unread++
 		} else if wait >= 0 {
 			waits = append(waits, wait)
+			i := 0
+			for i < len(readSteps) && wait >= readSteps[i] {
+				i++
+			}
+			reads[i]++
 		}
 	}
 	rows.Close()
@@ -245,7 +255,7 @@ func (s *Server) handleMsgStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, map[string]any{"days": days, "since": since, "until": now, "by_day": series, "pairs": list,
+	writeJSON(w, map[string]any{"days": days, "since": since, "until": now, "by_day": series, "pairs": list, "reads": reads,
 		"totals": map[string]any{"messages": total, "unread": unread, "from_you": you, "between": total - you, "median_read_sec": median}})
 }
 

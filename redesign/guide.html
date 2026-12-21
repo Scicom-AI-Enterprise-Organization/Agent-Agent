@@ -58,7 +58,7 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
           </ul>
           <p>A working session reads a message after its next tool call. An idle one is woken up. You can send one too: the <b>Message</b> button up top, or from Telegram.</p>
           <p><b>Same folder.</b> A Claude Code and a Codex session on one repo share its files, so each is told who else works there, hears when the other sets or finishes a goal, and is warned when it changes a file the other changed in the last 30 minutes. These notes arrive at the next step and never wake an idle session. The Sessions page groups them under their folder.</p>
-          <p>On the Messages page, pick a band or a name in <b>Who writes to whom</b> to see only those messages; the list has From and To pickers too, and comes 25 to a page.</p>
+          <p>On the Messages page, pick a band or a name in <b>Who writes to whom</b> to see only those messages; the list beside it has From and To pickers too, and comes 25 to a page. Click a message to read all of it.</p>
           <p>In the Send dialog, <b>Write it with Claude</b> turns a few words into a full message: it reads where that session left off, so "use the other box" names the box. It only fills the text field. Nothing is sent until you press Send. While the dialog is open the address ends in <code>?send=&lt;session&gt;</code> (or <code>send=all</code>), so you can bookmark or share it, and Back closes it.</p>
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="hash"></i>Names and numbers</h2></div></div><div class="card-body guide">
@@ -81,7 +81,7 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
             <li>A refused session can wait in line with <code>queue=true</code>. The holder is asked to let go, and the first in line gets it as soon as it is released, runs out or its session exits.</li>
             <li>A session that starts a GPU job or a YouTube download without a claim is reminded, and told who holds what there.</li>
           </ul>
-          <p>The Resources page shows what is in use by box, who waits, and recent use. You can release a claim or take a session out of a line.</p>
+          <p>The Resources page draws who held each GPU over time, which are free right now, and GPU-hours by session. Pick a session to follow it. You can release a claim or take a session out of a line.</p>
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="send"></i>On your phone</h2></div></div><div class="card-body guide">
           <p>Connect a Telegram bot in Settings and the supervisor tells you when a session needs you, a goal stalls or finishes, or a permission prompt has been waiting. Reply to the message and your reply goes to that session, which wakes up and carries on.</p>

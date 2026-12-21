@@ -20,39 +20,43 @@
   <aside id="sidebar" data-active="resources"></aside>
   <div class="main">
     <header id="topbar" data-crumbs='[{"label":"Supervise"},{"label":"Resources"}]'></header>
-    <main class="page">
+    <main class="page fit">
       <div class="page-head">
         <div>
           <div class="page-title"><h1>Resources</h1></div>
           <div class="facts" id="facts"></div>
         </div>
-      </div>
-
-      <div class="toolbar" style="margin-top:18px">
-        <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search a GPU, a node, a session"></label>
-        <span class="totals" id="totals"></span>
-      </div>
-      <div class="tbl-card">
-        <table class="tbl restbl">
-          <thead><tr><th>Resource</th><th>Used by</th><th>What for</th><th>Until</th><th>Waiting</th><th class="acts"></th></tr></thead>
-          <tbody id="locks"></tbody>
-        </table>
-      </div>
-
-      <div id="wait-wrap" hidden>
-        <div class="sub-head"><div><h3>Waiting in line<span class="n" id="wn">0</span></h3><p>Sessions that asked for something another one holds. The holder has been asked; it passes to the first in line when it is released or its time runs out.</p></div></div>
-        <div class="tbl-card">
-          <table class="tbl restbl">
-            <thead><tr><th>Resource</th><th>Session</th><th>Needs it for</th><th>Why</th><th>Waiting since</th><th class="acts"></th></tr></thead>
-            <tbody id="waits"></tbody>
-          </table>
+        <div class="actions">
+          <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search a GPU, a node, a session"></label>
+          <button class="btn" id="how"><i data-icon="circle-help"></i>How claims work</button>
         </div>
       </div>
 
-      <div class="sub-head"><div><h3>Recent use</h3><p>Who took and let go of what, newest first.</p></div><a class="btn sm ghost" href="activity.html?f=board">All of it in Activity<i data-icon="arrow-right"></i></a></div>
-      <div class="card"><div class="card-body" style="padding:6px 16px"><div class="rhist" id="hist"></div></div></div>
+      <div class="stats slim" id="tiles"></div>
 
-      <p class="hint" style="margin-top:12px">Every session claims what it uses with <code>claim</code>: GPUs as <code>gpu-&lt;box&gt;:&lt;ids&gt;</code> (<code>gpu-1024:4-6</code>; claims on one box clash when their ids overlap), a whole node as <code>node-3</code>, ports, staging boxes, and outside services with limits such as <code>youtube</code>. A shared claim lets others use it too. A session that finds something taken can wait in line with <code>queue=true</code>. A session that runs a GPU job or a YouTube download without a claim is reminded. A claim ends when it is released, when its time runs out, or when its session exits.</p>
+      <div class="fitgrid r-main">
+        <div class="card">
+          <div class="card-head">
+            <div><h2><i data-icon="cpu"></i>Who held what</h2><p>Unused GPUs are left out. Pick a block to follow its session.</p></div>
+            <div class="row"><button class="btn sm ghost" id="unpick" hidden></button><div class="seg" id="range" role="group" aria-label="Time range"><button data-r="24h" aria-pressed="true">24 hours</button><button data-r="7d" aria-pressed="false">7 days</button></div></div>
+          </div>
+          <div class="card-body pane" id="held-pane"><div id="held"></div></div>
+        </div>
+        <div class="fitcol">
+          <div class="card">
+            <div class="card-head"><h2><i data-icon="layout-grid"></i>GPUs right now</h2><div class="legend"><span><i class="ck live"></i>Claimed</span><span><i class="ck free"></i>Free</span></div></div>
+            <div class="card-body"><div class="gmap" id="map"></div></div>
+          </div>
+          <div class="card grow">
+            <div class="tabs in-card" id="tabs" role="tablist"></div>
+            <div class="pane" id="locks" role="tabpanel"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2><i data-icon="chart-column"></i>GPU-hours by session</h2><span class="hint" id="gh-sub"></span></div>
+            <div class="card-body"><div id="hours"></div></div>
+          </div>
+        </div>
+      </div>
     </main>
   </div>
 </div>
@@ -60,58 +64,163 @@
 <script src="assets/icons.js"></script>
 <script src="assets/data.js"></script>
 <script src="assets/shell.js"></script>
+<script src="assets/charts.js"></script>
 <script>
 (function () {
-  const { $, esc, icon, rel, clock, confirm, run, EVENT } = UI;
+  const { $, $$, esc, icon, rel, clock, confirm, run, EVENT } = UI;
   let q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
+  let range = "24h", who = "", tab = "claims", VIEW = null, viewAt = 0, viewSig = "", drawn = "";
   $("#q").value = q;
-  const box = (r) => { const i = r.lastIndexOf(":"); return (i < 0 ? r : r.slice(0, i)).toLowerCase(); };
+  const GPUS = 8; // shown per box, unless a claim names a higher one
   // the same rule as the supervisor's: one box, and the whole box or overlapping ids
   const parts = (r) => { r = r.toLowerCase().trim(); const i = r.lastIndexOf(":"); if (i < 0) return [r, "", null]; const p = r.slice(i + 1), ids = new Set();
-    for (const f of p.split(",")) { const m = f.trim().match(/^(\d+)(?:-(\d+))?$/); if (!m) return [r.slice(0, i), p, null]; for (let n = +m[1]; n <= +(m[2] || m[1]); n++) ids.add(n); } return [r.slice(0, i), p, ids]; };
+    for (const f of p.split(",")) { const m = f.trim().match(/^(\d+)(?:-(\d+))?$/); if (!m) return [r.slice(0, i), p, null]; for (let n = +m[1]; n <= Math.min(+(m[2] || m[1]), +m[1] + 4096); n++) ids.add(n); } return [r.slice(0, i), p, ids]; };
   const clash = (a, b) => { const [ba, pa, ia] = parts(a), [bb, pb, ib] = parts(b); if (ba !== bb) return false; if (!pa || !pb || pa === pb) return true; return !!ia && !!ib && [...ia].some((n) => ib.has(n)); };
   const mins = (m) => (m < 60 ? m + " min" : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : m / 60 + " h");
+  const seen = (l) => !q || (l.resource + " " + l.holder + " " + (l.note || "")).toLowerCase().includes(q);
+  const byName = (a, b) => a.localeCompare(b, "en", { numeric: true });
+
+  // A box is a GPU box once some claim named GPUs on it by number (a port, box:8091, is not one).
+  function boxes(uses) {
+    const size = {};
+    uses.forEach((u) => { const [b, , ids] = parts(u.resource); if (ids && ids.size && Math.max(...ids) < 16) size[b] = Math.max(size[b] || GPUS, Math.max(...ids) + 1); });
+    return size;
+  }
+  // Where a claim is drawn: GPUs on a box, or a row of its own.
+  function spot(u, size) {
+    const [b, p, ids] = parts(u.resource);
+    if (size[b] && (ids || !p)) return { name: b, size: size[b], ids: ids ? [...ids] : [...Array(size[b]).keys()] };
+    return { name: u.resource.toLowerCase(), size: 1, ids: null };
+  }
+
+  // Right now: a line per box, a cell per GPU, neighbours held by one session joined up.
+  function drawMap(L, W, size) {
+    let free = 0, total = 0;
+    const names = Object.keys(size).sort(byName);
+    $("#map").innerHTML = names.map((b) => {
+      const n = size[b], held = {}, blocks = [];
+      L.forEach((l) => { const s = spot(l, size); if (s.name === b && s.ids) s.ids.forEach((i) => { (held[i] = held[i] || []).push(l); }); });
+      for (let i = 0; i < n; i++) {
+        const h = held[i] || [], key = [...new Set(h.map((l) => l.holder))].join(", "), last = blocks[blocks.length - 1];
+        const wait = W.filter((w) => clash(w.resource, b + ":" + i)).map((w) => w.who).join(", ");
+        if (key && last && last.key === key && last.wait === wait) last.to = i;
+        else blocks.push({ from: i, to: i, key, wait, lock: h[0] });
+      }
+      const open = blocks.filter((x) => !x.key).length;
+      free += open; total += n;
+      const cells = blocks.map((x) => {
+        if (!x.key) return `<span class="gc free" title="GPU ${x.from}: nobody claims it">${x.from}</span>`;
+        const l = x.lock, tip = `${x.from === x.to ? "GPU " + x.from : `GPUs ${x.from} to ${x.to}`}: ${x.key}, until ${clock(l.expires_at)}${l.note ? "\n" + l.note : ""}${x.wait ? "\nWaiting for it: " + x.wait : ""}`;
+        return `<button class="gc${who && !x.key.split(", ").includes(who) ? " off" : ""}" style="grid-column:span ${x.to - x.from + 1}" data-who="${esc(l.holder)}" title="${esc(tip)}">${x.wait ? icon("hourglass", "sm") : ""}<span>${x.to > x.from ? esc(x.key) : x.from}</span></button>`;
+      }).join("");
+      return `<div class="gm"><span class="mono gm-b" title="${esc(b)}">${esc(b)}</span><span class="gm-c" style="grid-template-columns:repeat(${n},minmax(0,1fr))">${cells}</span><span class="gm-f">${open ? `<b>${open}</b> free` : "full"}</span></div>`;
+    }).join("") || '<div class="muted" style="padding:6px 0">No GPU was claimed in the last 7 days.</div>';
+    return { free, total, boxes: names.length };
+  }
+
+  // Over time: who held what, and how many GPU-hours that made for each session.
+  function drawTime(L, every, size) {
+    const until = Date.now(), days = range === "7d" ? 7 : 1, since = until - days * 864e5, pane = $("#held-pane");
+    const sig = JSON.stringify([viewSig, range, who, q, Math.floor(until / 6e4), $("#held").clientWidth, pane.clientHeight, L.map((l) => [l.resource, l.holder, l.expires_at])]);
+    if (sig === drawn) return;
+    drawn = sig;
+    const inWin = every.filter((u) => +new Date(u.to) > since && seen(u)), groups = {};
+    const near = (a, b) => Math.abs(new Date(a) - new Date(b)) < 3 * 6e4;
+    inWin.forEach((u) => {
+      const s = spot(u, size), g = groups[s.name] = groups[s.name] || { name: s.name, size: s.size, uses: [] };
+      // one session's claims on several GPUs of a box, taken and let go together, are one block
+      const twin = s.ids && g.uses.find((x) => x.holder === u.holder && !!x.open === !!u.open && near(x.from, u.from) && near(x.to, u.to));
+      if (!twin) return void g.uses.push(Object.assign({}, u, { ids: s.ids }));
+      s.ids.forEach((i) => { if (!twin.ids.includes(i)) twin.ids.push(i); });
+      if (!twin.resource.split(", ").includes(u.resource)) twin.resource += ", " + u.resource;
+    });
+    const list = Object.values(groups).sort((a, b) => (b.size > 1) - (a.size > 1) || byName(a.name, b.name));
+    Charts.claims($("#held"), {
+      label: "Who held each GPU and service over time", groups: list, since, until, ahead: days === 1 ? 8 * 36e5 : 864e5,
+      height: UI.fits() ? pane.clientHeight - 66 : 0, picked: who, onPick: pick,
+      emptyText: !VIEW ? "Loading…" : q ? "Nothing matches the search." : "Nothing was claimed in this window.",
+    });
+
+    const hours = {}, MAX = UI.fits() && innerHeight < 840 ? 3 : 5;
+    inWin.forEach((u) => { const s = spot(u, size), h = (Math.min(+new Date(u.to), until) - Math.max(+new Date(u.from), since)) / 36e5; if (s.ids && h > 0) hours[u.holder] = (hours[u.holder] || 0) + h * s.ids.length; });
+    const top = Object.entries(hours).sort((a, b) => b[1] - a[1]), sum = top.reduce((a, x) => a + x[1], 0);
+    const shown = top.slice(0, top.length > MAX ? MAX - 1 : MAX), hidden = top.slice(shown.length).find((x) => x[0] === who);
+    if (hidden) shown[shown.length - 1] = hidden; // the picked session is always among the bars
+    const kept = new Set(shown.map((x) => x[0])), others = top.filter((x) => !kept.has(x[0]));
+    $("#gh-sub").textContent = sum ? `${Math.round(sum).toLocaleString("en-US")} claimed in ${range === "7d" ? "7 days" : "24 hours"}` : "";
+    const bars = shown.map(([name, value]) => ({ name, value }));
+    if (others.length) bars.push({ name: `${others.length} others`, value: others.reduce((a, x) => a + x[1], 0), color: "var(--s-off)", note: others.map((x) => x[0]).join(", ") });
+    Charts.hbars($("#hours"), {
+      keep: true, color: "var(--s-work)", picked: who, onPick: (n) => { if (!n || kept.has(n)) pick(n); }, rows: bars,
+      fmtV: (v) => (v >= 10 ? Math.round(v).toLocaleString("en-US") : v.toFixed(1)) + " h", emptyText: "No GPU was claimed in this window.",
+    });
+  }
+
+  const claimsList = (L, W) => L.filter(seen).filter((l) => !who || l.holder === who).sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at)).map((l) => {
+    const left = (new Date(l.expires_at) - Date.now()) / 60000, ws = W.filter((w) => clash(w.resource, l.resource));
+    return `<div class="clm"><div class="c1"><span class="t mono">${esc(l.resource)}</span>${l.shared ? '<span class="chip" title="Others may use it at the same time">shared</span>' : ""}<span class="sp"></span><span class="u${left < 10 ? " soon" : ""}" title="Since ${esc(clock(l.claimed_at))}, until ${esc(clock(l.expires_at))}">frees up ${rel(l.expires_at)}</span><button class="btn sm ghost" data-release="${esc(l.resource)}" data-holder="${esc(l.holder)}" data-sid="${esc(l.session_id)}">Release</button></div>
+      <div class="c2"><a class="tag" href="session.html?id=${l.session_id}">${esc(l.holder)}</a>${ws.map((w) => `<span class="tag wait" title="${esc(w.who)} is waiting for ${esc(w.resource)}${w.note ? ": " + esc(w.note) : ""}">${icon("hourglass", "sm")}${esc(w.who)}</span>`).join("")}${l.note ? `<span class="c3" title="${esc(l.note)}">${esc(l.note)}</span>` : ""}</div></div>`;
+  }).join("") || `<div class="card-empty">${L.length ? "Nothing matches." : "Nothing is in use. When a session claims a GPU, a node, a port or a service, it shows here."}</div>`;
+
+  const waitsList = (W) => W.filter((w) => seen({ resource: w.resource, holder: w.who, note: w.note })).map((w) => `<div class="clm"><div class="c1"><span class="t mono">${esc(w.resource)}</span>${w.shared ? '<span class="chip">shared</span>' : ""}<span class="sp"></span><span class="u" title="${esc(clock(w.created_at))}">asked ${rel(w.created_at)}</span><button class="btn sm ghost" data-unwait="${w.id}" data-who="${esc(w.who)}" data-res="${esc(w.resource)}">Take out</button></div>
+      <div class="c2"><a class="tag" href="session.html?id=${w.session_id}">${esc(w.who)}</a><span class="muted">needs it for ${mins(w.minutes)}</span>${w.note ? `<span class="c3" title="${esc(w.note)}">${esc(w.note)}</span>` : ""}</div></div>`).join("") || '<div class="card-empty">Nobody is waiting. A session that finds something taken can wait in line: the holder is asked, and it passes over when they let go.</div>';
+
+  const historyList = (st) => (st.events || []).filter((e) => ["claimed", "released", "claim_wait"].includes(e.kind) && seen({ resource: e.detail, holder: e.session || "" }) && (!who || e.session === who)).slice(0, 40).map((e) => {
+    const [ic, tone] = EVENT[e.kind] || ["lock", ""], did = { claimed: "took", released: "let go of", claim_wait: "is waiting for" }[e.kind];
+    return `<div class="rh"><span class="ic ${tone}">${icon(ic, "sm")}</span><span class="d">${e.session ? `<a href="session.html?id=${e.session_id}">${esc(e.session)}</a>` : ""} ${did} <span class="mono">${esc(e.detail)}</span></span><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`;
+  }).join("") + '<div class="card-empty"><a class="link" href="activity.html?f=board">All of it in Activity</a></div>';
+
+  function pick(name) { who = name; document.dispatchEvent(new CustomEvent("aa-changed")); }
+  async function loadView() {
+    viewAt = Date.now();
+    try { VIEW = await AA.resview(); } catch (e) { if (!VIEW) VIEW = { uses: [] }; }
+    viewSig = JSON.stringify(VIEW.uses.map((u) => [u.resource, u.session_id, u.from, u.open ? "" : u.to]));
+    document.dispatchEvent(new CustomEvent("aa-changed"));
+  }
+
   UI.page((st) => {
-    const L = st.locks || [], W = st.waiting || [];
-    const who = new Set(L.map((l) => l.session_id));
-    $("#facts").innerHTML = `<span><b>${L.length}</b> in use</span><span>by <b>${who.size}</b> session${who.size === 1 ? "" : "s"}</span>${W.length ? `<span><b>${W.length}</b> waiting</span>` : ""}`;
-    const match = (l) => !q || (l.resource + " " + l.holder + " " + l.note).toLowerCase().includes(q);
-    const shown = L.filter(match);
-    $("#totals").innerHTML = q ? `<b>${shown.length}</b> of ${L.length}` : "";
-    // one group per box (gpu-1024, node-3, youtube), the busiest first
-    const groups = {};
-    shown.forEach((l) => (groups[box(l.resource)] = groups[box(l.resource)] || []).push(l));
-    const order = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length || a.localeCompare(b));
-    const waitFor = (l) => W.filter((w) => clash(w.resource, l.resource));
-    const row = (l, cls) => {
-      const left = (new Date(l.expires_at) - Date.now()) / 60000, ws = waitFor(l);
-      return `<tr class="${cls}"><td><span class="t mono">${esc(l.resource)}</span>${l.shared ? '<span class="chip" title="Others may use it at the same time" style="margin-left:6px">shared</span>' : ""}</td>
-        <td><a class="tag" href="session.html?id=${l.session_id}">${esc(l.holder)}</a></td>
-        <td style="overflow-wrap:anywhere">${esc(l.note) || '<span class="muted">—</span>'}</td>
-        <td><span title="${esc(clock(l.expires_at))}">${rel(l.expires_at)}</span>${left < 10 ? '<span class="s" style="color:var(--warn)">about to free up</span>' : `<span class="s">since ${rel(l.claimed_at)}</span>`}</td>
-        <td>${ws.length ? ws.map((w) => `<span class="tag" title="${esc(w.resource)}: ${esc(w.note)}">${icon("hourglass", "sm")}${esc(w.who)}</span>`).join(" ") : '<span class="muted">—</span>'}</td>
-        <td class="acts"><button class="btn sm" data-release="${esc(l.resource)}" data-holder="${esc(l.holder)}" data-sid="${esc(l.session_id)}">Release</button></td></tr>`;
-    };
-    const head = (b) => { const g = groups[b], hs = [...new Set(g.map((l) => l.holder))]; return `<tr class="grp"><td colspan="6"><div class="grp-h">${icon(/^(gpu|node)/.test(b) ? "cpu" : /you ?tube|yt/.test(b) ? "download" : "server")}<span class="mono grp-p">${esc(b)}</span><span class="grp-n">${g.length} claim${g.length === 1 ? "" : "s"} · ${hs.map(esc).join(", ")}</span></div></td></tr>`; };
-    $("#locks").innerHTML = order.map((b) => (groups[b].length === 1 && groups[b][0].resource.toLowerCase() === b ? row(groups[b][0], "") : head(b) + groups[b].map((l, i) => row(l, i === groups[b].length - 1 ? "in-grp last" : "in-grp")).join(""))).join("")
-      || `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("cpu")}</div><h3>${L.length ? "Nothing matches" : "Nothing is in use"}</h3><p>${L.length ? "Clear the search." : "When a session claims a GPU, a node, a port or a service, it shows here with who has it and until when."}</p></div></td></tr>`;
-    $("#wait-wrap").hidden = !W.length;
-    $("#wn").textContent = W.length;
-    $("#waits").innerHTML = W.map((w) => `<tr><td><span class="t mono">${esc(w.resource)}</span>${w.shared ? '<span class="chip" style="margin-left:6px">shared</span>' : ""}</td>
-      <td><a class="tag" href="session.html?id=${w.session_id}">${esc(w.who)}</a></td><td>${mins(w.minutes)}</td>
-      <td style="overflow-wrap:anywhere">${esc(w.note) || '<span class="muted">—</span>'}</td>
-      <td><span title="${esc(clock(w.created_at))}">${rel(w.created_at)}</span></td>
-      <td class="acts"><button class="btn sm ghost" data-unwait="${w.id}" data-who="${esc(w.who)}" data-res="${esc(w.resource)}">Take out</button></td></tr>`).join("");
-    const ev = (st.events || []).filter((e) => ["claimed", "released", "claim_wait"].includes(e.kind)).slice(0, 30);
-    $("#hist").innerHTML = ev.map((e) => { const [ic, tone] = EVENT[e.kind] || ["lock", ""]; return `<div class="rh"><span class="ic ${tone}">${icon(ic, "sm")}</span><span class="w">${e.session ? `<a class="tag" href="session.html?id=${e.session_id}">${esc(e.session)}</a>` : ""}</span><span class="d">${{ claimed: "took", released: "let go of", claim_wait: "is waiting for" }[e.kind]} <span class="mono">${esc(e.detail)}</span></span><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`; }).join("")
-      || '<div class="muted" style="padding:12px 0">Nothing yet.</div>';
+    const L = st.locks || [], W = st.waiting || [], past = VIEW ? VIEW.uses : [];
+    if (Date.now() - viewAt > 60000) loadView();
+    // what is held now comes from the state, which is fresher than the history; since when, from the history
+    const every = past.filter((u) => !u.open).concat(L.map((l) => Object.assign({}, l, { open: true, to: l.expires_at, from: (past.find((u) => u.open && u.session_id === l.session_id && u.resource === l.resource) || {}).from || l.claimed_at })));
+    const size = boxes(every), holders = new Set(L.map((l) => l.session_id)), next = L.slice().sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at))[0];
+    if (who && VIEW && !every.some((u) => u.holder === who)) who = "";
+    const g = drawMap(L, W, size);
+    $("#facts").innerHTML = `<span><b>${L.length}</b> in use</span><span>by <b>${holders.size}</b> session${holders.size === 1 ? "" : "s"}</span>`;
+    const T = [
+      ["GPUs claimed", "cpu", g.total ? `${g.total - g.free} <small>of ${g.total}</small>` : "0", g.total ? `on ${g.boxes} box${g.boxes === 1 ? "" : "es"} used this week` : "none this week"],
+      ["GPUs free", "circle-check", g.free, g.free ? "nobody claims them right now" : g.total ? "everything is claimed" : "none seen this week"],
+      ["Waiting in line", "hourglass", W.length, W.length ? esc([...new Set(W.map((w) => w.who))].join(", ")) : "nobody is waiting"],
+      ["Next to free up", "clock", next ? `<span title="${esc(next.resource)}">${esc(next.resource)}</span>` : "—", next ? `${rel(next.expires_at)}, held by ${esc(next.holder)}` : "nothing is claimed"],
+    ];
+    $("#tiles").innerHTML = T.map(([k, ic, v, s]) => `<div class="stat"><div class="k">${icon(ic, "sm")}${k}</div><div class="v${k === "Next to free up" && next ? " names" : ""}">${v}</div><div class="s" title="${s}">${s}</div></div>`).join("");
+    $("#unpick").hidden = !who;
+    $("#unpick").innerHTML = who ? `${icon("x", "sm")}Only ${esc(who)}` : "";
+    $("#tabs").innerHTML = [["claims", "In use", L.length], ["waits", "Waiting", W.length], ["history", "Recent", null]].map(([k, name, n]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${tab === k}">${name}${n == null ? "" : `<span class="n">${n}</span>`}</button>`).join("");
+    const top = $("#locks").scrollTop;
+    $("#locks").innerHTML = tab === "claims" ? claimsList(L, W) : tab === "waits" ? waitsList(W) : historyList(st);
+    $("#locks").scrollTop = top;
+    drawTime(L, every, size); // last: it measures the room the rest left
   });
+
   $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#range").addEventListener("click", (e) => { const b = e.target.closest("[data-r]"); if (!b) return; range = b.dataset.r; $$("#range button").forEach((x) => x.setAttribute("aria-pressed", x === b)); document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (!b) return; tab = b.dataset.t; $("#locks").scrollTop = 0; document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#map").addEventListener("click", (e) => { const b = e.target.closest("[data-who]"); if (b) pick(who === b.dataset.who ? "" : b.dataset.who); });
+  $("#unpick").addEventListener("click", () => pick(""));
+  $("#how").addEventListener("click", () => UI.modal(`<div class="modal-head"><h2>How claims work</h2></div><div class="modal-body how">
+    <p>Every session claims what it uses, so the others can see it is taken: GPUs as <code>gpu-1024:4-6</code>, a whole node as <code>node-3</code>, ports, staging boxes, and outside services with limits such as <code>youtube</code>. Claims on one box clash when their GPU numbers overlap. A shared claim lets others use it too.</p>
+    <p>A session that finds something taken can wait in line. The holder is asked, and it passes to the first in line when it is released or its time runs out.</p>
+    <p>A claim ends when it is released, when its time runs out, or when its session exits. A session that runs a GPU job or a YouTube download without a claim is reminded.</p>
+    <p>Free here means no session claims it. A box shows once a session has claimed GPUs on it by number in the last 7 days, with ${GPUS} GPUs unless a claim names a higher one.</p></div>
+    <div class="modal-foot"><button class="btn primary" data-close>Got it</button></div>`));
   document.addEventListener("click", (e) => {
     const rl = e.target.closest("[data-release]"), uw = e.target.closest("[data-unwait]");
     if (rl) confirm({ title: `Release ${rl.dataset.release}?`, body: `${esc(rl.dataset.holder)} is not told. If it is still using it, another session may now take it, and the first one waiting gets it.`, action: "Release", danger: true, onConfirm: () => run(null, "release", { resource: rl.dataset.release, holder: rl.dataset.sid }, "Released", "check") });
     if (uw) confirm({ title: `Take ${uw.dataset.who} out of the line?`, body: `It stops waiting for ${esc(uw.dataset.res)}. It is not told.`, action: "Take out", danger: true, onConfirm: () => run(null, "cancel_wait", { id: uw.dataset.unwait }, "Taken out of the line", "check") });
   });
+  let rz = 0;
+  window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => document.dispatchEvent(new CustomEvent("aa-changed")), 200); });
 })();
 </script>
 </body>

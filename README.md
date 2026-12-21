@@ -155,7 +155,7 @@ These notes reach a session at its next step. They never wake an idle one; a `se
 - A session that runs a GPU job (`CUDA_VISIBLE_DEVICES=…`, `torchrun`, `vllm serve`, `docker run --gpus`, Slurm) or a YouTube download (`yt-dlp`) without a matching claim is reminded right after, with what others hold there. Once per resource per half hour.
 - A claim ends when it is released, when its time runs out, or when its session exits.
 
-The **Resources** page lists what is in use, grouped by box, who waits for what, and recent use; you can release a claim or take a session out of a line. `agent-agent resources` prints the same.
+The **Resources** page draws who held each GPU and service over the last 24 hours or 7 days and until when it is booked, which GPUs of each box are free right now, and GPU-hours by session; pick a session to follow it through all three. Beside them are the claims, who waits for what, and recent use; you can release a claim or take a session out of a line. `agent-agent resources` prints the same.
 
 **The task board.** The Board page opens on a kanban: **To do**, **In progress**, **Blocked**, **Done**. Sessions add a card per piece of work (`task_add`) and move it as they go (`task_update`): a card a session starts becomes its own. A card added for another session (`assign`) is sent to it as a message, and the session that asked is told when it is done. Every session's goal is on the board too, as a dashed card in the column where it stands (working, waiting for you, at a usage limit, done); switch **Session goals** off to see only the tasks. Drag a card to move it, filter by project folder, or use `agent-agent tasks`. Done cards stay for two weeks.
 
@@ -208,8 +208,8 @@ or **Open dashboard** in the menu bar.
 | --- | --- |
 | **Sessions** | every session, its status, its goal and the latest progress line, grouped under a header per folder (click a header to fold that folder to one line with how many work and how many are idle, **Fold all** for every folder; **Group by folder** turns grouping off); the model and effort each one runs on; a pencil by each name to rename the session and its terminal tab, with name ideas from its folder and goal; **Name terminals**; **Set all goals**; what needs you |
 | a session's own page | its goal and notes, its model and effort with **Change** and **Compact**, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
-| **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; a card per open goal saying in words what is happening now and what happens next, with where the time went since it was set |
-| **Messages** | who writes to whom as a Sankey chart (pick a band or a name to filter the list), messages a day, how long a message waits to be read, and every message relayed, 25 to a page, filtered by sender, recipient, text and whether it was read. `?from=<name>&to=<name>` links to one line |
+| **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; what share of its time each goal was worked on; goals finished a day; and the finished ones. Pick a lane, a bar or a finished goal to read it beside the timeline: where its time went, what is happening now and what happens next |
+| **Messages** | who writes to whom as a Sankey chart (pick a band or a name to filter the list), messages a day, how long until they are read, and beside them every message relayed (click one to read all of it), 25 to a page, filtered by sender, recipient, text and whether it was read. `?from=<name>&to=<name>` links to one line |
 | the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
 | **Board** | the task kanban and shared facts |
 | **Resources** | who uses which GPU, node or service, grouped by box, who is waiting in line, and recent use |
@@ -217,6 +217,8 @@ or **Open dashboard** in the menu bar.
 | **Digest** | the daily summary, and the last 24 hours on demand |
 | **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram |
 | **Settings** | everything below, plus Telegram and the list of machines |
+
+Goals, Messages and Resources fit the window: long lists scroll inside their own card. On a small window or a phone the cards stack.
 
 The pages are the ones in [`redesign/`](redesign), on the Scicom console design system: opened from disk they show mock data, served by the supervisor they show live data.
 

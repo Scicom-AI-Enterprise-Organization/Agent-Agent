@@ -20,39 +20,47 @@
   <aside id="sidebar" data-active="messages"></aside>
   <div class="main">
     <header id="topbar" data-crumbs='[{"label":"Supervise"},{"label":"Messages"}]'></header>
-    <main class="page">
+    <main class="page fit">
       <div class="page-head">
         <div>
           <div class="page-title"><h1>Messages between sessions</h1></div>
           <div class="facts" id="facts"></div>
         </div>
-        <div class="actions"><button class="btn primary" id="new"><i data-icon="send"></i>Send a message</button></div>
+        <div class="actions">
+          <div class="seg" id="range" role="group" aria-label="Time range of the figures"><button data-d="7" aria-pressed="false">7 days</button><button data-d="14" aria-pressed="true">14 days</button><button data-d="30" aria-pressed="false">30 days</button></div>
+          <button class="btn primary" id="new"><i data-icon="send"></i>Send a message</button>
+        </div>
       </div>
 
-      <div class="toolbar" style="margin-top:18px">
-        <div class="seg" id="range" role="group" aria-label="Time range"><button data-d="7" aria-pressed="false">7 days</button><button data-d="14" aria-pressed="true">14 days</button><button data-d="30" aria-pressed="false">30 days</button></div>
-        <span class="totals" id="asof"></span>
-      </div>
-      <div class="stats" id="tiles"></div>
-      <div class="card" style="margin-top:16px">
-        <div class="card-head"><div><h2><i data-icon="arrow-right"></i>Who writes to whom</h2><p id="pairs-sub">Senders on the left, recipients on the right, each band as wide as its message count. Pick a band or a name to see only those messages below.</p></div></div>
-        <div class="card-body"><div id="pairs"></div></div>
-      </div>
-      <div class="card" style="margin-top:16px">
-        <div class="card-head"><div><h2><i data-icon="chart-line"></i>Messages a day</h2><p>How many were sent each day, by you and by sessions to each other.</p></div></div>
-        <div class="card-body"><div id="perday"></div></div>
-      </div>
+      <div class="stats slim" id="tiles"></div>
 
-      <div class="toolbar" style="margin-top:22px">
-        <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search text or session"></label>
-        <div class="mfilter" id="who"></div>
+      <div class="fitgrid m-main">
+        <div class="fitcol">
+          <div class="card grow">
+            <div class="card-head"><div><h2><i data-icon="arrow-right"></i>Who writes to whom</h2><p>Pick a band or a name to see only those messages.</p></div></div>
+            <div class="card-body pane" id="pairs-pane"><div id="pairs"></div></div>
+          </div>
+          <div class="fitgrid m-low">
+            <div class="card">
+              <div class="card-head"><h2><i data-icon="chart-column"></i>Messages a day</h2></div>
+              <div class="card-body pane" id="perday-pane"><div id="perday"></div></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h2><i data-icon="timer"></i>How long until they are read</h2></div>
+              <div class="card-body pane"><div id="reads"></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="card inbox">
+          <div class="inbox-top">
+            <div class="row"><label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search text or session"></label><span class="totals" id="totals"></span></div>
+            <div class="mfilter" id="who"></div>
+            <div class="row wrap" id="chips"></div>
+          </div>
+          <div class="thread pane" id="feed"></div>
+          <div id="pager"></div>
+        </div>
       </div>
-      <div class="toolbar" style="margin-top:0">
-        <div class="row wrap" id="chips"></div>
-        <span class="totals" id="totals"></span>
-      </div>
-      <div class="card"><div class="thread" id="feed"></div><div id="pager"></div></div>
-      <p class="hint" style="margin-top:12px">Sessions talk through the supervisor with the <code>send</code> tool. A message is put into the recipient's context after its next tool call, when it stops, or by waking it if it is idle. That moment is when it counts as read.</p>
     </main>
   </div>
 </div>
@@ -67,7 +75,8 @@
   const url = new URLSearchParams(location.search);
   let show = "all", q = "", days = 14, S = null, statsAt = 0, drawn = "", page = 0, P = null, shown = "";
   let sel = { from: url.get("from") || "", to: url.get("to") || "" };
-  const PER = 25;
+  const PER = matchMedia("(max-width: 720px)").matches ? 10 : 25;
+  const opened = new Set(); // messages shown in full
   const FILTERS = [["all", "All"], ["pending", "Not read yet"], ["you", "From you"], ["agents", "Between sessions"]];
   const who = (name, id) => name === "user" ? '<span class="tag you">you</span>' : `<a class="tag" href="session.html?id=${id}">${esc(name)}</a>`;
   const took = (sec) => { sec = Math.max(0, Math.round(sec)); if (sec < 90) return sec + " s"; const m = Math.round(sec / 60); if (m < 90) return m + " min"; const h = Math.floor(m / 60), r = m % 60; return r && h < 10 ? `${h} h ${r} min` : `${h} h`; };
@@ -89,30 +98,37 @@
 
   function draw() {
     if (!S) return;
-    const sig = JSON.stringify([S, sel, $("#pairs").clientWidth, document.documentElement.dataset.theme]);
+    const t = S.totals, top = S.pairs[0];
+    const T = [
+      ["Messages", "messages-square", t.messages, t.messages ? `${t.from_you} from you, ${t.between} between sessions, since ${day(S.since)}` : "none in this window"],
+      ["Not read yet", "clock", t.unread, t.unread ? "read at its next tool call, or when woken" : "everything sent was read"],
+      ["Read after", "timer", t.median_read_sec >= 0 ? took(t.median_read_sec) : "—", t.median_read_sec >= 0 ? "typical time from sent to read" : "nothing was read in this window"],
+      ["Busiest line", "arrow-right", top ? `<span title="${esc(top.from)} to ${esc(top.to)}">${esc(top.from)} <small>to</small> ${esc(top.to)}</span>` : "—", top ? `${top.n} message${top.n === 1 ? "" : "s"}` : "nobody has written yet"],
+    ];
+    // the tiles first: the charts are drawn into the height they leave
+    $("#tiles").innerHTML = T.map(([k, ic, v, s]) => `<div class="stat"><div class="k">${icon(ic, "sm")}${k}</div><div class="v${k === "Busiest line" && top ? " names" : ""}">${v}</div><div class="s">${s}</div></div>`).join("");
+    const fit = UI.fits(), hp = fit ? $("#pairs-pane").clientHeight - 62 : 0, hd = fit ? $("#perday-pane").clientHeight - 62 : 190;
+    const sig = JSON.stringify([S, sel, hp, hd, $("#pairs").clientWidth, document.documentElement.dataset.theme]);
     if (sig === drawn) return;
     drawn = sig;
-    const t = S.totals, top = S.pairs[0];
-    $("#asof").textContent = `Since ${day(S.since)}`;
-    const T = [
-      ["Messages", "messages-square", t.messages, t.messages ? `${t.from_you} from you, ${t.between} between sessions` : "none in this window"],
-      ["Not read yet", "clock", t.unread, t.unread ? "waiting for the recipient's next tool call, or for it to be woken" : "everything sent was read"],
-      ["Read after", "timer", t.median_read_sec >= 0 ? took(t.median_read_sec) : "—", t.median_read_sec >= 0 ? "typical time from sent to read" : "nothing was read in this window"],
-      ["Busiest line", "arrow-right", top ? `${esc(top.from)} <small>to</small> ${esc(top.to)}` : "—", top ? `${top.n} message${top.n === 1 ? "" : "s"}` : "nobody has written yet"],
-    ];
-    $("#tiles").innerHTML = T.map(([k, ic, v, s]) => `<div class="stat"><div class="k">${icon(ic, "sm")}${k}</div><div class="v${k === "Busiest line" && top ? " names" : ""}">${v}</div><div class="s">${s}</div></div>`).join("");
     Charts.sankey($("#pairs"), {
       label: "Who writes to whom: senders on the left, recipients on the right",
-      pairs: S.pairs, kinds: KINDS, kindOf: (f) => (f === "you" ? "you" : "agents"), sel, onPick: pick,
+      pairs: S.pairs, kinds: KINDS, kindOf: (f) => (f === "you" ? "you" : "agents"), sel, onPick: pick, height: hp,
       emptyText: "No messages in this window.",
     });
     Charts.columns($("#perday"), {
-      label: "Messages sent each day, from you and between sessions",
+      label: "Messages sent each day, from you and between sessions", height: hd,
       series: KINDS,
       buckets: S.by_day.map((b) => ({ t: b.t, gap: false, v: { you: b.you, agents: b.agents } })),
       fmtX: day, fmtTip: (x) => new Date(x).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }),
       fmtV: (v) => String(Math.round(v)),
       emptyText: "No messages in this window.",
+    });
+    const R = S.reads || [];
+    Charts.hbars($("#reads"), {
+      keep: true, color: css("--s-held"), emptyText: "No messages in this window.",
+      rows: ["Under 10 s", "10 to 60 s", "1 to 10 min", "10 to 60 min", "Over an hour"].map((name, i) => ({ name, value: R[i] || 0 })).concat([{ name: "Not read yet", value: t.unread, color: css("--s-idle") }]),
+      fmtV: (v) => String(v),
     });
     UI.hydrate();
   }
@@ -151,7 +167,7 @@
     const all = d.senders.reduce((a, x) => a + x.n, 0);
     $("#totals").innerHTML = `<b>${d.total}</b> of ${all} messages`;
     const M = d.messages, filtered = q || sel.from || sel.to || show !== "all";
-    $("#feed").innerHTML = M.map((m) => `<div class="msg"><div class="hd">${who(m.from, m.from_id)}<span class="arrow">${icon("arrow-right", "sm")}</span>${who(m.to, m.to_id)}<span class="sp"></span>${m.delivered_at ? `<span class="row" style="gap:5px" title="Read ${esc(clock(m.delivered_at))}">${icon("check", "sm")}read after ${took((new Date(m.delivered_at) - new Date(m.created_at)) / 1000)}</span>` : '<span class="pill warn">not read yet</span>'}<span title="${esc(clock(m.created_at))}">${rel(m.created_at)}</span></div><div class="bd">${esc(m.body)}</div></div>`).join("")
+    $("#feed").innerHTML = M.map((m) => `<div class="msg${opened.has(m.id) ? " open" : ""}" data-m="${m.id}"><div class="hd">${who(m.from, m.from_id)}<span class="arrow">${icon("arrow-right", "sm")}</span>${who(m.to, m.to_id)}<span class="sp"></span>${m.delivered_at ? `<span class="row rd" style="gap:5px" title="Read ${esc(clock(m.delivered_at))}">${icon("check", "sm")}read after ${took((new Date(m.delivered_at) - new Date(m.created_at)) / 1000)}</span>` : '<span class="pill warn">not read yet</span>'}<span class="at" title="Sent ${esc(clock(m.created_at))}${m.delivered_at ? ", read after " + took((new Date(m.delivered_at) - new Date(m.created_at)) / 1000) : ", not read yet"}">${rel(m.created_at)}</span></div><div class="bd" title="Click to read all of it, or to fold it again">${esc(m.body)}</div></div>`).join("")
       || `<div class="empty" style="border:0"><div class="ic">${icon("messages-square")}</div><h3>${filtered ? "No message matches" : "No messages yet"}</h3><p>${filtered ? "Clear the search or the from and to, or pick another filter." : "Ask one session to tell another something, or send one yourself."}</p></div>`;
     const first = d.offset + 1, last = d.offset + M.length;
     $("#pager").innerHTML = d.total > PER ? `<div class="pager"><span><b>${first}–${last}</b> of <b>${d.total}</b></span><span class="sp"></span><span>Page ${page + 1} of ${pages}</span><span class="pg-btns">${page > 1 ? `<button class="btn sm" data-pg="first" title="Back to the newest messages">${icon("chevron-left", "sm")}Newest</button>` : ""}<button class="btn sm" data-pg="-1" ${page ? "" : "disabled"}>${icon("chevron-left", "sm")}Newer</button><button class="btn sm" data-pg="1" ${page < pages - 1 ? "" : "disabled"}>Older${icon("chevron-right", "sm")}</button></span></div>` : "";
@@ -159,7 +175,7 @@
 
   UI.page((st) => {
     if (Date.now() - statsAt > 60000) load(); else draw();
-    $("#facts").innerHTML = `<span><b>${st.stats.messages_24h}</b> in the last 24 h</span><span><b>${st.messages.filter((m) => !m.delivered_at).length}</b> not read yet</span>`;
+    $("#facts").innerHTML = `<span><b>${st.stats.messages_24h}</b> in the last 24 h</span>`;
     feed();
   });
   let qt = 0;
@@ -173,9 +189,15 @@
   $("#pager").addEventListener("click", (e) => {
     const b = e.target.closest("[data-pg]"); if (!b || b.disabled) return;
     page = b.dataset.pg === "first" ? 0 : page + +b.dataset.pg;
-    feed().then(() => $("#feed").scrollIntoView({ block: "start", behavior: "smooth" }));
+    feed().then(() => { $("#feed").scrollTop = 0; if (!UI.fits()) $(".inbox").scrollIntoView({ block: "start", behavior: "smooth" }); });
   });
   $("#range").addEventListener("click", (e) => { const b = e.target.closest("[data-d]"); if (!b) return; days = +b.dataset.d; $$("#range button").forEach((x) => x.setAttribute("aria-pressed", x === b)); load(); });
+  // a click opens a long message in place, and closes it again; selecting text in it does not
+  $("#feed").addEventListener("click", (e) => {
+    const bd = e.target.closest(".bd"); if (!bd || String(getSelection())) return;
+    const m = bd.closest(".msg"), id = +m.dataset.m;
+    if (m.classList.toggle("open")) opened.add(id); else opened.delete(id);
+  });
   $("#new").addEventListener("click", () => sendDialog());
   let rz = 0;
   window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(draw, 200); });
