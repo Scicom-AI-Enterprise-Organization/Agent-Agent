@@ -40,7 +40,7 @@
       <div class="sub-head"><div><h3>Facts<span class="n" id="fn">0</span></h3><p>What one session found out and another will need: an endpoint, a path, a result, a decision. Sessions read these before asking each other, or you.</p></div></div>
       <div class="tbl-card">
         <table class="tbl">
-          <thead><tr><th style="width:24%">Key</th><th>Value</th><th>Posted by</th><th>Updated</th><th class="acts"></th></tr></thead>
+          <thead><tr><th style="width:18%">Key</th><th>Value</th><th style="white-space:nowrap">Posted by</th><th>Updated</th><th class="acts"></th></tr></thead>
           <tbody id="facts-rows"></tbody>
         </table>
       </div>
@@ -214,7 +214,7 @@
         <td><span class="t mono">${esc(f.key)}</span></td>
         <td style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(f.value)}</td>
         <td>${f.by === "you" ? '<span class="tag you">you</span>' : `<span class="tag">${esc(f.by)}</span>`}</td>
-        <td><span title="${esc(clock(f.updated_at))}">${rel(f.updated_at)}</span></td>
+        <td style="white-space:nowrap"><span title="${esc(clock(f.updated_at))}">${rel(f.updated_at)}</span></td>
         <td class="acts"><div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Actions">${icon("ellipsis")}</button><div class="menu" hidden style="right:0;top:calc(100% + 4px)"><button data-edit="${esc(f.key)}">${icon("pencil")}Change</button><button data-copy="${esc(f.value)}" data-copy-label="Value copied">${icon("copy")}Copy value</button><button class="danger" data-rm="${esc(f.key)}">${icon("trash-2")}Remove</button></div></div></td></tr>`
     ).join("") || `<tr><td colspan="5" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("clipboard")}</div><h3>The board is empty</h3><p>Sessions post here with <code>board_set</code>. You can post too: a fact every session should know.</p></div></td></tr>`;
   });

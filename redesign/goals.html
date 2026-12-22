@@ -37,26 +37,28 @@
       <div class="fitgrid g-main">
         <div class="card">
           <div class="card-head">
-            <div><h2><i data-icon="activity"></i>What each goal's session was doing</h2><p>Pick a lane to read its goal.</p></div>
+            <div><h2><i data-icon="activity"></i>What each goal's session was doing</h2><p>Pick a lane to read its goal below.</p></div>
             <div class="seg" id="range" role="group" aria-label="Time range"><button data-r="24h" aria-pressed="true">24 hours</button><button data-r="7d" aria-pressed="false">7 days</button></div>
           </div>
           <div class="card-body pane" id="lanes-pane"><div id="lanes"></div></div>
         </div>
-        <div class="goalcs pane" id="open" aria-live="polite"></div>
       </div>
 
       <div class="fitgrid g-low">
+        <div class="goalcs pane" id="open" aria-live="polite"></div>
         <div class="card">
           <div class="card-head"><h2><i data-icon="gauge"></i>Share of time worked on</h2></div>
           <div class="card-body pane"><div id="shares"></div></div>
         </div>
-        <div class="card">
-          <div class="card-head"><h2><i data-icon="chart-column"></i>Goals finished a day</h2></div>
-          <div class="card-body pane" id="fin-pane"><div id="fin"></div></div>
-        </div>
-        <div class="card" id="done-wrap">
-          <div class="card-head"><h2><i data-icon="circle-check"></i>Finished<span class="n" id="done-n"></span></h2></div>
-          <div class="gdones pane" id="done"></div>
+        <div class="fitcol">
+          <div class="card g-fin">
+            <div class="card-head"><h2><i data-icon="chart-column"></i>Goals finished a day</h2></div>
+            <div class="card-body pane" id="fin-pane"><div id="fin"></div></div>
+          </div>
+          <div class="card grow" id="done-wrap">
+            <div class="card-head"><h2><i data-icon="circle-check"></i>Finished<span class="n" id="done-n"></span></h2></div>
+            <div class="gdones pane" id="done"></div>
+          </div>
         </div>
       </div>
     </main>
@@ -204,7 +206,7 @@
     pickId = id;
     history.replaceState(null, "", location.pathname + location.search + "#g-" + id);
     document.dispatchEvent(new CustomEvent("aa-changed"));
-    if (!UI.fits()) $("#open").scrollIntoView({ block: "start", behavior: "smooth" });
+    $("#open").scrollIntoView({ block: UI.fits() ? "nearest" : "start", behavior: "smooth" });
   }
   async function loadView() {
     viewAt = Date.now();

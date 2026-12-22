@@ -400,7 +400,7 @@
 
     // drawn at the width it is shown at; on a narrow screen a lane's name moves above it
     const W = Math.max(300, Math.round(host.clientWidth) || 920), narrow = W < (opt.onPick ? 520 : 620);
-    const L = narrow ? 6 : 176, R = narrow ? 10 : 92, T = 22, B = 26, barH = 14, rowH = narrow ? 62 : Math.min(54, Math.max(32, opt.rowH || 46));
+    const L = narrow ? 6 : 176, R = narrow ? 10 : 92, T = 22, B = 26, barH = 14, rowH = narrow ? 62 : Math.min(54, Math.max(42, opt.rowH || 46));
     const markY = narrow ? 18 : 8, barY = narrow ? 28 : 18;
     const pw = W - L - R, H = T + rows.length * rowH + B;
     const x = (t) => L + (pw * (Math.min(Math.max(+new Date(t), t0), t1) - t0)) / span;
@@ -816,7 +816,7 @@
       }
     });
     const n = groups.reduce((a, g) => a + g.rows.length, 0);
-    const rh = opt.height ? Math.min(24, Math.max(14, Math.floor((opt.height - T - B - gap * (groups.length - 1)) / n))) : 18;
+    const rh = opt.height ? Math.min(30, Math.max(16, Math.floor((opt.height - T - B - gap * (groups.length - 1)) / n))) : 18;
     groups.forEach((g) => { g.y = y; g.h = rh * g.rows.length; y += g.h + gap; });
     const H = y - gap + B;
     const x = (t) => L + (pw * (Math.min(Math.max(+new Date(t), t0), t1) - t0)) / span, nx = x(now);

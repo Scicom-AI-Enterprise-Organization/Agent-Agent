@@ -3,17 +3,31 @@ The end-to-end test talks to the API; this one makes sure a click on a button ac
 
     make build && python3 scripts/browser_test.py ./agent-agent
 
+It runs its sections in four groups side by side, each with a database, a supervisor and a Chrome of its
+own. A group's number after the binary runs only that one.
+
 Needs node, Google Chrome and a local Postgres (PGHOST / PGPORT as for integration_test.py)."""
 import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORK = os.path.join(tempfile.gettempdir(), "agent-agent-bt")
+GROUPS = [["session page", "sessions page", "goals page"], ["send dialog", "messages page"],  # the page lists what the dialog sent
+          ["claude accounts", "activity page", "folders"], ["task board", "resources page", "rename"]]
+if len(sys.argv) < 3:
+    runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
+    outs = [r.communicate()[0] for r in runs]
+    print("\n".join(o.rsplit("\n\n", 1)[0] for o in outs))
+    bad = sum(o.count("\n  FAIL ") for o in outs)
+    broke = [i for i, r in enumerate(runs) if r.returncode and "\n  FAIL " not in outs[i]]
+    print("\n" + ("all passed" if not bad and not broke else "%d failed%s" % (bad, ", group %s broke off" % broke if broke else "")))
+    sys.exit(1 if bad or broke else 0)
+PART = int(sys.argv[2])
+WORK = os.path.join(tempfile.gettempdir(), "agent-agent-bt%d" % PART)
 shutil.rmtree(WORK, ignore_errors=True)
 os.makedirs(os.path.join(WORK, "home"))
 PGHOST, PGPORT = os.environ.get("PGHOST", "/tmp"), os.environ.get("PGPORT", "5432")
 PSQL = ["psql", "-h", PGHOST, "-p", PGPORT, "-q"]
-DB, PORT = "agent_agent_browser_test", 7797
+DB, PORT = "agent_agent_browser_test%d" % PART, 7790 + PART
 URL = "http://127.0.0.1:%d" % PORT
 SID = "eeeeeeee-0000-0000-0000-000000000005"
 
@@ -25,7 +39,13 @@ def hook(ev, **kw):
 def sql(q):
     return subprocess.run(PSQL + ["-At", "-c", q, DB], capture_output=True, text=True).stdout.strip()
 
-fails = []
+fails, ran = [], []
+def section(title):
+    if title not in GROUPS[PART]:
+        return False
+    print(title)
+    ran.append(title)
+    return True
 def ok(cond, what, detail=""):
     print(("  ok   " if cond else "  FAIL ") + what + ((" :: " + str(detail)[:600]) if (detail and not cond) else ""))
     if not cond:
@@ -51,11 +71,11 @@ def browse(page, *steps, size=None):
     out = subprocess.run(["node", os.path.join(HERE, "cdp.mjs"), URL + "/" + page] + list(steps), capture_output=True, text=True, env=env)
     vals = [json.loads(l.split(": ", 1)[1]) for l in out.stdout.splitlines() if l.startswith("step ")]
     return vals, out.stdout + out.stderr
-# a page laid out to fit the window: it does not scroll itself, and nothing in it is squeezed to nothing
-FITS = "(() => document.documentElement.scrollHeight <= innerHeight && [...document.querySelectorAll('.pane')].every((p) => p.clientHeight > 80) ? 'fits' : 'page ' + document.documentElement.scrollHeight + ' of ' + innerHeight + ', panes ' + [...document.querySelectorAll('.pane')].map((p) => p.clientHeight))()"
+# a page laid out by the window's height: a screen and a half or so, and nothing in it is squeezed to nothing
+FITS = "(() => document.documentElement.scrollHeight <= innerHeight * 1.75 && [...document.querySelectorAll('.pane')].every((p) => p.clientHeight > 120) ? 'fits' : 'page ' + document.documentElement.scrollHeight + ' of ' + innerHeight + ', panes ' + [...document.querySelectorAll('.pane')].map((p) => p.clientHeight))()"
 def fits(page):
     got = [browse(page, FITS, size=x) for x in ((1440, 900), (1280, 720))]
-    ok(all(v == ["fits"] and "EXCEPTION" not in log for v, log in got), "it fits the window, also on a small laptop", got)
+    ok(all(v == ["fits"] and "EXCEPTION" not in log for v, log in got), "it stays about a screen and a half, also on a small laptop", got)
 def events():
     return sql("select coalesce(string_agg(kind, ',' order by id), '') from events where kind like 'goal_%' and kind <> 'goal_set'")
 def fresh_goal():
@@ -81,183 +101,184 @@ try:
     time.sleep(2.5)
     hook("SessionStart", source="startup")
     session = "session.html?id=" + SID
-
-    print("session page")
-    fresh_goal()
-    v, log = browse(session, GOAL, click(".goal-acts", "pause"), GOAL, click(".goal-acts", "unpause"), GOAL)
-    ok("EXCEPTION" not in log, "no script error", log)
-    ok(v[:1] == ["Pause|Mark done|Change / Active"], "an active goal offers Pause", v)
-    ok(v[2:3] == ["Resume|Mark done|New goal / Paused"], "after a click on Pause the goal shows as paused, and the button is Resume", v)
-    ok(v[4:5] == ["Pause|Mark done|Change / Active"], "after a click on Resume it is active again", v)
-    ok(events() == "goal_paused,goal_resumed", "both clicks reached the supervisor", events())
-
-    fresh_goal()
-    v, log = browse(session, click(".goal-acts", "pause"), click(".goal-acts", "done"), CONFIRM, GOAL)
-    ok("EXCEPTION" not in log and events() == "goal_paused,goal_done", "Mark done works, on a paused goal too", (events(), log))
-
-    fresh_goal()
-    v, log = browse(session, click(".page-head .actions", "wake"), TOAST)
-    ok("EXCEPTION" not in log and "terminal" in (v[1:2] or [""])[0], "a button that fails says why", (v, log))
-
-    fresh_goal()
-    v, log = browse(session, NATIVE, open_dd(SID), choose(SID, "sonnet"), CARD, SELECTED)
-    ok("EXCEPTION" not in log and v[:2] == [0, "Default (haiku)|haiku|sonnet|opus|fable"], "the model menu is the dashboard's own dropdown, not the browser's", (v, log))
-    ok(v[2:3] == ["clicked"] and sql("select judge_model from sessions where id='%s'" % SID) == "sonnet", "choosing a model on the session page sets it for that session", (v, log))
-    ok("the sonnet model reads" in (v[3:4] or [""])[0] and v[4:5] == ["sonnet"], "…and the page says which model checks it", v)
-
-    print("send dialog")
     name = sql("select name from sessions where id='%s'" % SID)
-    DLG = "(() => { const s = document.querySelector('.scrim[data-send]'); return [location.search, s ? s.querySelector('#sd-to').value : 'closed', s ? s.querySelector('#sd-body').value : '', s ? s.querySelector('#sd-hint').textContent : ''].join(' / '); })()"
-    CANCEL = "(() => { document.querySelector('.scrim[data-send] [data-close]').click(); return 'clicked'; })()"
-    v, log = browse(session, click(".page-head .actions", "send"), DLG, CANCEL, DLG, "(() => { history.forward(); return 'forward'; })()", DLG, "(() => { history.back(); return 'back'; })()", DLG)
-    ok("EXCEPTION" not in log and v[1:2] == ["?id=%s&send=%s / %s /  / " % (SID, name, name)], "opening the Send dialog puts it in the address", (v, log))
-    ok(v[3:4] == ["?id=%s / closed /  / " % SID], "closing it takes it out again", v)
-    ok(v[5:6] == ["?id=%s&send=%s / %s /  / " % (SID, name, name)] and v[7:8] == ["?id=%s / closed /  / " % SID], "Forward opens it and Back closes it", v)
-    TYPE = "(() => { document.querySelector('#sd-body').value = 'use box 1022'; document.querySelector('#sd-ai').click(); return 'clicked'; })()"
-    UNDO = "(() => { const b = document.querySelector('#sd-undo'); if (!b) return 'no undo'; b.click(); return 'clicked'; })()"
-    v, log = browse(session + "&send=" + name, DLG, TYPE, "1", DLG, UNDO, DLG, CONFIRM, TOAST, DLG)
-    ok("EXCEPTION" not in log and v[:1] == ["?id=%s&send=%s / %s /  / " % (SID, name, name)], "a link with send= in it opens the dialog for that session", (v, log))
-    ok("/ Written out: use box 1022 / took the note as it is Read it before you send." in (v[3:4] or [""])[0], "Write it with Claude fills the box with the model's message", v)
-    ok(sql("select count(*) from messages") == "1" and "not sent yet" in sql("select detail from events where kind='message_drafted'"), "…and sends nothing by itself: the one message is from the click on Send", sql("select count(*) from messages"))
-    ok(v[5:6] == ["?id=%s&send=%s / %s / use box 1022 / " % (SID, name, name)], "the note can be put back", v)
-    ok(sql("select body from messages") == "use box 1022" and v[8:9] == ["?id=%s / closed /  / " % SID], "Send sends what is in the box, and the address is clean again", (v, sql("select body from messages")))
-    v, log = browse("index.html?send=all", DLG, "(() => { document.querySelector('#sd-ai').click(); return 'clicked'; })()", DLG)
-    ok("EXCEPTION" not in log and v[:1] == ["?send=all / all /  / "] and "few words" in (v[2:3] or [""])[0], "send=all opens it for everyone; with an empty box Claude asks for a note", (v, log))
 
-    print("sessions page")
-    v, log = browse("index.html", NATIVE, open_dd("all"), choose("all", "opus"), TOAST)
-    envfile = open(os.path.join(WORK, "home", ".agent-agent", "env")).read()
-    ok("EXCEPTION" not in log and "AA_JUDGE_MODEL=opus" in envfile and sql("select judge_model from sessions where id='%s'" % SID) == "", "choosing a model on the Sessions page sets it for every session", (v, envfile, log))
-    ok(v[:2] == [0, "haiku|sonnet|opus|fable"], "…from the same kind of dropdown", v)
-    v, log = browse(session, SELECTED)
-    ok(v[:1] == ["Default (opus)"], "the session then follows it", v)
-    fresh_goal()
-    v, log = browse("index.html", click(".gcell", "pause"), click(".gcell", "unpause"))
-    ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed", "Pause and Resume in the goal cell work", (v, events(), log))
-    v, log = browse("index.html", click(".tbl .menu", "pause"), click(".tbl .menu", "unpause"), click(".tbl .menu", "cancel"), CONFIRM)
-    ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed,goal_paused,goal_resumed,goal_cancelled", "so do the row menu's Pause, Resume and Drop", (v, events(), log))
+    if section("session page"):
+        fresh_goal()
+        v, log = browse(session, GOAL, click(".goal-acts", "pause"), GOAL, click(".goal-acts", "unpause"), GOAL)
+        ok("EXCEPTION" not in log, "no script error", log)
+        ok(v[:1] == ["Pause|Mark done|Change / Active"], "an active goal offers Pause", v)
+        ok(v[2:3] == ["Resume|Mark done|New goal / Paused"], "after a click on Pause the goal shows as paused, and the button is Resume", v)
+        ok(v[4:5] == ["Pause|Mark done|Change / Active"], "after a click on Resume it is active again", v)
+        ok(events() == "goal_paused,goal_resumed", "both clicks reached the supervisor", events())
 
-    print("goals page")
-    fresh_goal()
-    sql("insert into samples (at, session_id, machine, status, has_goal) select date_trunc('minute', now()) - (i || ' minutes')::interval, '%s', 'browsertest', case when i %% 4 = 0 then 'idle' else 'busy' end, true from generate_series(1, 120) i" % SID)
-    sql("insert into events (session_id, kind, detail, created_at) values ('%s', 'nudge', '1/25', now() - interval '50 minutes'), ('%s', 'wake', 'goal', now() - interval '20 minutes')" % (SID, SID))
-    sql("update goals set created_at = now() - interval '2 hours'")
-    LOOK = "(() => [document.querySelectorAll('#sits .sit').length, [...document.querySelectorAll('#sits .sit .v')].map((x) => x.textContent).join(','), document.querySelectorAll('#lanes svg.chart rect[fill]').length > 3, document.querySelectorAll('#lanes svg.chart .mk').length, document.querySelectorAll('#open .goalc').length, (document.querySelector('#open .goalc .pill') || {}).textContent, (document.querySelector('#open .gstats .v') || {}).textContent].join(' / '))()"
-    TILE = "(() => { document.querySelector('#sits [data-f=\"done\"]').click(); return 'clicked'; })()"
-    COUNT = "(() => document.querySelectorAll('#open .goalc').length + ' cards, ' + document.querySelectorAll('#done .gdone').length + ' finished, ' + document.querySelector('#totals').textContent)()"
-    v, log = browse("goals.html", LOOK, click("#open .goalc", "pause"), LOOK, click("#open .goalc", "unpause"), TILE, COUNT)
-    ok("EXCEPTION" not in log and v[0].startswith("5 / 1,0,0,0,0 / true / 2 / 1 / Working now / "), "the Goals page: five tiles, a lane with what the session did and each push, and a card for the goal", (v, log))
-    ok("1 h 30 min working" in v[0] and "min stopped" in v[0], "the card says where the time went", v[0])
-    ok(v[2].startswith("5 / 0,0,0,1,0 / ") and "/ Paused /" in v[2] and events() == "goal_paused,goal_resumed", "Pause and Resume on the card work, and the tiles follow", (v, events()))
-    ok(v[5:6] == ["0 cards, 0 finished, 0 of 1 goals · only finished Show all"], "a tile filters the page", v)
+        fresh_goal()
+        v, log = browse(session, click(".goal-acts", "pause"), click(".goal-acts", "done"), CONFIRM, GOAL)
+        ok("EXCEPTION" not in log and events() == "goal_paused,goal_done", "Mark done works, on a paused goal too", (events(), log))
 
-    v, log = browse("goals.html", "[...document.querySelectorAll('#shares .shr')].map((x) => x.querySelector('.shr-v').textContent).join(',')")
-    ok("EXCEPTION" not in log and len(v) == 1 and v[0] in ("75% of 2 h", "76% of 1 h 59 min", "75% of 1 h 59 min"), "the share of its time the goal was worked on is drawn", (v, log))
-    sql("insert into goals (id, session_id, text, status, max_nudges, created_at, updated_at) select -i, '%s', 'finished ' || i, 'done', 25, now() - interval '2 days', now() - (i || ' hours')::interval from generate_series(1, 20) i" % SID)
-    FIGS = "(() => [document.querySelectorAll('#fin svg.chart').length, document.querySelectorAll('#done .gdone').length].join(' / '))()"
-    v, log = browse("goals.html", FIGS, "(() => { document.querySelectorAll('#done .gdone')[2].click(); return 'clicked'; })()", "document.querySelectorAll('#open .goalc').length + ' ' + document.querySelector('#open .gtxt').textContent")
-    ok("EXCEPTION" not in log and v == ["1 / 20", "clicked", "1 finished 3"], "goals finished a day are drawn, and a finished goal opens for reading", (v, log))
-    fits("goals.html")
+        fresh_goal()
+        v, log = browse(session, click(".page-head .actions", "wake"), TOAST)
+        ok("EXCEPTION" not in log and "terminal" in (v[1:2] or [""])[0], "a button that fails says why", (v, log))
 
-    print("messages page")
-    MSG = "(() => [document.querySelectorAll('#tiles .stat').length, (document.querySelector('#tiles .stat .v') || {}).textContent, document.querySelectorAll('#perday svg.chart').length, [...document.querySelectorAll('#pairs .sk-node')].map((x) => x.textContent).join(','), (document.querySelector('#feed .msg .hd') || {}).textContent.includes('read after')].join(' / '))()"
-    sql("update messages set delivered_at = created_at + interval '5 seconds'")
-    v, log = browse("messages.html", MSG)
-    ok("EXCEPTION" not in log and v[:1] == ["4 / 1 / 1 / you1,%s1 / true" % name], "the Messages page has its tiles, the per-day chart and who writes to whom", (v, log))
+        fresh_goal()
+        v, log = browse(session, NATIVE, open_dd(SID), choose(SID, "sonnet"), CARD, SELECTED)
+        ok("EXCEPTION" not in log and v[:2] == [0, "Default (haiku)|haiku|sonnet|opus|fable"], "the model menu is the dashboard's own dropdown, not the browser's", (v, log))
+        ok(v[2:3] == ["clicked"] and sql("select judge_model from sessions where id='%s'" % SID) == "sonnet", "choosing a model on the session page sets it for that session", (v, log))
+        ok("the sonnet model reads" in (v[3:4] or [""])[0] and v[4:5] == ["sonnet"], "…and the page says which model checks it", v)
 
-    sql("insert into messages (from_session, from_name, to_session, body, created_at, delivered_at) select '%s', '%s', '%s', 'note ' || i, now() - (i || ' minutes')::interval, now() from generate_series(1, 30) i" % (SID, name, SID))
-    PAGE = "(() => [document.querySelector('#totals').textContent, (document.querySelector('#pager .pager') || {}).textContent || 'no pager', document.querySelectorAll('#feed .msg').length].join(' / '))()"
-    OLDER = "(() => { document.querySelector('#pager [data-pg=\"1\"]').click(); return 'clicked'; })()"
-    WAIT = "new Promise((r) => setTimeout(r, 800)).then(() => 1)"
-    NODE = "(() => { const g = [...document.querySelectorAll('#pairs .sk-node')].find((x) => x.textContent.startsWith('you')); if (!g) return 'no node'; g.dispatchEvent(new MouseEvent('click', { bubbles: true })); return 'clicked'; })()"
-    v, log = browse("messages.html", PAGE, OLDER, WAIT, PAGE, NODE, WAIT, "location.search", PAGE)
-    ok("EXCEPTION" not in log and v[:1] == ["31 of 31 messages / 1\u201325 of 31Page 1 of 2NewerOlder / 25"], "the message list comes 25 at a time, with a pager", (v, log))
-    ok(v[3:4] == ["31 of 31 messages / 26\u201331 of 31Page 2 of 2NewerOlder / 6"], "Older shows the rest", v)
-    ok(v[6:8] == ["?from=you", "1 of 31 messages / no pager / 1"], "picking a sender in who-writes-to-whom shows only theirs, and says so in the address", v)
-    v, log = browse("messages.html?from=%s&to=%s" % (name, name), PAGE)
-    READ = "(() => { document.querySelector('#feed .bd').click(); return [...document.querySelectorAll('#reads .hb-track b')].map((x) => x.textContent).join(',') + ' / ' + document.querySelectorAll('#feed .msg.open').length; })()"
-    r, rlog = browse("messages.html", READ)
-    ok("EXCEPTION" not in rlog and len(r) == 1 and r[0].endswith(" / 1") and sum(map(int, r[0].split(" / ")[0].split(","))) == 31, "how long until they are read counts every message, and a click opens one", (r, rlog))
-    fits("messages.html")
-    ok(v[:1] == ["30 of 31 messages / 1\u201325 of 30Page 1 of 2NewerOlder / 25"], "a from and to in the address filter the list", (v, log))
+    if section("send dialog"):
+        DLG = "(() => { const s = document.querySelector('.scrim[data-send]'); return [location.search, s ? s.querySelector('#sd-to').value : 'closed', s ? s.querySelector('#sd-body').value : '', s ? s.querySelector('#sd-hint').textContent : ''].join(' / '); })()"
+        CANCEL = "(() => { document.querySelector('.scrim[data-send] [data-close]').click(); return 'clicked'; })()"
+        v, log = browse(session, click(".page-head .actions", "send"), DLG, CANCEL, DLG, "(() => { history.forward(); return 'forward'; })()", DLG, "(() => { history.back(); return 'back'; })()", DLG)
+        ok("EXCEPTION" not in log and v[1:2] == ["?id=%s&send=%s / %s /  / " % (SID, name, name)], "opening the Send dialog puts it in the address", (v, log))
+        ok(v[3:4] == ["?id=%s / closed /  / " % SID], "closing it takes it out again", v)
+        ok(v[5:6] == ["?id=%s&send=%s / %s /  / " % (SID, name, name)] and v[7:8] == ["?id=%s / closed /  / " % SID], "Forward opens it and Back closes it", v)
+        TYPE = "(() => { document.querySelector('#sd-body').value = 'use box 1022'; document.querySelector('#sd-ai').click(); return 'clicked'; })()"
+        UNDO = "(() => { const b = document.querySelector('#sd-undo'); if (!b) return 'no undo'; b.click(); return 'clicked'; })()"
+        v, log = browse(session + "&send=" + name, DLG, TYPE, "1", DLG, UNDO, DLG, CONFIRM, TOAST, DLG)
+        ok("EXCEPTION" not in log and v[:1] == ["?id=%s&send=%s / %s /  / " % (SID, name, name)], "a link with send= in it opens the dialog for that session", (v, log))
+        ok("/ Written out: use box 1022 / took the note as it is Read it before you send." in (v[3:4] or [""])[0], "Write it with Claude fills the box with the model's message", v)
+        ok(sql("select count(*) from messages") == "1" and "not sent yet" in sql("select detail from events where kind='message_drafted'"), "…and sends nothing by itself: the one message is from the click on Send", sql("select count(*) from messages"))
+        ok(v[5:6] == ["?id=%s&send=%s / %s / use box 1022 / " % (SID, name, name)], "the note can be put back", v)
+        ok(sql("select body from messages") == "use box 1022" and v[8:9] == ["?id=%s / closed /  / " % SID], "Send sends what is in the box, and the address is clean again", (v, sql("select body from messages")))
+        v, log = browse("index.html?send=all", DLG, "(() => { document.querySelector('#sd-ai').click(); return 'clicked'; })()", DLG)
+        ok("EXCEPTION" not in log and v[:1] == ["?send=all / all /  / "] and "few words" in (v[2:3] or [""])[0], "send=all opens it for everyone; with an empty box Claude asks for a note", (v, log))
 
-    print("claude accounts")
-    CHIPT = "(() => { const b = document.querySelector('#tb-acct [data-menu-toggle]'); return b ? b.getAttribute('title') : 'no account chip'; })()"
-    OPEN = "(() => { document.querySelector('#tb-acct [data-menu-toggle]').click(); return 'clicked'; })()"
-    MENU = "(() => { const m = document.querySelector('#tb-acct .menu:not([hidden])'); if (!m) return 'menu closed'; return [...m.querySelectorAll('.arow')].map((r) => r.querySelector('strong').textContent + (r.classList.contains('on') ? '*' : '') + ':' + r.querySelectorAll('.aw').length + ':' + !!r.querySelector('[data-acct-switch]')).join(' | '); })()"
-    SWITCH = "(() => { const b = document.querySelector('#tb-acct [data-acct-switch]'); if (!b) return 'no Switch'; b.click(); return (document.querySelector('.scrim:not([hidden]) h2') || {}).textContent || 'no dialog'; })()"
-    v, log = browse("index.html", CHIPT, OPEN, MENU, SWITCH, CONFIRM, TOAST, "new Promise((r) => setTimeout(r, 1500)).then(() => 1)", CHIPT)
-    ok("EXCEPTION" not in log and v[0].startswith("Claude account in use: one@example.com") and "5 h 12%" in v[0], "the top bar shows the Claude account in use and its usage", (v, log))
-    ok(v[2] == "one@example.com*:2:false | two@example.com:2:true | Codex:2:false", "its menu lists each account with its 5-hour and 7-day usage, and Switch on the others", v)
-    ok(v[0].endswith("| Codex: 5 h 40% \u00b7 7 days 53%"), "Codex's quota is in the top bar too, read from its last turn", v[0])
-    CX = "(() => { document.querySelector('#tb-acct [data-menu-toggle]').click(); const m = document.querySelector('#tb-acct .menu:not([hidden])'); const h = m && [...m.querySelectorAll('.amenu-h')].find((x) => x.textContent.startsWith('Codex')); return h ? h.nextElementSibling.textContent.replace(/\\s+/g, ' ').trim() : 'no Codex section'; })()"
-    FACE = "(() => [...document.querySelectorAll('#tb-acct .aq')].map((q) => [...q.children].map((w) => w.textContent).join(' ')).join(' | '))()"
-    cv, clog = browse("index.html", "new Promise((r) => setTimeout(r, 800)).then(() => 1)", FACE, CX)
-    ok(cv[1:2] and re.fullmatch(r"5h\d+% 7d\d+% \| 5h40% 7d53%", cv[1]), "the chip itself reads out each window's percent, Claude's and Codex's", (cv, clog))
-    cv = cv[:1] + cv[2:]
-    ok("ChatGPT Plus" in (cv[1:2] or [""])[0] and "40%" in cv[1] and "53%" in cv[1], "…and its menu has a Codex section with both windows", (cv, clog))
-    ok(v[3] == "Switch Claude Code to two@example.com?" and v[4] == "clicked", "Switch asks first", v)
-    ok("Switched to Account-2 (two@example.com)" in v[5] and v[7].startswith("Claude account in use: two@example.com"), "and then switches, and the chip follows", v)
-    ok(sql("select count(*) from events where kind = 'account_switched' and detail like 'Switched to Account-2%'") == "1", "the switch is in the activity log", sql("select kind, detail from events where kind like 'account%'"))
-    out = subprocess.run([BIN, "mcp"], input='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"account_switch","arguments":{"to":"1"}}}\n', capture_output=True, text=True, env=env, timeout=20).stdout
-    still = json.load(open(os.path.join(WORK, "fakebin", "cswap.json")))["active"]
-    ok('"isError":true' in out and "no tool account_switch" in out and still == 2, "a session cannot switch accounts through its tools", (out, still))
+    if section("sessions page"):
+        v, log = browse("index.html", NATIVE, open_dd("all"), choose("all", "opus"), TOAST)
+        envfile = open(os.path.join(WORK, "home", ".agent-agent", "env")).read()
+        ok("EXCEPTION" not in log and "AA_JUDGE_MODEL=opus" in envfile and sql("select judge_model from sessions where id='%s'" % SID) == "", "choosing a model on the Sessions page sets it for every session", (v, envfile, log))
+        ok(v[:2] == [0, "haiku|sonnet|opus|fable"], "…from the same kind of dropdown", v)
+        v, log = browse(session, SELECTED)
+        ok(v[:1] == ["Default (opus)"], "the session then follows it", v)
+        fresh_goal()
+        v, log = browse("index.html", click(".gcell", "pause"), click(".gcell", "unpause"))
+        ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed", "Pause and Resume in the goal cell work", (v, events(), log))
+        v, log = browse("index.html", click(".tbl .menu", "pause"), click(".tbl .menu", "unpause"), click(".tbl .menu", "cancel"), CONFIRM)
+        ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed,goal_paused,goal_resumed,goal_cancelled", "so do the row menu's Pause, Resume and Drop", (v, events(), log))
 
-    print("activity page")
-    sql("delete from events; insert into events (session_id, kind, detail, created_at) select '%s', case when i %% 2 = 0 then 'nudge' else 'verdict' end, 'row ' || i, now() - (i || ' seconds')::interval from generate_series(1, 130) i" % SID)
-    PAGE = "(() => [document.querySelectorAll('#tl .ev').length, (document.querySelector('#tl .ev .d') || {}).textContent, (document.querySelector('#pager .pager') || {}).textContent].join(' / '))()"
-    def pg(which):
-        return "(() => { const b = document.querySelector('#pager [data-pg=\"%s\"]'); if (!b || b.disabled) return 'no button'; b.click(); return 'clicked'; })()" % which
-    CHIP = "(() => { document.querySelector('#chips [data-f=\"nudges\"]').click(); return 'clicked'; })()"
-    v, log = browse("activity.html", PAGE, pg("1"), PAGE, pg("1"), PAGE, pg("first"), PAGE, CHIP, PAGE)
-    ok("EXCEPTION" not in log and v[0].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[0], "the Activity page shows fifty events and a pager", (v, log))
-    ok(v[2].startswith("50 / row 51 / 51–100 of 130") and v[4].startswith("30 / row 101 / 101–130 of 130"), "Older goes through the pages to the last one", v)
-    ok(v[6].startswith("50 / row 1 / 1–50 of 130"), "Newest goes back to the first", v)
-    ok(v[8].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[8], "a filter starts again from its first page", v)
+    if section("goals page"):
+        fresh_goal()
+        sql("insert into samples (at, session_id, machine, status, has_goal) select date_trunc('minute', now()) - (i || ' minutes')::interval, '%s', 'browsertest', case when i %% 4 = 0 then 'idle' else 'busy' end, true from generate_series(1, 120) i" % SID)
+        sql("insert into events (session_id, kind, detail, created_at) values ('%s', 'nudge', '1/25', now() - interval '50 minutes'), ('%s', 'wake', 'goal', now() - interval '20 minutes')" % (SID, SID))
+        sql("update goals set created_at = now() - interval '2 hours'")
+        LOOK = "(() => [document.querySelectorAll('#sits .sit').length, [...document.querySelectorAll('#sits .sit .v')].map((x) => x.textContent).join(','), document.querySelectorAll('#lanes svg.chart rect[fill]').length > 3, document.querySelectorAll('#lanes svg.chart .mk').length, document.querySelectorAll('#open .goalc').length, (document.querySelector('#open .goalc .pill') || {}).textContent, (document.querySelector('#open .gstats .v') || {}).textContent].join(' / '))()"
+        TILE = "(() => { document.querySelector('#sits [data-f=\"done\"]').click(); return 'clicked'; })()"
+        COUNT = "(() => document.querySelectorAll('#open .goalc').length + ' cards, ' + document.querySelectorAll('#done .gdone').length + ' finished, ' + document.querySelector('#totals').textContent)()"
+        v, log = browse("goals.html", LOOK, click("#open .goalc", "pause"), LOOK, click("#open .goalc", "unpause"), TILE, COUNT)
+        ok("EXCEPTION" not in log and v[0].startswith("5 / 1,0,0,0,0 / true / 2 / 1 / Working now / "), "the Goals page: five tiles, a lane with what the session did and each push, and a card for the goal", (v, log))
+        ok("1 h 30 min working" in v[0] and "min stopped" in v[0], "the card says where the time went", v[0])
+        ok(v[2].startswith("5 / 0,0,0,1,0 / ") and "/ Paused /" in v[2] and events() == "goal_paused,goal_resumed", "Pause and Resume on the card work, and the tiles follow", (v, events()))
+        ok(v[5:6] == ["0 cards, 0 finished, 0 of 1 goals · only finished Show all"], "a tile filters the page", v)
 
-    print("folders")
-    post("/hook", {"input": dict(hook_event_name="SessionStart", session_id="eeeeeeee-0000-0000-0000-0000000000c5", cwd="/tmp/clickproj", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
-    # every folder gets a header (one session or more), so no row looks like it is in the folder above
-    GRP = "(() => { const h = [...document.querySelectorAll('#rows tr.grp')], cp = h.find((x) => x.dataset.fold === '/tmp/clickproj'); return [h.length, new Set(h.map((x) => x.dataset.fold)).size, document.querySelectorAll('#rows tr[data-href]').length - document.querySelectorAll('#rows tr.in-grp').length, cp ? cp.querySelector('.grp-n').textContent : 'no clickproj'].join(' / '); })()"
-    TOG = "(() => { document.querySelector('#grp').click(); return 'clicked'; })()"
-    v, log = browse("index.html", GRP, TOG, GRP, TOG, GRP)
-    g = (v[0] if v else "").split(" / ")
-    ok("EXCEPTION" not in log and len(g) == 4 and g[0] == g[1] and g[2] == "0" and g[3] == "1 Claude Code \u00b7 1 Codex", "every folder has a header and every session is under one; sessions in the same folder share it", (v, log))
-    ok(v[2:3] and v[2].startswith("0 / 0 / ") and v[4:5] == v[:1], "Group by folder turns it off and on", v)
-    FOLD = "(() => { document.querySelector('#rows tr[data-fold=\"/tmp/clickproj\"] .grp-tg').click(); return 'clicked'; })()"
-    SHUT = "(() => { const h = document.querySelector('#rows tr[data-fold=\"/tmp/clickproj\"]'); return [document.querySelectorAll('#rows tr.in-grp').length, h.classList.contains('folded'), (h.querySelector('.grp-sum') || {}).textContent || ''].join(' / '); })()"
-    v, log = browse("index.html", SHUT, FOLD, SHUT, FOLD, SHUT)
-    a, b = (v[0] if v else "0").split(" / ")[0], (v[2] if len(v) > 2 else "0").split(" / ")[0]
-    ok("EXCEPTION" not in log and len(v) == 5 and int(a) - int(b) == 2 and " / true / " in v[2] and "idle" in v[2] and v[4] == v[0], "a click on a folder folds its sessions into one line and back", (v, log))
+        v, log = browse("goals.html", "[...document.querySelectorAll('#shares .shr')].map((x) => x.querySelector('.shr-v').textContent).join(',')")
+        ok("EXCEPTION" not in log and len(v) == 1 and v[0] in ("75% of 2 h", "76% of 1 h 59 min", "75% of 1 h 59 min"), "the share of its time the goal was worked on is drawn", (v, log))
+        sql("insert into goals (id, session_id, text, status, max_nudges, created_at, updated_at) select -i, '%s', 'finished ' || i, 'done', 25, now() - interval '2 days', now() - (i || ' hours')::interval from generate_series(1, 20) i" % SID)
+        FIGS = "(() => [document.querySelectorAll('#fin svg.chart').length, document.querySelectorAll('#done .gdone').length].join(' / '))()"
+        v, log = browse("goals.html", FIGS, "(() => { document.querySelectorAll('#done .gdone')[2].click(); return 'clicked'; })()", "document.querySelectorAll('#open .goalc').length + ' ' + document.querySelector('#open .gtxt').textContent")
+        ok("EXCEPTION" not in log and v == ["1 / 20", "clicked", "1 finished 3"], "goals finished a day are drawn, and a finished goal opens for reading", (v, log))
+        fits("goals.html")
 
-    print("task board")
-    post("/op", {"op": "task_add", "args": {"title": "label the new speakers", "note": "212 to 214"}})
-    COLS = "(() => [...document.querySelectorAll('#kanban .kcol')].map((c) => c.dataset.col + ':' + [...c.querySelectorAll('.kc[data-task] .kc-t')].map((t) => t.textContent).join(',')).join(' | '))()"
-    MOVE = "(() => { const b = document.querySelector('#kanban [data-mv][data-to=\"doing\"]'); if (!b) return 'no move button'; b.click(); return 'clicked'; })()"
-    ADD = "(() => { document.querySelector('#add-task').click(); const s = document.querySelector('.scrim:not([hidden])'); s.querySelector('#tt').value = 'write it up'; s.querySelector('[data-go]').click(); return 'clicked'; })()"
-    v, log = browse("board.html", COLS, MOVE, COLS, ADD, COLS)
-    ok("EXCEPTION" not in log and v[:1] == ["todo:label the new speakers | doing: | blocked: | done:"], "the card is in To do", (v, log))
-    ok(v[2:3] == ["todo: | doing:label the new speakers | blocked: | done:"] and sql("select status from tasks where title='label the new speakers'") == "doing", "Move to in progress moves it", v)
-    ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
+    if section("messages page"):
+        MSG = "(() => [document.querySelectorAll('#tiles .stat').length, (document.querySelector('#tiles .stat .v') || {}).textContent, document.querySelectorAll('#perday svg.chart').length, [...document.querySelectorAll('#pairs .sk-node')].map((x) => x.textContent).join(','), (document.querySelector('#feed .msg .hd') || {}).textContent.includes('read after')].join(' / '))()"
+        sql("update messages set delivered_at = created_at + interval '5 seconds'")
+        v, log = browse("messages.html", MSG)
+        ok("EXCEPTION" not in log and v[:1] == ["4 / 1 / 1 / you1,%s1 / true" % name], "the Messages page has its tiles, the per-day chart and who writes to whom", (v, log))
 
-    print("resources page")
-    post("/op", {"op": "claim", "session": SID, "args": {"resource": "gpu-1024:0-3", "note": "pseudo-labels"}})
-    ROWS = "(() => [...document.querySelectorAll('#locks .clm .t')].map((t) => t.textContent).join(',') + ' / ' + document.querySelectorAll('#sidebar .nav-item[href=\"resources.html\"]').length)()"
-    REL = "(() => { const b = document.querySelector('#locks [data-release]'); if (!b) return 'no release button'; b.click(); return 'clicked'; })()"
-    FIGS = "(() => [document.querySelectorAll('#held .ck-g.live').length, document.querySelectorAll('#map .gc.free').length, document.querySelector('#map .gm-f').textContent, document.querySelectorAll('#hours .hb').length].join(' / '))()"
-    PICK = "(() => { document.querySelector('#map [data-who]').click(); return document.querySelector('#unpick').textContent; })()"
-    v, log = browse("resources.html", FIGS, PICK, "document.querySelector('#unpick').textContent")
-    ok("EXCEPTION" not in log and v[:1] == ["1 / 4 / 4 free / 1"] and v[2:3] == ["Only %s" % sql("select name from sessions where id='%s'" % SID)], "the claim is drawn over time, on the map of free GPUs and in GPU-hours, and can be picked", (v, log))
-    fits("resources.html")
-    v, log = browse("resources.html", ROWS, REL, CONFIRM, ROWS)
-    ok("EXCEPTION" not in log and v[:1] == ["gpu-1024:0-3 / 1"], "the claim is on the Resources page, which the sidebar links to", (v, log))
-    ok(v[3:4] == [" / 1"] and sql("select count(*) from locks") == "0", "Release lets it go", (v, sql("select resource from locks")))
+        sql("insert into messages (from_session, from_name, to_session, body, created_at, delivered_at) select '%s', '%s', '%s', 'note ' || i, now() - (i || ' minutes')::interval, now() from generate_series(1, 30) i" % (SID, name, SID))
+        PAGE = "(() => [document.querySelector('#totals').textContent, (document.querySelector('#pager .pager') || {}).textContent || 'no pager', document.querySelectorAll('#feed .msg').length].join(' / '))()"
+        OLDER = "(() => { document.querySelector('#pager [data-pg=\"1\"]').click(); return 'clicked'; })()"
+        WAIT = "new Promise((r) => setTimeout(r, 800)).then(() => 1)"
+        NODE = "(() => { const g = [...document.querySelectorAll('#pairs .sk-node')].find((x) => x.textContent.startsWith('you')); if (!g) return 'no node'; g.dispatchEvent(new MouseEvent('click', { bubbles: true })); return 'clicked'; })()"
+        v, log = browse("messages.html", PAGE, OLDER, WAIT, PAGE, NODE, WAIT, "location.search", PAGE)
+        ok("EXCEPTION" not in log and v[:1] == ["31 of 31 messages / 1\u201325 of 31Page 1 of 2NewerOlder / 25"], "the message list comes 25 at a time, with a pager", (v, log))
+        ok(v[3:4] == ["31 of 31 messages / 26\u201331 of 31Page 2 of 2NewerOlder / 6"], "Older shows the rest", v)
+        ok(v[6:8] == ["?from=you", "1 of 31 messages / no pager / 1"], "picking a sender in who-writes-to-whom shows only theirs, and says so in the address", v)
+        v, log = browse("messages.html?from=%s&to=%s" % (name, name), PAGE)
+        READ = "(() => { document.querySelector('#feed .bd').click(); return [...document.querySelectorAll('#reads .hb-track b')].map((x) => x.textContent).join(',') + ' / ' + document.querySelectorAll('#feed .msg.open').length; })()"
+        r, rlog = browse("messages.html", READ)
+        ok("EXCEPTION" not in rlog and len(r) == 1 and r[0].endswith(" / 1") and sum(map(int, r[0].split(" / ")[0].split(","))) == 31, "how long until they are read counts every message, and a click opens one", (r, rlog))
+        fits("messages.html")
+        ok(v[:1] == ["30 of 31 messages / 1\u201325 of 30Page 1 of 2NewerOlder / 25"], "a from and to in the address filter the list", (v, log))
 
-    print("rename")
-    RN = "(() => { const b = document.querySelector('#rows tr[data-href*=\"%s\"] .rn-btn'); if (!b) return 'no rename button'; b.click(); const m = document.querySelector('.scrim:not([hidden])'); if (!m) return 'no dialog'; const ideas = [...m.querySelectorAll('[data-idea]')].map((x) => x.textContent).join(','); m.querySelector('#rn').value = 'click-renamed'; m.querySelector('[data-go]').click(); return ideas; })()" % SID
-    v, log = browse("index.html", RN, "(() => [...document.querySelectorAll('#rows .nm .t')].map((t) => t.textContent).join(','))()")
-    ok("EXCEPTION" not in log and "clickproj" in (v[:1] or [""])[0], "each session has a rename button, and the dialog offers names from its folder", (v, log))
-    ok(sql("select name from sessions where id='%s'" % SID) == "click-renamed" and "click-renamed" in (v[1:2] or [""])[0], "Rename renames it", (v, sql("select name from sessions where id='%s'" % SID)))
+    if section("claude accounts"):
+        CHIPT = "(() => { const b = document.querySelector('#tb-acct [data-menu-toggle]'); return b ? b.getAttribute('title') : 'no account chip'; })()"
+        OPEN = "(() => { document.querySelector('#tb-acct [data-menu-toggle]').click(); return 'clicked'; })()"
+        MENU = "(() => { const m = document.querySelector('#tb-acct .menu:not([hidden])'); if (!m) return 'menu closed'; return [...m.querySelectorAll('.arow')].map((r) => r.querySelector('strong').textContent + (r.classList.contains('on') ? '*' : '') + ':' + r.querySelectorAll('.aw').length + ':' + !!r.querySelector('[data-acct-switch]')).join(' | '); })()"
+        SWITCH = "(() => { const b = document.querySelector('#tb-acct [data-acct-switch]'); if (!b) return 'no Switch'; b.click(); return (document.querySelector('.scrim:not([hidden]) h2') || {}).textContent || 'no dialog'; })()"
+        v, log = browse("index.html", CHIPT, OPEN, MENU, SWITCH, CONFIRM, TOAST, "new Promise((r) => setTimeout(r, 1500)).then(() => 1)", CHIPT)
+        ok("EXCEPTION" not in log and v[0].startswith("Claude account in use: one@example.com") and "5 h 12%" in v[0], "the top bar shows the Claude account in use and its usage", (v, log))
+        ok(v[2] == "one@example.com*:2:false | two@example.com:2:true | Codex:2:false", "its menu lists each account with its 5-hour and 7-day usage, and Switch on the others", v)
+        ok(v[0].endswith("| Codex: 5 h 40% \u00b7 7 days 53%"), "Codex's quota is in the top bar too, read from its last turn", v[0])
+        CX = "(() => { document.querySelector('#tb-acct [data-menu-toggle]').click(); const m = document.querySelector('#tb-acct .menu:not([hidden])'); const h = m && [...m.querySelectorAll('.amenu-h')].find((x) => x.textContent.startsWith('Codex')); return h ? h.nextElementSibling.textContent.replace(/\\s+/g, ' ').trim() : 'no Codex section'; })()"
+        FACE = "(() => [...document.querySelectorAll('#tb-acct .aq')].map((q) => [...q.children].map((w) => w.textContent).join(' ')).join(' | '))()"
+        cv, clog = browse("index.html", "new Promise((r) => setTimeout(r, 800)).then(() => 1)", FACE, CX)
+        ok(cv[1:2] and re.fullmatch(r"5h\d+% 7d\d+% \| 5h40% 7d53%", cv[1]), "the chip itself reads out each window's percent, Claude's and Codex's", (cv, clog))
+        cv = cv[:1] + cv[2:]
+        ok("ChatGPT Plus" in (cv[1:2] or [""])[0] and "40%" in cv[1] and "53%" in cv[1], "…and its menu has a Codex section with both windows", (cv, clog))
+        ok(v[3] == "Switch Claude Code to two@example.com?" and v[4] == "clicked", "Switch asks first", v)
+        ok("Switched to Account-2 (two@example.com)" in v[5] and v[7].startswith("Claude account in use: two@example.com"), "and then switches, and the chip follows", v)
+        ok(sql("select count(*) from events where kind = 'account_switched' and detail like 'Switched to Account-2%'") == "1", "the switch is in the activity log", sql("select kind, detail from events where kind like 'account%'"))
+        out = subprocess.run([BIN, "mcp"], input='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"account_switch","arguments":{"to":"1"}}}\n', capture_output=True, text=True, env=env, timeout=20).stdout
+        still = json.load(open(os.path.join(WORK, "fakebin", "cswap.json")))["active"]
+        ok('"isError":true' in out and "no tool account_switch" in out and still == 2, "a session cannot switch accounts through its tools", (out, still))
+
+    if section("activity page"):
+        sql("delete from events; insert into events (session_id, kind, detail, created_at) select '%s', case when i %% 2 = 0 then 'nudge' else 'verdict' end, 'row ' || i, now() - (i || ' seconds')::interval from generate_series(1, 130) i" % SID)
+        PAGE = "(() => [document.querySelectorAll('#tl .ev').length, (document.querySelector('#tl .ev .d') || {}).textContent, (document.querySelector('#pager .pager') || {}).textContent].join(' / '))()"
+        def pg(which):
+            return "(() => { const b = document.querySelector('#pager [data-pg=\"%s\"]'); if (!b || b.disabled) return 'no button'; b.click(); return 'clicked'; })()" % which
+        CHIP = "(() => { document.querySelector('#chips [data-f=\"nudges\"]').click(); return 'clicked'; })()"
+        v, log = browse("activity.html", PAGE, pg("1"), PAGE, pg("1"), PAGE, pg("first"), PAGE, CHIP, PAGE)
+        ok("EXCEPTION" not in log and v[0].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[0], "the Activity page shows fifty events and a pager", (v, log))
+        ok(v[2].startswith("50 / row 51 / 51–100 of 130") and v[4].startswith("30 / row 101 / 101–130 of 130"), "Older goes through the pages to the last one", v)
+        ok(v[6].startswith("50 / row 1 / 1–50 of 130"), "Newest goes back to the first", v)
+        ok(v[8].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[8], "a filter starts again from its first page", v)
+
+    if section("folders"):
+        post("/hook", {"input": dict(hook_event_name="SessionStart", session_id="eeeeeeee-0000-0000-0000-0000000000c5", cwd="/tmp/clickproj", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
+        # every folder gets a header (one session or more), so no row looks like it is in the folder above
+        GRP = "(() => { const h = [...document.querySelectorAll('#rows tr.grp')], cp = h.find((x) => x.dataset.fold === '/tmp/clickproj'); return [h.length, new Set(h.map((x) => x.dataset.fold)).size, document.querySelectorAll('#rows tr[data-href]').length - document.querySelectorAll('#rows tr.in-grp').length, cp ? cp.querySelector('.grp-n').textContent : 'no clickproj'].join(' / '); })()"
+        TOG = "(() => { document.querySelector('#grp').click(); return 'clicked'; })()"
+        v, log = browse("index.html", GRP, TOG, GRP, TOG, GRP)
+        g = (v[0] if v else "").split(" / ")
+        ok("EXCEPTION" not in log and len(g) == 4 and g[0] == g[1] and g[2] == "0" and g[3] == "1 Claude Code \u00b7 1 Codex", "every folder has a header and every session is under one; sessions in the same folder share it", (v, log))
+        ok(v[2:3] and v[2].startswith("0 / 0 / ") and v[4:5] == v[:1], "Group by folder turns it off and on", v)
+        FOLD = "(() => { document.querySelector('#rows tr[data-fold=\"/tmp/clickproj\"] .grp-tg').click(); return 'clicked'; })()"
+        SHUT = "(() => { const h = document.querySelector('#rows tr[data-fold=\"/tmp/clickproj\"]'); return [document.querySelectorAll('#rows tr.in-grp').length, h.classList.contains('folded'), (h.querySelector('.grp-sum') || {}).textContent || ''].join(' / '); })()"
+        v, log = browse("index.html", SHUT, FOLD, SHUT, FOLD, SHUT)
+        a, b = (v[0] if v else "0").split(" / ")[0], (v[2] if len(v) > 2 else "0").split(" / ")[0]
+        ok("EXCEPTION" not in log and len(v) == 5 and int(a) - int(b) == 2 and " / true / " in v[2] and "idle" in v[2] and v[4] == v[0], "a click on a folder folds its sessions into one line and back", (v, log))
+
+    if section("task board"):
+        post("/op", {"op": "task_add", "args": {"title": "label the new speakers", "note": "212 to 214"}})
+        COLS = "(() => [...document.querySelectorAll('#kanban .kcol')].map((c) => c.dataset.col + ':' + [...c.querySelectorAll('.kc[data-task] .kc-t')].map((t) => t.textContent).join(',')).join(' | '))()"
+        MOVE = "(() => { const b = document.querySelector('#kanban [data-mv][data-to=\"doing\"]'); if (!b) return 'no move button'; b.click(); return 'clicked'; })()"
+        ADD = "(() => { document.querySelector('#add-task').click(); const s = document.querySelector('.scrim:not([hidden])'); s.querySelector('#tt').value = 'write it up'; s.querySelector('[data-go]').click(); return 'clicked'; })()"
+        v, log = browse("board.html", COLS, MOVE, COLS, ADD, COLS)
+        ok("EXCEPTION" not in log and v[:1] == ["todo:label the new speakers | doing: | blocked: | done:"], "the card is in To do", (v, log))
+        ok(v[2:3] == ["todo: | doing:label the new speakers | blocked: | done:"] and sql("select status from tasks where title='label the new speakers'") == "doing", "Move to in progress moves it", v)
+        ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
+
+    if section("resources page"):
+        post("/op", {"op": "claim", "session": SID, "args": {"resource": "gpu-1024:0-3", "note": "pseudo-labels"}})
+        ROWS = "(() => [...document.querySelectorAll('#locks .clm .t')].map((t) => t.textContent).join(',') + ' / ' + document.querySelectorAll('#sidebar .nav-item[href=\"resources.html\"]').length)()"
+        REL = "(() => { const b = document.querySelector('#locks [data-release]'); if (!b) return 'no release button'; b.click(); return 'clicked'; })()"
+        FIGS = "(() => [document.querySelectorAll('#held .ck-g.live').length, document.querySelectorAll('#map .gc.free').length, document.querySelector('#map .gm-f').textContent, document.querySelectorAll('#hours .hb').length].join(' / '))()"
+        PICK = "(() => { document.querySelector('#map [data-who]').click(); return document.querySelector('#unpick').textContent; })()"
+        v, log = browse("resources.html", FIGS, PICK, "document.querySelector('#unpick').textContent")
+        ok("EXCEPTION" not in log and v[:1] == ["1 / 4 / 4 free / 1"] and v[2:3] == ["Only %s" % sql("select name from sessions where id='%s'" % SID)], "the claim is drawn over time, on the map of free GPUs and in GPU-hours, and can be picked", (v, log))
+        fits("resources.html")
+        v, log = browse("resources.html", ROWS, REL, CONFIRM, ROWS)
+        ok("EXCEPTION" not in log and v[:1] == ["gpu-1024:0-3 / 1"], "the claim is on the Resources page, which the sidebar links to", (v, log))
+        ok(v[3:4] == [" / 1"] and sql("select count(*) from locks") == "0", "Release lets it go", (v, sql("select resource from locks")))
+
+    if section("rename"):
+        RN = "(() => { const b = document.querySelector('#rows tr[data-href*=\"%s\"] .rn-btn'); if (!b) return 'no rename button'; b.click(); const m = document.querySelector('.scrim:not([hidden])'); if (!m) return 'no dialog'; const ideas = [...m.querySelectorAll('[data-idea]')].map((x) => x.textContent).join(','); m.querySelector('#rn').value = 'click-renamed'; m.querySelector('[data-go]').click(); return ideas; })()" % SID
+        v, log = browse("index.html", RN, "(() => [...document.querySelectorAll('#rows .nm .t')].map((t) => t.textContent).join(','))()")
+        ok("EXCEPTION" not in log and "clickproj" in (v[:1] or [""])[0], "each session has a rename button, and the dialog offers names from its folder", (v, log))
+        ok(sql("select name from sessions where id='%s'" % SID) == "click-renamed" and "click-renamed" in (v[1:2] or [""])[0], "Rename renames it", (v, sql("select name from sessions where id='%s'" % SID)))
+    ok(ran == GROUPS[PART], "every section of the group ran", ran)
 finally:
     daemon.terminate()
     subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], stderr=subprocess.DEVNULL)

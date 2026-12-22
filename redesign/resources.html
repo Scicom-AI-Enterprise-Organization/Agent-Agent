@@ -35,26 +35,27 @@
       <div class="stats slim" id="tiles"></div>
 
       <div class="fitgrid r-main">
-        <div class="card">
+        <div class="card r-time">
           <div class="card-head">
             <div><h2><i data-icon="cpu"></i>Who held what</h2><p>Unused GPUs are left out. Pick a block to follow its session.</p></div>
             <div class="row"><button class="btn sm ghost" id="unpick" hidden></button><div class="seg" id="range" role="group" aria-label="Time range"><button data-r="24h" aria-pressed="true">24 hours</button><button data-r="7d" aria-pressed="false">7 days</button></div></div>
           </div>
           <div class="card-body pane" id="held-pane"><div id="held"></div></div>
         </div>
-        <div class="fitcol">
-          <div class="card">
-            <div class="card-head"><h2><i data-icon="layout-grid"></i>GPUs right now</h2><div class="legend"><span><i class="ck live"></i>Claimed</span><span><i class="ck free"></i>Free</span></div></div>
-            <div class="card-body"><div class="gmap" id="map"></div></div>
-          </div>
-          <div class="card grow">
-            <div class="tabs in-card" id="tabs" role="tablist"></div>
-            <div class="pane" id="locks" role="tabpanel"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2><i data-icon="chart-column"></i>GPU-hours by session</h2><span class="hint" id="gh-sub"></span></div>
-            <div class="card-body"><div id="hours"></div></div>
-          </div>
+      </div>
+
+      <div class="fitgrid r-low">
+        <div class="card">
+          <div class="card-head"><h2><i data-icon="layout-grid"></i>GPUs right now</h2><div class="legend"><span><i class="ck live"></i>Claimed</span><span><i class="ck free"></i>Free</span></div></div>
+          <div class="card-body pane"><div class="gmap" id="map"></div></div>
+        </div>
+        <div class="card">
+          <div class="tabs in-card" id="tabs" role="tablist"></div>
+          <div class="pane" id="locks" role="tabpanel"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2><i data-icon="chart-column"></i>GPU-hours by session</h2><span class="hint" id="gh-sub"></span></div>
+          <div class="card-body pane"><div id="hours"></div></div>
         </div>
       </div>
     </main>
@@ -141,13 +142,13 @@
       emptyText: !VIEW ? "Loading…" : q ? "Nothing matches the search." : "Nothing was claimed in this window.",
     });
 
-    const hours = {}, MAX = UI.fits() && innerHeight < 840 ? 3 : 5;
+    const hours = {}, MAX = 6;
     inWin.forEach((u) => { const s = spot(u, size), h = (Math.min(+new Date(u.to), until) - Math.max(+new Date(u.from), since)) / 36e5; if (s.ids && h > 0) hours[u.holder] = (hours[u.holder] || 0) + h * s.ids.length; });
     const top = Object.entries(hours).sort((a, b) => b[1] - a[1]), sum = top.reduce((a, x) => a + x[1], 0);
     const shown = top.slice(0, top.length > MAX ? MAX - 1 : MAX), hidden = top.slice(shown.length).find((x) => x[0] === who);
     if (hidden) shown[shown.length - 1] = hidden; // the picked session is always among the bars
     const kept = new Set(shown.map((x) => x[0])), others = top.filter((x) => !kept.has(x[0]));
-    $("#gh-sub").textContent = sum ? `${Math.round(sum).toLocaleString("en-US")} claimed in ${range === "7d" ? "7 days" : "24 hours"}` : "";
+    $("#gh-sub").textContent = sum ? `${Math.round(sum).toLocaleString("en-US")} h` : "";
     const bars = shown.map(([name, value]) => ({ name, value }));
     if (others.length) bars.push({ name: `${others.length} others`, value: others.reduce((a, x) => a + x[1], 0), color: "var(--s-off)", note: others.map((x) => x[0]).join(", ") });
     Charts.hbars($("#hours"), {

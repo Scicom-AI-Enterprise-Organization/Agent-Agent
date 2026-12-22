@@ -2,17 +2,22 @@
 // usage: node cdp.mjs <url> <js-step>...   Each step is evaluated in the page, then 1.5 s pass before the next.
 // Prints what each step returned, every POST the page made, and any exception thrown in the page.
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const [url, ...steps] = process.argv.slice(2);
 const W = +(process.env.W || 1100), H = +(process.env.H || 640);
-const chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=9333",
-  "--user-data-dir=" + mkdtempSync(join(tmpdir(), "agent-agent-chrome-")), `--window-size=${W},${H}`, "about:blank"], { stdio: "ignore" });
+// Chrome picks a free port and writes it in its own profile, so this never talks to a Chrome another run left behind
+const profile = mkdtempSync(join(tmpdir(), "agent-agent-chrome-"));
+const chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=0",
+  "--user-data-dir=" + profile, `--window-size=${W},${H}`, "about:blank"], { stdio: "ignore" });
+const stop = (why) => { console.log(why); chrome.kill(); process.exit(1); };
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop("STOPPED by " + sig));
+setTimeout(() => stop("TIMEOUT after 90 s"), 90000).unref();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   let tab;
-  for (let i = 0; i < 40 && !tab; i++) { await sleep(250); try { tab = (await (await fetch("http://127.0.0.1:9333/json")).json()).find((t) => t.type === "page"); } catch {} }
+  for (let i = 0; i < 40 && !tab; i++) { await sleep(250); try { const port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]; tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {} }
   const ws = new WebSocket(tab.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));
   let id = 0; const wait = new Map();
