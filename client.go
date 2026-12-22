@@ -339,7 +339,7 @@ var mcpTools = []tool{
 		schemaOf([]string{"resource"}, map[string]string{"resource": "stable name others would use too: gpu-1024:4-6, node-3, node-3:0-5, port-8091, youtube", "minutes": "how long you need it (default 60)", "note": "what you are doing with it", "shared": "\"true\" if others may use it at the same time (they still see that you do)", "queue": "\"true\" to wait in line when it is taken"})},
 	{"release", "Release a resource you claimed as soon as you are done with it (it passes to whoever waits for it), or stop waiting for one.",
 		schemaOf([]string{"resource"}, map[string]string{"resource": "the resource name"})},
-	{"resources", "List the shared resources in use right now (who, what for, until when) and who is waiting for which. Check it before you pick a GPU or a node.",
+	{"resources", "List the shared resources in use right now (who, what for, until when) who is waiting for which, and GPUs that are busy without a claim (production services). Check it before you pick a GPU or a node.",
 		schemaOf(nil, nil)},
 	{"task_add", "Add a card to the task board (a kanban every session and the user can see: to do, in progress, blocked, done). Use one card per piece of work, so everyone can see what is finished and what is still going on. Give it to another session with assign to hand work over: it is told.",
 		schemaOf([]string{"title"}, map[string]string{"title": "the piece of work, short", "note": "optional detail: what done looks like, where things are", "status": "todo (default), doing, blocked or done", "assign": "optional: me, a session's name, or nobody. A card you add as doing or blocked is yours unless you say otherwise"})},

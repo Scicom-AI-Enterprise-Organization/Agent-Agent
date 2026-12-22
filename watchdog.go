@@ -33,6 +33,7 @@ func (s *Server) sweep(ctx context.Context) error {
 	cfg := s.c()
 	s.ticks++
 	s.heartbeat(ctx)
+	s.loadBoxes(ctx)
 	if s.ticks%4 == 1 { // about once a minute
 		s.scan(ctx)
 	}

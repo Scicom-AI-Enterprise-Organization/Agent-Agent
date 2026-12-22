@@ -54,9 +54,9 @@ func resParts(r string) (box, part string, ids map[int]bool) {
 	r = strings.ToLower(strings.TrimSpace(r))
 	i := strings.LastIndex(r, ":")
 	if i < 0 {
-		return r, "", nil
+		return canonBox(r), "", nil
 	}
-	box, part = r[:i], r[i+1:]
+	box, part = canonBox(r[:i]), r[i+1:]
 	ids = map[int]bool{}
 	for _, f := range strings.Split(part, ",") {
 		f = strings.TrimSpace(f)
@@ -212,6 +212,7 @@ func (st *Store) claim(ctx context.Context, sess *Session, resource, note string
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('agent-agent locks'))`); err != nil {
 		return nil, nil, err
 	}
+	resource = canonRes(resource)
 	box, _, _ := resParts(resource)
 	rows, err := tx.Query(ctx, `SELECT l.resource, l.session_id, coalesce(s.name, l.holder), l.note, l.shared, l.claimed_at, l.expires_at
 		FROM locks l LEFT JOIN sessions s ON s.id=l.session_id
@@ -280,9 +281,16 @@ func (s *Server) lockOp(ctx context.Context, op string, me *Session, a map[strin
 		if m, err := strconv.Atoi(strings.TrimSpace(a["minutes"])); err == nil && m > 0 {
 			d = time.Duration(m) * time.Minute
 		}
+		res = canonRes(res)
 		shared, queue := a["shared"] == "true", a["queue"] == "true"
 		note := strings.TrimSpace(a["note"])
 		st.expireLocks(ctx)
+		had := false // extending its own claim: what runs there is its own
+		if mine, err := st.locks(ctx); err == nil {
+			for _, x := range mine {
+				had = had || (x.SessionID == me.ID && strings.EqualFold(x.Resource, res))
+			}
+		}
 		l, held, err := st.claim(ctx, me, res, note, d, shared)
 		if err != nil {
 			return "", err
@@ -324,11 +332,26 @@ func (s *Server) lockOp(ctx context.Context, op string, me *Session, a map[strin
 			kind = " (shared)"
 		}
 		st.Event(ctx, me.ID, "claimed", fmt.Sprintf("%s%s until %s", res, kind, l.ExpiresAt.Local().Format("01-02 15:04")))
-		return fmt.Sprintf("%s is yours%s until %s. Call claim again to extend it, release when you are done.",
-			res, kind, l.ExpiresAt.Local().Format("15:04")), nil
+		out := fmt.Sprintf("%s is yours%s until %s. Call claim again to extend it, release when you are done.",
+			res, kind, l.ExpiresAt.Local().Format("15:04"))
+		var before []Lock // what was claimed besides this: whatever else is busy, nobody has answered for
+		if all, err := st.locks(ctx); err == nil {
+			for _, x := range all {
+				if !strings.EqualFold(x.Resource, l.Resource) || x.SessionID != l.SessionID {
+					before = append(before, x)
+				}
+			}
+		}
+		if !had {
+			if busy := gpuUseText(s.gpuStates(5*time.Second, res), before, res); busy != "" {
+				out += " Careful: nvidia-smi shows something running there that no session had claimed: " + strings.TrimSpace(strings.ReplaceAll(busy, "\n", "; ")) +
+					". It may be a production service. Unless it is yours, leave it alone, and claim other GPUs if you need them empty."
+			}
+		}
+		return out, nil
 
 	case "release":
-		res := strings.TrimSpace(a["resource"])
+		res := canonRes(a["resource"])
 		q, args := `DELETE FROM locks WHERE lower(resource)=lower($1)`, []any{res}
 		if me != nil { // a session can only let go of its own
 			q, args = q+` AND session_id=$2`, append(args, me.ID)
@@ -385,7 +408,8 @@ func (s *Server) lockOp(ctx context.Context, op string, me *Session, a map[strin
 			return "", err
 		}
 		reqs, _ := st.LockRequests(ctx)
-		if len(locks) == 0 && len(reqs) == 0 {
+		busy := gpuUseText(s.gpuStates(8*time.Second, ""), locks, "")
+		if len(locks) == 0 && len(reqs) == 0 && busy == "" {
 			return "Nothing is claimed.", nil
 		}
 		out := locksText(locks)
@@ -401,6 +425,9 @@ func (s *Server) lockOp(ctx context.Context, op string, me *Session, a map[strin
 				}
 				out += "\n"
 			}
+		}
+		if busy != "" {
+			out += "\nBusy without a claim, from nvidia-smi (production services or somebody outside agent-agent; not free):\n" + busy
 		}
 		return out, nil
 	}
@@ -524,7 +551,7 @@ func ytName(r string) bool {
 // onHost: is a claim on this host (gpu-1024:0-4 for "1024", "box1024" or "gpu-1024"), and on these ids if given?
 func onHost(resource, host, ids string) bool {
 	box, _, have := resParts(resource)
-	h := strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(host), "gpu-"), "box")
+	h := strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(canonBox(host)), "gpu-"), "box")
 	b := strings.TrimPrefix(box, "gpu-")
 	if h == "" || !(strings.Contains(b, h) || strings.Contains(h, b)) {
 		return false

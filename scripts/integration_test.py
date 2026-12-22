@@ -25,6 +25,10 @@ base = dict(os.environ, HOME=os.path.join(WORK, "home"), AA_DSN="postgres:///%s?
             AA_JUDGE="none", AA_RESTORE="0", AA_AUTO_RESUME="0", AA_TICK="2s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h",
             AA_DIGEST_AT="", AA_TELEGRAM_API="http://127.0.0.1:7791")
 procs = []
+os.makedirs(os.path.join(WORK, "sshbin"), exist_ok=True)
+shutil.copy(os.path.join(HERE, "fake_ssh.py"), os.path.join(WORK, "sshbin", "ssh"))  # GPU boxes are read over ssh: never a real one here
+base["PATH"] = os.path.join(WORK, "sshbin") + os.pathsep + os.environ["PATH"]
+
 def start(name, port, extra):
     env = dict(base, AA_ADDR="127.0.0.1:%d" % port, AA_MACHINE=name, **extra)
     log = open(os.path.join(WORK, name + ".log"), "w")
@@ -136,6 +140,37 @@ try:
     out = hook(7799, "PostToolUse", B, "/tmp/projB", tool_name="Bash", tool_input={"command": "ls"})
     ok("hold no claim" not in json.dumps(out), "an ordinary command says nothing", out)
     ok("Claim every shared resource" in hook(7799, "SessionStart", B, "/tmp/projB", source="resume")["hookSpecificOutput"]["additionalContext"], "a starting session is told to claim what it uses")
+    sql("delete from locks; delete from lock_requests")
+
+    print("gpu boxes: one name each, and what really runs on them")
+    ok(op(7799, "claim", {"resource": "node-4:2"}, session=A)["ok"], "A claims GPU 2 of node-4")
+    boxfile = os.path.join(WORK, "home", ".agent-agent", "boxes.json")
+    os.makedirs(os.path.dirname(boxfile), exist_ok=True)
+    with open(boxfile, "w") as f:
+        json.dump([{"name": "b300-node4", "aka": ["node-4"], "ssh": ["fakebox"]}, {"name": "b300-node3", "aka": ["node-3"], "ssh": ["downbox"]}], f)
+    for _ in range(40):
+        if sql("select resource from locks") == "b300-node4:2":
+            break
+        time.sleep(0.25)
+    ok(sql("select resource from locks") == "b300-node4:2", "listing the box renames what is claimed on it, without a restart", sql("select resource from locks"))
+    r = op(7799, "claim", {"resource": "gpu-b300-node4:2"}, session=B)
+    ok(not r["ok"] and "b300-node4:2 is held by" in r["text"], "B asking for it under another name is refused", r)
+    r = op(7799, "claim", {"resource": "gpu-b300-node4:0,1"}, session=B)
+    ok(r["ok"] and "Careful" in r["text"] and "GPU 0 (fer Embed-8B, 30 GB)" in r["text"] and "2 (" not in r["text"], "claiming a GPU a service runs on says so", r)
+    r = op(7799, "claim", {"resource": "node-4:0,1"}, session=B)
+    ok(r["ok"] and "Careful" not in r["text"] and sql("select count(*) from locks") == "2", "extending the claim does not say it again", r)
+    ok(op(7799, "release", {"resource": "node-4:0,1"}, session=B)["ok"], "a claim can be released under any of the names")
+    r = op(7799, "resources")
+    ok("Busy without a claim" in r["text"] and "b300-node4: GPU 0 (fer Embed-8B, 30 GB)\n" in r["text"], "resources lists what is busy with no claim", r)
+    g = get(7799, "/api/gpus")
+    ok([b["box"] for b in g["boxes"]] == ["b300-node4", "b300-node3"] and [x["busy"] for x in g["boxes"][0]["gpus"]] == [True, False, True] + [False] * 5 and "refused" in g["boxes"][1]["err"], "the dashboard gets every GPU's state, and why a box did not answer", g)
+    ok("secret" not in json.dumps(g) + r["text"], "nothing else of a command line gets out", g)
+    os.remove(boxfile)
+    for _ in range(40):
+        if not get(7799, "/api/gpus")["boxes"]:
+            break
+        time.sleep(0.25)
+    ok(not get(7799, "/api/gpus")["boxes"], "taking the file away stops the looking")
     sql("delete from locks; delete from lock_requests")
 
     print("task board")
@@ -273,8 +308,12 @@ try:
     # a session asks for the human: the question arrives, the reply goes back and re-opens the goal
     hook(7799, "UserPromptSubmit", B, "/tmp/projB", prompt="goal: deploy the proxy")
     op(7799, "goal_blocked", {"reason": "Which egress IP should I allow-list?"}, session=B)
-    time.sleep(4.5)
-    asks = [m for m in sent() if m["text"].startswith("✋")]
+    for _ in range(80):  # the outbox runs every 3 s, later on a busy machine
+        asks = [m for m in sent() if m["text"].startswith("✋")]
+        if asks:
+            break
+        time.sleep(0.25)
+    time.sleep(0.5)  # it notes the message's id right after sending it
     ok(len(asks) == 1 and "egress IP" in asks[0]["text"], "a blocked goal reaches Telegram with the question", ([m["text"][:60] for m in sent()], sql("select id, kind, title, tg_sent_at is not null, created_at from notifications order by id"), sql("select status from goals where session_id='%s'" % B)))
     tgmsg(5, "use 10.2.3.4", reply_to=asks[0]["message_id"]); time.sleep(2)
     ok("use 10.2.3.4" in sql("select body from messages where to_session='%s' order by id desc limit 1" % B), "replying to it sends the answer to that session")

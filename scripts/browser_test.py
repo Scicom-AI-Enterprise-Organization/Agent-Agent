@@ -3,7 +3,7 @@ The end-to-end test talks to the API; this one makes sure a click on a button ac
 
     make build && python3 scripts/browser_test.py ./agent-agent
 
-It runs its sections in four groups side by side, each with a database, a supervisor and a Chrome of its
+It runs its sections in five groups side by side, each with a database, a supervisor and a Chrome of its
 own. A group's number after the binary runs only that one.
 
 Needs node, Google Chrome and a local Postgres (PGHOST / PGPORT as for integration_test.py)."""
@@ -11,8 +11,8 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
-GROUPS = [["session page", "sessions page", "goals page"], ["send dialog", "messages page"],  # the page lists what the dialog sent
-          ["claude accounts", "activity page", "folders"], ["task board", "resources page", "rename"]]
+GROUPS = [["session page"], ["send dialog", "messages page"],  # the page lists what the dialog sent
+          ["claude accounts", "activity page", "folders"], ["sessions page", "goals page"], ["task board", "resources page", "rename"]]
 if len(sys.argv) < 3:
     runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
     outs = [r.communicate()[0] for r in runs]
@@ -21,13 +21,13 @@ if len(sys.argv) < 3:
     broke = [i for i, r in enumerate(runs) if r.returncode and "\n  FAIL " not in outs[i]]
     print("\n" + ("all passed" if not bad and not broke else "%d failed%s" % (bad, ", group %s broke off" % broke if broke else "")))
     sys.exit(1 if bad or broke else 0)
-PART = int(sys.argv[2])
+PART, T0 = int(sys.argv[2]), time.time()
 WORK = os.path.join(tempfile.gettempdir(), "agent-agent-bt%d" % PART)
 shutil.rmtree(WORK, ignore_errors=True)
 os.makedirs(os.path.join(WORK, "home"))
 PGHOST, PGPORT = os.environ.get("PGHOST", "/tmp"), os.environ.get("PGPORT", "5432")
 PSQL = ["psql", "-h", PGHOST, "-p", PGPORT, "-q"]
-DB, PORT = "agent_agent_browser_test%d" % PART, 7790 + PART
+DB, PORT = "agent_agent_browser_test%d" % PART, 7820 + PART  # clear of the ports integration_test.py uses
 URL = "http://127.0.0.1:%d" % PORT
 SID = "eeeeeeee-0000-0000-0000-000000000005"
 
@@ -96,6 +96,10 @@ with open(os.path.join(cxday, "rollout-2026-12-19T09-00-00-01a28900-0000-7000-80
     f.write(json.dumps({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "type": "event_msg", "payload": {"type": "token_count", "info": None, "rate_limits": {"limit_id": "codex",
         "primary": {"used_percent": 40.0, "window_minutes": 300, "resets_at": int(time.time()) + 7200}, "secondary": {"used_percent": 53.0, "window_minutes": 10080, "resets_at": int(time.time()) + 300000},
         "plan_type": "plus", "rate_limit_reached_type": None}}}) + "\n")
+shutil.copy(os.path.join(HERE, "fake_ssh.py"), os.path.join(WORK, "fakebin", "ssh"))  # GPU boxes are read over ssh: never a real one here
+os.makedirs(os.path.join(WORK, "home", ".agent-agent"), exist_ok=True)
+with open(os.path.join(WORK, "home", ".agent-agent", "boxes.json"), "w") as f:
+    json.dump([{"name": "b300-node4", "aka": ["node-4"], "ssh": ["fakebox"]}], f)
 daemon = subprocess.Popen([BIN, "serve"], env=env, stdout=open(os.path.join(WORK, "log"), "w"), stderr=subprocess.STDOUT)
 try:
     time.sleep(2.5)
@@ -264,14 +268,20 @@ try:
         post("/op", {"op": "claim", "session": SID, "args": {"resource": "gpu-1024:0-3", "note": "pseudo-labels"}})
         ROWS = "(() => [...document.querySelectorAll('#locks .clm .t')].map((t) => t.textContent).join(',') + ' / ' + document.querySelectorAll('#sidebar .nav-item[href=\"resources.html\"]').length)()"
         REL = "(() => { const b = document.querySelector('#locks [data-release]'); if (!b) return 'no release button'; b.click(); return 'clicked'; })()"
-        FIGS = "(() => [document.querySelectorAll('#held .ck-g.live').length, document.querySelectorAll('#map .gc.free').length, document.querySelector('#map .gm-f').textContent, document.querySelectorAll('#hours .hb').length].join(' / '))()"
+        FIGS = "(() => [document.querySelectorAll('#held .ck-g.live').length, document.querySelectorAll('#map .gc.free').length, document.querySelector('#map .gm:last-child .gm-f').textContent, document.querySelectorAll('#hours .hb').length].join(' / '))()"
         PICK = "(() => { document.querySelector('#map [data-who]').click(); return document.querySelector('#unpick').textContent; })()"
         v, log = browse("resources.html", FIGS, PICK, "document.querySelector('#unpick').textContent")
-        ok("EXCEPTION" not in log and v[:1] == ["1 / 4 / 4 free / 1"] and v[2:3] == ["Only %s" % sql("select name from sessions where id='%s'" % SID)], "the claim is drawn over time, on the map of free GPUs and in GPU-hours, and can be picked", (v, log))
+        ok("EXCEPTION" not in log and v[:1] == ["1 / 10 / 4 free / 1"] and v[2:3] == ["Only %s" % sql("select name from sessions where id='%s'" % SID)], "the claim is drawn over time, on the map of free GPUs and in GPU-hours, and can be picked", (v, log))
+        # the listed box: a service nobody claims on GPU 0, and GPUs 2 and 3 claimed with a job on 2 only
+        post("/op", {"op": "claim", "session": SID, "args": {"resource": "node-4:2,3"}})
+        BOX = "(() => { const m = document.querySelector('#map .gm'); return [m.querySelector('.gm-b').textContent, [...m.querySelectorAll('.gc')].map((c) => c.className.replace('gc', '').trim() || 'claimed').join(' '), m.querySelector('.gm-f').textContent, m.querySelector('.gc.other').title.split('\\n').slice(-1)[0], document.querySelector('#locks .loose').textContent.replace(/\\s+/g, ' ').trim(), document.querySelectorAll('#tiles .v')[1].textContent].join(' / '); })()"
+        v, log = browse("resources.html", BOX)
+        ok("EXCEPTION" not in log and v == ["b300-node4 / other free claimed idle free free free free / 5 free / fer Embed-8B: 30 GB, for 25 h / b300-node4:0no claim 0 fer Embed-8B 30 GB / 9"], "a GPU that is busy without a claim is not free, and one claimed but idle shows it", (v, log))
+        post("/op", {"op": "release", "session": SID, "args": {"resource": "node-4:2,3"}})
         fits("resources.html")
         v, log = browse("resources.html", ROWS, REL, CONFIRM, ROWS)
-        ok("EXCEPTION" not in log and v[:1] == ["gpu-1024:0-3 / 1"], "the claim is on the Resources page, which the sidebar links to", (v, log))
-        ok(v[3:4] == [" / 1"] and sql("select count(*) from locks") == "0", "Release lets it go", (v, sql("select resource from locks")))
+        ok("EXCEPTION" not in log and v[:1] == ["gpu-1024:0-3,b300-node4:0,2 / 1"], "the claim is on the Resources page, which the sidebar links to", (v, log))
+        ok(v[3:4] == ["b300-node4:0,2 / 1"] and sql("select count(*) from locks") == "0", "Release lets it go", (v, sql("select resource from locks")))
 
     if section("rename"):
         RN = "(() => { const b = document.querySelector('#rows tr[data-href*=\"%s\"] .rn-btn'); if (!b) return 'no rename button'; b.click(); const m = document.querySelector('.scrim:not([hidden])'); if (!m) return 'no dialog'; const ideas = [...m.querySelectorAll('[data-idea]')].map((x) => x.textContent).join(','); m.querySelector('#rn').value = 'click-renamed'; m.querySelector('[data-go]').click(); return ideas; })()" % SID
@@ -283,5 +293,6 @@ finally:
     daemon.terminate()
     subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], stderr=subprocess.DEVNULL)
 
+print("group %d took %d s" % (PART, time.time() - T0))
 print("\n" + ("all passed" if not fails else "%d failed" % len(fails)))
 sys.exit(1 if fails else 0)

@@ -23,10 +23,11 @@ type Server struct {
 	started time.Time
 	busy    sync.Mutex // one restore pass at a time
 	ticks   int
-	tgPair  string // code that pairs a Telegram chat with this supervisor
-	tgBot   string // the bot's username, once the token has been checked
-	tgErr   string // last Telegram error, shown on the settings page
-	lastDay string // day of the last housekeeping pass
+	gpus    gpuWatch // the GPU boxes in boxes.json and what runs on them (gpus.go)
+	tgPair  string   // code that pairs a Telegram chat with this supervisor
+	tgBot   string   // the bot's username, once the token has been checked
+	tgErr   string   // last Telegram error, shown on the settings page
+	lastDay string   // day of the last housekeeping pass
 
 	deciding sync.Map          // sessions whose idle check is running (see decideIdle)
 	folder   folderState       // what sessions sharing a folder should hear about each other (folder.go)
@@ -84,6 +85,8 @@ func runServe(cfg Config) error {
 	}
 	defer st.Close()
 	s := &Server{cfg: cfg, st: st, started: time.Now()}
+
+	s.loadBoxes(ctx)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {

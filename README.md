@@ -154,8 +154,9 @@ These notes reach a session at its next step. They never wake an idle one; a `se
 - A refused session can `claim` again with `queue=true` to wait in line. The holder gets a message asking it to let go, and when the claim is released, runs out or its session exits, the first in line gets it and is told. A request waits up to 24 hours.
 - A session that runs a GPU job (`CUDA_VISIBLE_DEVICES=…`, `torchrun`, `vllm serve`, `docker run --gpus`, Slurm) or a YouTube download (`yt-dlp`) without a matching claim is reminded right after, with what others hold there. Once per resource per half hour.
 - A claim ends when it is released, when its time runs out, or when its session exits.
+- A production service claims nothing, so its GPUs would look free. List a GPU box in `~/.agent-agent/boxes.json` (see *GPU boxes*) and `nvidia-smi` is asked too: a GPU that is busy without a claim is not shown as free, `resources` lists it, and a session that claims it is warned.
 
-The **Resources** page draws who held each GPU and service over the last 24 hours or 7 days and until when it is booked, which GPUs of each box are free right now, and GPU-hours by session; pick a session to follow it through all three. With them are the claims, who waits for what, and recent use; you can release a claim or take a session out of a line. `agent-agent resources` prints the same.
+The **Resources** page draws who held each GPU and service over the last 24 hours or 7 days and until when it is booked, which GPUs of each box are free right now (and, on listed boxes, which are busy without a claim or claimed but idle), and GPU-hours by session; pick a session to follow it through all three. With them are the claims, who waits for what, and recent use; you can release a claim or take a session out of a line. `agent-agent resources` prints the same.
 
 **The task board.** The Board page opens on a kanban: **To do**, **In progress**, **Blocked**, **Done**. Sessions add a card per piece of work (`task_add`) and move it as they go (`task_update`): a card a session starts becomes its own. A card added for another session (`assign`) is sent to it as a message, and the session that asked is told when it is done. Every session's goal is on the board too, as a dashed card in the column where it stands (working, waiting for you, at a usage limit, done); switch **Session goals** off to see only the tasks. Drag a card to move it, filter by project folder, or use `agent-agent tasks`. Done cards stay for two weeks.
 
@@ -353,6 +354,20 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_TELEGRAM_CHAT` | | the paired chat, set by pairing |
 | `AA_TELEGRAM_NOTIFY` | all | which of `blocked,stalled,done,permission,limited,dead,digest` are sent |
 
+### GPU boxes
+
+`~/.agent-agent/boxes.json` lists the GPU boxes whose GPUs the supervisor can look at. Changes apply within 15 seconds.
+
+```json
+[
+  { "name": "b300-node4", "aka": ["node-4"], "ssh": ["-p", "825", "-i", "/Users/me/.ssh/b300", "me@203.0.113.7"] }
+]
+```
+
+- `name` is the box's one name. A claim under any name in `aka`, with or without `gpu-` in front, is filed under it, so `node-4:2` and `gpu-b300-node4:2` clash. Claims already made are renamed.
+- `ssh` is what goes after `ssh` to reach it (key login, no password). Leave it out to give the box its names only.
+- A box is read when somebody opens the Resources page, asks for `resources` or claims a GPU on it, and at most once a minute. It runs `nvidia-smi` and `ps` there, changes nothing, and needs no root. Of each command line only the program's and the model's name are kept.
+
 ## Limits
 
 - It never answers a permission prompt. A session waiting on one is shown as **needs permission**, and you are told after two minutes.
@@ -395,6 +410,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |
+| `gpus.go` | GPU boxes: one name each, and what `nvidia-smi` says runs on them |
 | `telegram.go`, `digest.go` | the bot, notifications, the daily digest |
 | `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
 | `metrics.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |

@@ -50,6 +50,7 @@ func resUses(evs []resEvent, locks []Lock, now time.Time) []resUse {
 	for _, e := range evs {
 		if e.kind == "released" {
 			res, why, ok := strings.Cut(e.detail, ": ")
+			res = canonRes(res)
 			if !ok || why == "stopped waiting" || strings.HasPrefix(why, "taken out of the line") {
 				continue // it left a line: it never held it
 			}
@@ -62,6 +63,7 @@ func resUses(evs []resEvent, locks []Lock, now time.Time) []resUse {
 		if m == nil {
 			continue
 		}
+		m[1] = canonRes(m[1])
 		at := e.at.In(now.Location())
 		until, err := time.ParseInLocation("2006-01-02 15:04", at.Format("2006-")+m[3], now.Location())
 		if err != nil {

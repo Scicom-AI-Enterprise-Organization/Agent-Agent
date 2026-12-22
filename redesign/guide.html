@@ -81,7 +81,7 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
             <li>A refused session can wait in line with <code>queue=true</code>. The holder is asked to let go, and the first in line gets it as soon as it is released, runs out or its session exits.</li>
             <li>A session that starts a GPU job or a YouTube download without a claim is reminded, and told who holds what there.</li>
           </ul>
-          <p>The Resources page draws who held each GPU over time, which are free right now, and GPU-hours by session. Pick a session to follow it. You can release a claim or take a session out of a line.</p>
+          <p>The Resources page draws who held each GPU over time, which are free right now, and GPU-hours by session. On boxes listed in <code>~/.agent-agent/boxes.json</code> it also asks <code>nvidia-smi</code>, so a GPU that a production service uses without a claim is not shown as free. Pick a session to follow it. You can release a claim or take a session out of a line.</p>
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="send"></i>On your phone</h2></div></div><div class="card-body guide">
           <p>Connect a Telegram bot in Settings and the supervisor tells you when a session needs you, a goal stalls or finishes, or a permission prompt has been waiting. Reply to the message and your reply goes to that session, which wakes up and carries on.</p>
