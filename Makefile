@@ -17,4 +17,10 @@ dist:
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/$(BIN)-linux-amd64 .
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/$(BIN)-linux-arm64 .
 
-.PHONY: build install test dist
+# claude-ping by itself, to copy to a remote box for `claude-ping heartbeat`
+ping:
+	mkdir -p dist
+	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/claude-ping-linux-amd64 ./cmd/claude-ping
+	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/claude-ping-linux-arm64 ./cmd/claude-ping
+
+.PHONY: build install test dist ping

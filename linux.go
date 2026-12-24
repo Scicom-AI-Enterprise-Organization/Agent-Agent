@@ -129,11 +129,7 @@ func installLinux(cfg Config, args []string) error {
 			return err
 		}
 	}
-	if dir := filepath.Join(home, ".local", "bin"); dirExists(dir) {
-		link := filepath.Join(dir, "agent-agent")
-		_ = os.Remove(link)
-		_ = os.Symlink(bin, link)
-	}
+	linkCommands(filepath.Join(home, ".local", "bin"), bin, step)
 	step("binary: %s", bin)
 
 	have := readKV(filepath.Join(cfg.Home, "env"))
@@ -232,7 +228,7 @@ func uninstallLinux(cfg Config) error {
 	}
 	_ = exec.Command(claudeBin(), "mcp", "remove", "--scope", "user", "agent-agent").Run()
 	uninstallCodex(filepath.Join(cfg.Home, "bin", "agent-agent"))
-	_ = os.Remove(filepath.Join(home, ".local", "bin", "agent-agent"))
+	unlinkCommands(filepath.Join(home, ".local", "bin"), filepath.Join(cfg.Home, "bin", "agent-agent"))
 	fmt.Printf("Removed the service, hooks and MCP server. Kept %s and the database.\n", cfg.Home)
 	return nil
 }

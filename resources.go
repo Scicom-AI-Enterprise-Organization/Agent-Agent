@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Scicom-AI-Enterprise-Organization/Agent-Agent/ping"
 )
 
 type Lock struct {
@@ -480,6 +483,8 @@ var (
 	reCUDA   = regexp.MustCompile(`CUDA_VISIBLE_DEVICES=["']?([0-9][0-9,\- ]*)`)
 	reGPUJob = regexp.MustCompile(`(?i)\b(torchrun|accelerate launch|deepspeed|vllm serve|sglang\.launch_server|docker run[^\n]*--gpus)\b`)
 	reSlurm  = regexp.MustCompile(`\b(sbatch|srun|salloc)\b`)
+	reRawSSH = regexp.MustCompile(`(?m)(?:^|[;&|(]|\bdo\b|\bthen\b)[ \t]*(?:(?:nohup|exec|timeout[ \t]+\S+|[A-Z_]+=\S+)[ \t]+)*ssh[ \t]+([^\n]+)`)
+	reNotBox = regexp.MustCompile(`^(?:-\S+[ \t]+)*(?:-[VGQO]\b|git@)`)
 	reSSH    = regexp.MustCompile(`\bssh\s+(?:-\S+\s+(?:\S+\s+)?)*([A-Za-z0-9_.@-]+)`)
 )
 
@@ -521,6 +526,7 @@ func commandOf(tool string, input json.RawMessage) string {
 // and the host and GPU ids when the command names them.
 type use struct{ kind, what, name, host, ids string }
 
+// usedResource: machine is where the command runs unless it says ssh; "" when that is not known.
 func usedResource(cmd, machine string) use {
 	host := machine
 	if m := reSSH.FindStringSubmatch(cmd); m != nil {
@@ -529,14 +535,18 @@ func usedResource(cmd, machine string) use {
 			host = host[i+1:]
 		}
 	}
+	on, box := " on "+host, host
+	if host == "" {
+		on, box = " on a remote box", "<box>"
+	}
 	switch {
 	case reYT.MatchString(cmd):
 		return use{"youtube", "YouTube downloads (rate-limited per IP: sessions downloading at once get each other blocked)", "youtube", "", ""}
 	case reCUDA.MatchString(cmd):
 		ids := strings.ReplaceAll(strings.TrimSpace(reCUDA.FindStringSubmatch(cmd)[1]), " ", "")
-		return use{"gpu:" + host + ":" + ids, "GPU " + ids + " on " + host, "gpu-" + host + ":" + ids, host, ids}
+		return use{"gpu:" + host + ":" + ids, "GPU " + ids + on, "gpu-" + box + ":" + ids, host, ids}
 	case reGPUJob.MatchString(cmd):
-		return use{"gpu:" + host, "GPUs on " + host, "gpu-" + host + ":<ids>", host, ""}
+		return use{"gpu:" + host, "GPUs" + on, "gpu-" + box + ":<ids>", host, ""}
 	case reSlurm.MatchString(cmd):
 		return use{"slurm:" + host, "a Slurm allocation", "<node>:<gpu ids>", "", ""}
 	}
@@ -568,6 +578,71 @@ func onHost(resource, host, ids string) bool {
 	return want == nil
 }
 
+// boxAt: the name of the box at this address, from boxes.json. A host that is only an address says
+// nothing to the other sessions, so it comes back as "".
+func (s *Server) boxAt(host, port string) string {
+	if host == "" {
+		return ""
+	}
+	if port == "" {
+		port = "22"
+	}
+	s.gpus.mu.Lock()
+	defer s.gpus.mu.Unlock()
+	for _, b := range s.gpus.boxes {
+		if len(b.SSH) == 0 {
+			continue
+		}
+		at, p := b.SSH[len(b.SSH)-1], "22"
+		for i, a := range b.SSH[:len(b.SSH)-1] {
+			if a == "-p" {
+				p = b.SSH[i+1]
+			}
+		}
+		if at[strings.LastIndex(at, "@")+1:] == host && p == port {
+			return b.Name
+		}
+	}
+	if net.ParseIP(host) != nil {
+		return ""
+	}
+	return canonBox(host)
+}
+
+// pingHowTo: how a session works on a remote box.
+const pingHowTo = "`claude-ping exec \"<command>\"` runs a command over one connection that stays open and reconnects by itself; " +
+	"`claude-ping run --session <name> \"<command>\"` starts a long job that outlives this computer; " +
+	"`claude-ping session --session <name>` or `claude-ping logs 100` looks at it once; " +
+	"`claude-ping watch --session <name>`, run in the background, ends when the job does and so tells you. " +
+	"The box comes from ./claude-ping.json, from CLAUDE_PING_CONFIG=<file> (look for claude-ping*.json in the project), or from PING_HOST=<address or ~/.ssh/config name> " +
+	"with PING_USER, PING_PORT and PING_KEY if needed. Do not use its follow, shell or attach (they never return), nor down " +
+	"(other sessions share the connection); its sync deletes remote files that are not in the local folder. `claude-ping help` lists the rest."
+
+// rawSSH: does this command open a plain ssh connection to a box?
+func rawSSH(cmd string) bool {
+	for _, m := range reRawSSH.FindAllStringSubmatch(cmd, -1) {
+		if !reNotBox.MatchString(m[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// plainSSH: a reminder for a session that uses ssh by itself. Said once per half hour.
+func (s *Server) plainSSH(sess *Session, tool string, input json.RawMessage) string {
+	if !rawSSH(commandOf(tool, input)) {
+		return ""
+	}
+	s.folder.mu.Lock()
+	s.folder.init()
+	first := s.folder.once("ssh:"+sess.ID, 30*time.Minute)
+	s.folder.mu.Unlock()
+	if !first {
+		return ""
+	}
+	return fromAA + " That was plain ssh. Use claude-ping for remote boxes from now on: " + pingHowTo
+}
+
 // unclaimedUse: a reminder for a session that runs something on a shared resource it holds no
 // claim on. Said once per resource per half hour.
 func (s *Server) unclaimedUse(ctx context.Context, sess *Session, tool string, input json.RawMessage) string {
@@ -575,7 +650,11 @@ func (s *Server) unclaimedUse(ctx context.Context, sess *Session, tool string, i
 	if cmd == "" {
 		return ""
 	}
-	u := usedResource(cmd, s.st.Machine)
+	machine := s.st.Machine
+	if ping.Used(cmd) {
+		machine = s.boxAt(ping.Target(cmd, sess.Cwd))
+	}
+	u := usedResource(cmd, machine)
 	if u.kind == "" {
 		return ""
 	}
@@ -601,7 +680,7 @@ func (s *Server) unclaimedUse(ctx context.Context, sess *Session, tool string, i
 				}
 				others = append(others, fmt.Sprintf("%s by %s until %s", l.Resource, l.Holder, l.ExpiresAt.Local().Format("15:04")))
 			}
-		default: // a Slurm job: any claim of its own will do
+		default: // a Slurm job, or a box we have no name for: any claim of its own will do
 			if mine && !ytName(l.Resource) {
 				return ""
 			}

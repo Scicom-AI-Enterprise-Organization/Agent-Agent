@@ -147,6 +147,13 @@ try:
     out = hook(7799, "PostToolUse", B, "/tmp/projB", tool_name="Bash", tool_input={"command": "ls"})
     ok("hold no claim" not in json.dumps(out), "an ordinary command says nothing", out)
     ok("Claim every shared resource" in hook(7799, "SessionStart", B, "/tmp/projB", source="resume")["hookSpecificOutput"]["additionalContext"], "a starting session is told to claim what it uses")
+    ok("always use claude-ping" in hook(7799, "SessionStart", B, "/tmp/projB", source="resume")["hookSpecificOutput"]["additionalContext"], "a starting session is told to use claude-ping on remote boxes")
+    out = hook(7799, "PostToolUse", B, "/tmp/projB", tool_name="Bash", tool_input={"command": "cd /tmp && ssh -p 2222 root@lab1 'tail -f train.log'"})
+    ok("Use claude-ping" in json.dumps(out), "a session that uses plain ssh is told to use claude-ping", out)
+    out = hook(7799, "PostToolUse", B, "/tmp/projB", tool_name="Bash", tool_input={"command": "ssh root@lab1 uptime"})
+    ok("Use claude-ping" not in json.dumps(out), "once, not after every command", out)
+    out = hook(7799, "PostToolUse", A, proj, tool_name="Bash", tool_input={"command": "claude-ping exec 'nvidia-smi'"})
+    ok("Use claude-ping" not in json.dumps(out), "a session that uses claude-ping is told nothing", out)
     sql("delete from locks; delete from lock_requests")
 
     print("gpu boxes: one name each, and what really runs on them")

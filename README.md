@@ -87,6 +87,7 @@ sequenceDiagram
 - **Claims** on GPUs, nodes, ports or rate-limited services, with a line to wait in.
 - **A board** of tasks and shared facts.
 - **Same folder:** sessions are warned when they change the same file.
+- **Remote boxes:** every session is told to use `claude-ping`, which comes with it: one SSH connection that stays open, and jobs that outlive your laptop. [How](docs/claude-ping.md)
 
 ## The dashboard
 
@@ -111,6 +112,7 @@ agent-agent ls                          # sessions, status, goals
 agent-agent goal <session> "<text>"     # set a goal
 agent-agent send <session|all> "<text>" # write to a session
 agent-agent resources                   # who uses what
+claude-ping exec "<command>"            # run something on a remote box
 ```
 
 [All commands](docs/reference.md#command-line) · [Settings](docs/reference.md#settings) · [Codex](docs/reference.md#codex)

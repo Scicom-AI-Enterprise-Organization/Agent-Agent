@@ -24,7 +24,7 @@ cd ~/Documents/Agent-Agent
 
 `install.sh` is safe to re-run. It builds the binary and runs `agent-agent install`, which:
 
-1. copies the binary to `~/.agent-agent/bin/agent-agent` (and links it into `~/.local/bin`)
+1. copies the binary to `~/.agent-agent/bin/agent-agent` (and links it into `~/.local/bin`, also as `claude-ping`; a `claude-ping` of your own there is left alone)
 2. creates the database and tables if they are not there, and upgrades older ones in place
 3. adds its hooks to `~/.claude/settings.json` (backup: `settings.json.bak-agent-agent`)
 4. registers the `agent-agent` MCP server for every project (`claude mcp add --scope user`)
@@ -131,6 +131,8 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 - Its old names keep working: a message to one reaches it. Messages say who sent them by number and name: `from #12 search-codex`.
 
 **Messages.** A working session reads a message after its next tool call. One that is about to stop reads it before stopping. An idle one is woken up: the supervisor types a short prompt into its terminal.
+
+**Remote boxes.** Every session is told, when it starts, to work on remote boxes with [`claude-ping`](claude-ping.md) and not with plain `ssh` or `tail -f`. One that uses plain `ssh` anyway is reminded, at most every half hour. When a claude-ping command uses GPUs, the box is recognised by its address in `boxes.json`, so the reminder to claim them names the right box.
 
 **Sessions in the same folder.** A Claude Code and a Codex session on one repo (or two of either) share its files, so they are put in touch:
 
@@ -247,6 +249,7 @@ agent-agent digest                    # the last 24 hours
 agent-agent notify                    # send a test message to Telegram
 agent-agent log [session] [-n N]      # recent events
 agent-agent status                    # is the supervisor up?
+claude-ping <command>                 # work on a remote box; same as agent-agent ping
 ```
 
 `<session>` is a name from `ls` or the start of a session ID.
@@ -386,6 +389,7 @@ Removes the launchd agents (or the systemd service), the hooks, the MCP server, 
 make build    # ./agent-agent
 make test     # go vet + go test
 make dist     # macOS and Linux binaries in dist/
+make ping     # claude-ping by itself for Linux, to copy to a box
 PGPORT=5434 python3 scripts/integration_test.py ./agent-agent   # two supervisors, one scratch database, a stand-in Telegram
 PGPORT=5434 python3 scripts/browser_test.py ./agent-agent       # clicks the dashboard's buttons in headless Chrome (needs node)
 AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-agent serve
@@ -404,6 +408,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |
 | `gpus.go` | GPU boxes: one name each, and what `nvidia-smi` says runs on them |
+| `ping/`, `cmd/claude-ping` | claude-ping: remote boxes over one lasting SSH connection; the second is the binary by itself |
 | `telegram.go`, `digest.go` | the bot, notifications, the daily digest |
 | `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
 | `metrics.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |

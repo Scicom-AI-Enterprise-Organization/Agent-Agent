@@ -395,7 +395,8 @@ func runMCP(cfg Config) error {
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]any{"name": "agent-agent", "version": version},
 				"instructions": "agent-agent supervises Claude Code sessions: it relays messages between sessions " +
-					"(send/inbox/sessions) and keeps a session working until its goal is done (goal_* tools).",
+					"(send/inbox/sessions) and keeps a session working until its goal is done (goal_* tools). " +
+					"For remote boxes use the claude-ping command, not plain ssh.",
 			})
 		case "ping":
 			reply(m.ID, map[string]any{})

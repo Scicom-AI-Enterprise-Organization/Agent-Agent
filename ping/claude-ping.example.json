@@ -1,0 +1,39 @@
+{
+  "host": "1.2.3.4",
+  "port": 22,
+  "user": "root",
+  "key": "~/.ssh/id_rsa",
+
+  "remote_dir": "/path/on/remote/repo",
+  "local_dir": ".",
+
+  "train_log": "/path/on/remote/repo/train.log",
+  "status_json": "/path/on/remote/repo/out/status.json",
+
+  "launch_cmd": "cd /path/on/remote/repo && nohup bash run.sh > train.log 2>&1 & echo started pid $!",
+  "bootstrap_cmd": "bash /path/on/remote/repo/bootstrap.sh 2>&1 | tee bootstrap.log",
+
+  "//sessions": "`claude-ping run` starts session_cmd (or a command you pass) in a DETACHED tmux session on the remote, so it keeps running when your laptop sleeps or dies. Unlike launch_cmd this is a FOREGROUND command — no nohup, no `&`, no redirect: claude-ping owns the detaching, the logging, and recording the exit code in <run_dir>/<tmux_session>.done. tmux is installed on the remote if missing; set install_tmux false to forbid that (it then falls back to setsid nohup).",
+  "session_cmd": "bash run.sh",
+  "tmux_session": "cping",
+  "run_dir": "/path/on/remote/repo/.cping",
+  "install_tmux": true,
+
+  "sync_excludes": [".git", ".venv", "__pycache__", "*.pyc", "node_modules", "data", "*.ckpt", "*.pt", "*.bin", "*.zip"],
+
+  "//secrets": "`claude-ping env-sync` pushes these vars to remote_env_file (mode 600). Each value is read from your shell env, else from a local .env (see .env.example). Add any custom var name here. Leave secret_keys empty to sync EVERY key in .env instead.",
+  "secret_keys": ["WANDB_API_KEY", "HF_TOKEN", "MY_CUSTOM_SECRET"],
+  "remote_env_file": "/path/on/remote/repo/.env",
+
+  "//proxy": "`claude-ping proxy` forwards these ports over the master. Use \"PORT\" for the same port both ends, or \"LOCAL:REMOTE\" to remap (e.g. \"9000:8000\").",
+  "proxy_ports": ["8000", "8888:8888", "9000:6006"],
+
+  "monitor": {
+    "wandb_project": "my_project",
+    "wandb_run": "run-name",
+    "wandb_entity": null,
+    "metric": "val/loss",
+    "hf_repo": "org/model-repo",
+    "hf_files": ["last.ckpt", "pytorch_model.bin"]
+  }
+}

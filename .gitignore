@@ -2,3 +2,7 @@
 /dist/
 *.log
 .DS_Store
+# real hosts and secrets
+claude-ping*.json
+!/ping/claude-ping.example.json
+.env

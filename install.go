@@ -72,11 +72,7 @@ func runInstall(cfg Config, args []string) error {
 			return err
 		}
 	}
-	if dir := filepath.Join(home, ".local", "bin"); dirExists(dir) {
-		link := filepath.Join(dir, "agent-agent")
-		_ = os.Remove(link)
-		_ = os.Symlink(bin, link)
-	}
+	linkCommands(filepath.Join(home, ".local", "bin"), bin, step)
 	step("binary: %s", bin)
 
 	// 2. settings: flags > what is already there > what csr had > defaults
@@ -236,13 +232,40 @@ func runUninstall(cfg Config) error {
 	if code := vscodeCLI(); code != "" {
 		_ = exec.Command(code, "--uninstall-extension", "scicom.agent-agent").Run()
 	}
-	_ = os.Remove(filepath.Join(home, ".local", "bin", "agent-agent"))
+	unlinkCommands(filepath.Join(home, ".local", "bin"), filepath.Join(cfg.Home, "bin", "agent-agent"))
 	fmt.Printf("Removed the launchd agents, hooks, MCP server, extension and menu bar app.\n"+
 		"Kept: %s and the Postgres database (goals, messages, history). Delete them yourself if you want them gone.\n", cfg.Home)
 	return nil
 }
 
 // ---------- pieces ----------
+
+// linkCommands puts agent-agent and claude-ping (the same binary) in dir. A claude-ping that is not
+// ours is left alone.
+func linkCommands(dir, bin string, step func(string, ...any)) {
+	if !dirExists(dir) {
+		return
+	}
+	link := filepath.Join(dir, "agent-agent")
+	_ = os.Remove(link)
+	_ = os.Symlink(bin, link)
+	link = filepath.Join(dir, "claude-ping")
+	if _, err := os.Lstat(link); err == nil && !linksTo(link, bin) {
+		step("claude-ping: %s is another one and was left alone; `agent-agent ping` is the one that comes with this", link)
+		return
+	}
+	_ = os.Remove(link)
+	_ = os.Symlink(bin, link)
+}
+
+func unlinkCommands(dir, bin string) {
+	_ = os.Remove(filepath.Join(dir, "agent-agent"))
+	if link := filepath.Join(dir, "claude-ping"); linksTo(link, bin) {
+		_ = os.Remove(link)
+	}
+}
+
+func linksTo(link, bin string) bool { to, err := os.Readlink(link); return err == nil && to == bin }
 
 func dirExists(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 

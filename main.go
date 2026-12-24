@@ -7,6 +7,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+
+	"github.com/Scicom-AI-Enterprise-Organization/Agent-Agent/ping"
 )
 
 const version = "0.2.0"
@@ -49,6 +52,8 @@ Everyday:
   agent-agent notify                   send a test message to Telegram
   agent-agent phone [off]              open the dashboard to your phone: prints the address and a pairing code
   agent-agent log [session] [-n N]     recent events
+  claude-ping <command>                work on a remote box over one lasting SSH connection
+                                       (same as agent-agent ping; see claude-ping help)
   agent-agent status                   is the daemon up?
 
 <session> is a session name (see ls), an id prefix, or "all" for send.
@@ -56,6 +61,14 @@ In a session you can also type "goal: <text>" to set its goal, "goal: off" to dr
 `
 
 func main() {
+	if filepath.Base(os.Args[0]) == "claude-ping" { // the same binary, linked under its other name
+		ping.Main(os.Args[1:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "ping" {
+		ping.Main(os.Args[2:])
+		return
+	}
 	if len(os.Args) < 2 {
 		fmt.Print(usage)
 		os.Exit(2)

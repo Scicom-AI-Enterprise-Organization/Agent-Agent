@@ -274,6 +274,9 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		if w := s.unclaimedUse(ctx, sess, in.ToolName, in.ToolInput); w != "" {
 			extra = append(extra, w)
 		}
+		if w := s.plainSSH(sess, in.ToolName, in.ToolInput); w != "" {
+			extra = append(extra, w)
+		}
 		if t := s.inbox(ctx, sess); t != "" {
 			extra = append(extra, t)
 		}
@@ -554,6 +557,7 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		"a path, a result). The board also has a task kanban: task_add a card per "+
 		"piece of work, task_update it to doing when you start and done when it is finished, task_list to see where things stand.",
 		fromAA, kind, sess.Name, sess.Num)
+	b.WriteString(" For anything on a remote box, always use claude-ping (a command on your PATH), never plain ssh or tail -f: " + pingHowTo)
 	if !sess.Named {
 		fmt.Fprintf(&b, " Your name `%s` only says which folder you started in. Once you know what your task is, call rename with a short name "+
 			"for the work (2-4 words joined by dashes, e.g. `search-index-rebuild`, `staging-deploy-watch`), so the user and the other sessions can tell you apart.", sess.Name)
