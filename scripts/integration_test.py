@@ -39,6 +39,13 @@ procs.append(subprocess.Popen([sys.executable, os.path.join(HERE, "fake_telegram
 envA = start("laptop", 7799, {"AA_TELEGRAM_TOKEN": TOKEN})
 envB = start("gpubox", 7798, {})
 time.sleep(2.5)
+for port in (7799, 7798):  # longer on a busy computer
+    for _ in range(80):
+        try:
+            urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=5).read()
+            break
+        except OSError:
+            time.sleep(0.25)
 
 fails = []
 def ok(cond, what, detail=""):
@@ -148,8 +155,8 @@ try:
     os.makedirs(os.path.dirname(boxfile), exist_ok=True)
     with open(boxfile, "w") as f:
         json.dump([{"name": "b300-node4", "aka": ["node-4"], "ssh": ["fakebox"]}, {"name": "b300-node3", "aka": ["node-3"], "ssh": ["downbox"]}], f)
-    for _ in range(40):
-        if sql("select resource from locks") == "b300-node4:2":
+    for _ in range(120):  # until this supervisor has read it: the second one, on the same database, may rename the claim first
+        if sql("select resource from locks") == "b300-node4:2" and get(7799, "/api/gpus")["boxes"]:
             break
         time.sleep(0.25)
     ok(sql("select resource from locks") == "b300-node4:2", "listing the box renames what is claimed on it, without a restart", sql("select resource from locks"))
@@ -166,7 +173,7 @@ try:
     ok([b["box"] for b in g["boxes"]] == ["b300-node4", "b300-node3"] and [x["busy"] for x in g["boxes"][0]["gpus"]] == [True, False, True] + [False] * 5 and "refused" in g["boxes"][1]["err"], "the dashboard gets every GPU's state, and why a box did not answer", g)
     ok("secret" not in json.dumps(g) + r["text"], "nothing else of a command line gets out", g)
     os.remove(boxfile)
-    for _ in range(40):
+    for _ in range(120):  # the watchdog's next round, late on a busy computer
         if not get(7799, "/api/gpus")["boxes"]:
             break
         time.sleep(0.25)
@@ -226,6 +233,16 @@ try:
     op(7799, "send", {"to": "#%d" % int(sql("select num from sessions where id='%s'" % (N % 2))), "message": "ping"}, session=N % 1)
     c = hk("PostToolUse", N % 2, 0, tool_name="Read", tool_input={}).get("hookSpecificOutput", {}).get("additionalContext", "")
     ok(("from #%d b300-uplink-watch" % num1) in c, "a message says who sent it by number and name", c)
+    # a session's note to everybody is for information: it neither wakes nor holds up anybody
+    for i in (1, 2):
+        hk("PostToolUse", N % i, 0, tool_name="Read", tool_input={})  # reads what is waiting
+    r = op(7799, "send", {"to": "all", "message": "upload finished"}, session=N % 1)
+    ok(r["ok"] and "no idle session is woken" in r["text"], "a session that sends to all is told nobody is woken by it", r)
+    ok(sql("select bool_and(fyi) from messages where body='upload finished'") == "t", "its note is marked as information")
+    c = hk("Stop", N % 2, 0, last_assistant_message="done")
+    ok("upload finished" not in json.dumps(c), "it does not keep a session from stopping", c)
+    c = hk("UserPromptSubmit", N % 2, 0, prompt="next").get("hookSpecificOutput", {}).get("additionalContext", "")
+    ok("upload finished" in c and "to every session, for information" in c and "do not reply" in c and "Act on them" not in c, "it is read at the next turn, with nothing to do", c)
     # /clear: a new conversation in the same terminal is the same agent
     hk("SessionEnd", N % 1, me_pid, reason="clear")
     hk("SessionStart", N % 3, me_pid, source="clear")
@@ -242,6 +259,12 @@ try:
     post(7799, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=N % 4, cwd="/tmp/projM", transcript_path=tr, source="startup"), "pid": me_pid, "pane": ""})
     me = [x for x in get(7799, "/api/state")["sessions"] if x["id"] == N % 4]
     ok(me and me[0].get("model") == "claude-opus-5-5" and me[0].get("effort") == "high", "the dashboard shows the model and effort of its last turn", me)
+    with open(tr, "a") as f:
+        f.write('{"type":"assistant","timestamp":"%s","effort":"high","message":{"model":"claude-opus-5-5","content":[{"type":"tool_use","name":"Bash","input":{"command":"echo hunter2","description":"Check the queue"}}],"usage":{"input_tokens":1000,"cache_read_input_tokens":50000}}}\n' % later)
+    p = get(7799, "/api/pulse")
+    mine = p["sessions"].get(N % 4, {})
+    ok(mine.get("doing") == "Check the queue" and mine.get("ctx") == 51000 and len(mine.get("bar", "")) == 36, "the map says what it is doing, how full its context is and how its last hours went", mine)
+    ok("hunter2" not in json.dumps(p), "…and never the command itself")
     r = op(7799, "run_set", {"session": N % 4, "effort": "ultra"})
     ok(not r["ok"] and "xhigh" in r["text"], "an unknown effort is refused, with the ones there are", r)
     ok(not op(7799, "run_set", {"session": N % 4})["ok"], "asking for nothing is refused")
@@ -470,6 +493,11 @@ try:
     ok(m["totals"]["working_min"] == 160 and m["totals"]["nudges"] >= 4, "metrics count working minutes and nudges", m["totals"])
     ok(len(m["activity"]) >= 48 and any(b["working"] > 0 for b in m["activity"]) and any(b["minutes"] == 0 for b in m["activity"]), "activity has data where there are samples and gaps where there are none")
     ok(m["outcomes"]["stalled"] == 1 and m["outcomes"]["done"] >= 1, "outcomes are counted", m["outcomes"])
+    # last here, because an answer from the human reopens goals
+    hook(7799, "UserPromptSubmit", A, proj, prompt="go on")
+    op(7799, "send", {"to": "all", "message": "from the human"})
+    c = json.dumps(hook(7799, "Stop", A, proj, last_assistant_message="done"))
+    ok("from the human" in c and "Act on them" in c, "your own message to all is acted on at once", c)
     tl = get(7799, "/api/timeline?session=%s&days=2" % A)
     work = sum((datetime.fromisoformat(r["to"]) - datetime.fromisoformat(r["from"])).total_seconds() for r in tl["runs"] if r["state"] == "working") / 60
     ok(work == 160 and {r["state"] for r in tl["runs"]} == {"working", "idle_goal"} and len(tl["runs"]) >= 159, "working hours: one run per stretch, adding up to the sampled minutes", (work, len(tl["runs"])))

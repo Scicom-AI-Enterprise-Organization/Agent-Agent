@@ -53,11 +53,11 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
           <p>Every session has a name (its folder, by default). Ask one to tell another something and it uses these tools:</p>
           <ul>
             <li><code>sessions</code>: who else is running, and what they are working on</li>
-            <li><code>send</code>: a message to one session by name, or to <code>all</code></li>
+            <li><code>send</code>: a message to one session by name. One it sends to <code>all</code> is a note for information: read at each session's next turn, and it wakes nobody. Your own message to all does wake them</li>
             <li><code>inbox</code>, <code>whoami</code>, <code>rename</code></li>
           </ul>
           <p>A working session reads a message after its next tool call. An idle one is woken up. You can send one too: the <b>Message</b> button up top, or from Telegram.</p>
-          <p><b>Same folder.</b> A Claude Code and a Codex session on one repo share its files, so each is told who else works there, hears when the other sets or finishes a goal, and is warned when it changes a file the other changed in the last 30 minutes. These notes arrive at the next step and never wake an idle session. The Sessions page groups them under their folder.</p>
+          <p><b>Same folder.</b> A Claude Code and a Codex session on one repo share its files, so each is told who else works there, hears when the other sets or finishes a goal, and is warned when it changes a file the other changed in the last 30 minutes. These notes arrive at the next step and never wake an idle session. On the Sessions page, <b>Group by folder</b> puts them together.</p>
           <p>On the Messages page, pick a band or a name in <b>Who writes to whom</b> to see only those messages; the list beside it has From and To pickers too, and comes 25 to a page. Click a message to read all of it.</p>
           <p>In the Send dialog, <b>Write it with Claude</b> turns a few words into a full message: it reads where that session left off, so "use the other box" names the box. It only fills the text field. Nothing is sent until you press Send. While the dialog is open the address ends in <code>?send=&lt;session&gt;</code> (or <code>send=all</code>), so you can bookmark or share it, and Back closes it.</p>
         </div></section>

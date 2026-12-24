@@ -177,6 +177,8 @@ DO $$ DECLARE r record; BEGIN
 END $$;
 ALTER TABLE sessions ALTER COLUMN num SET DEFAULT nextval('sessions_num_seq');
 CREATE UNIQUE INDEX IF NOT EXISTS sessions_num ON sessions(num);
+-- a note from one session to everybody: read when the session is at work anyway, never a reason to wake it
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS fyi boolean NOT NULL DEFAULT false;
 -- a claim can be shared, and several sessions can then hold one resource
 ALTER TABLE locks ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false;
 DO $$ BEGIN
@@ -283,6 +285,7 @@ type Message struct {
 	FromName  string
 	Body      string
 	CreatedAt time.Time
+	FYI       bool // sent to everybody by a session
 }
 
 const sessionCols = `id, name, cwd, transcript, pid, tmux_pane, status, last_event, last_seen,
@@ -758,9 +761,13 @@ func (st *Store) AddNote(ctx context.Context, goalID int64, note string) error {
 // ---- messages ----
 
 func (st *Store) Send(ctx context.Context, fromID, fromName string, to []*Session, body string) error {
+	return st.send(ctx, fromID, fromName, to, body, false)
+}
+
+func (st *Store) send(ctx context.Context, fromID, fromName string, to []*Session, body string, fyi bool) error {
 	for _, s := range to {
-		if err := st.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body)
-			VALUES ($1,$2,$3,$4)`, fromID, fromName, s.ID, body); err != nil {
+		if err := st.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, fyi)
+			VALUES ($1,$2,$3,$4,$5)`, fromID, fromName, s.ID, body, fyi); err != nil {
 			return err
 		}
 	}
@@ -771,7 +778,7 @@ func (st *Store) Send(ctx context.Context, fromID, fromName string, to []*Sessio
 func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, error) {
 	rows, err := st.db.Query(ctx, `UPDATE messages SET delivered_at=now()
 		WHERE to_session=$1 AND delivered_at IS NULL
-		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), from_name, body, created_at`, sessionID)
+		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), from_name, body, created_at, fyi`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -779,7 +786,7 @@ func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, e
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.FromNum, &m.FromName, &m.Body, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.FromNum, &m.FromName, &m.Body, &m.CreatedAt, &m.FYI); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -796,6 +803,14 @@ func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, e
 func (st *Store) UnreadCount(ctx context.Context, sessionID string) int {
 	var n int
 	_ = st.db.QueryRow(ctx, `SELECT count(*) FROM messages WHERE to_session=$1 AND delivered_at IS NULL`,
+		sessionID).Scan(&n)
+	return n
+}
+
+// ForMe counts the unread messages that were sent to this session itself: the ones worth waking it for.
+func (st *Store) ForMe(ctx context.Context, sessionID string) int {
+	var n int
+	_ = st.db.QueryRow(ctx, `SELECT count(*) FROM messages WHERE to_session=$1 AND delivered_at IS NULL AND NOT fyi`,
 		sessionID).Scan(&n)
 	return n
 }

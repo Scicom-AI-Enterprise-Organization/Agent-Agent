@@ -317,7 +317,7 @@ var mcpTools = []tool{
 		schemaOf(nil, nil)},
 	{"sessions", "List the Claude Code and Codex sessions agent-agent knows about: name, status (busy/idle/waiting), goal, folder. Use the names with send.",
 		schemaOf(nil, map[string]string{"all": "\"true\" to include ended sessions"})},
-	{"send", "Send a message to another Claude Code session (by name from `sessions`, or \"all\" to broadcast). agent-agent delivers it into that session's context; if it's idle it is woken up. Use it to hand off work, share findings, ask another session a question, or report back.",
+	{"send", "Send a message to another Claude Code session (by name from `sessions`, or \"all\"). agent-agent delivers it into that session's context; if it's idle it is woken up. Use it to hand off work, share findings, ask another session a question, or report back. Send to the sessions it concerns, by name: \"all\" is a note for information that wakes nobody, and a fact others may need later belongs on the board (board_set). Do not send thanks, acknowledgements or status nobody asked for.",
 		schemaOf([]string{"to", "message"}, map[string]string{"to": "recipient: its name, its number (#17), or \"all\"", "message": "the message: make it self-contained"})},
 	{"inbox", "Fetch unread messages sent to this session (they're also delivered automatically).",
 		schemaOf(nil, nil)},

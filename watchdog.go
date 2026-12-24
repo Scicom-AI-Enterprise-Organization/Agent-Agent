@@ -78,7 +78,7 @@ func (s *Server) sweep(ctx context.Context) error {
 		}
 		idleFor := now.Sub(*sess.IdleSince)
 
-		if n := st.UnreadCount(ctx, sess.ID); n > 0 && idleFor >= cfg.MsgWake {
+		if n := st.ForMe(ctx, sess.ID); n > 0 && idleFor >= cfg.MsgWake {
 			s.wake(ctx, sess, fmt.Sprintf("%s You have %d new message(s). Read them and act on them.", fromAA, n), "messages", false)
 			continue
 		}

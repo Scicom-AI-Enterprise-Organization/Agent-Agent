@@ -3,7 +3,7 @@ The end-to-end test talks to the API; this one makes sure a click on a button ac
 
     make build && python3 scripts/browser_test.py ./agent-agent
 
-It runs its sections in five groups side by side, each with a database, a supervisor and a Chrome of its
+It runs its sections in six groups side by side, each with a database, a supervisor and a Chrome of its
 own. A group's number after the binary runs only that one.
 
 Needs node, Google Chrome and a local Postgres (PGHOST / PGPORT as for integration_test.py)."""
@@ -12,7 +12,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUPS = [["session page"], ["send dialog", "messages page"],  # the page lists what the dialog sent
-          ["claude accounts", "activity page", "folders"], ["sessions page", "goals page"], ["task board", "resources page", "rename"]]
+          ["claude accounts", "activity page", "folders"], ["sessions page", "goals page"], ["task board", "resources page", "rename"], ["sessions map"]]
 if len(sys.argv) < 3:
     runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
     outs = [r.communicate()[0] for r in runs]
@@ -103,6 +103,12 @@ with open(os.path.join(WORK, "home", ".agent-agent", "boxes.json"), "w") as f:
 daemon = subprocess.Popen([BIN, "serve"], env=env, stdout=open(os.path.join(WORK, "log"), "w"), stderr=subprocess.STDOUT)
 try:
     time.sleep(2.5)
+    for _ in range(80):  # longer on a busy computer
+        try:
+            urllib.request.urlopen(URL + "/health", timeout=5).read()
+            break
+        except OSError:
+            time.sleep(0.25)
     hook("SessionStart", source="startup")
     session = "session.html?id=" + SID
     name = sql("select name from sessions where id='%s'" % SID)
@@ -156,10 +162,44 @@ try:
         v, log = browse(session, SELECTED)
         ok(v[:1] == ["Default (opus)"], "the session then follows it", v)
         fresh_goal()
-        v, log = browse("index.html", click(".gcell", "pause"), click(".gcell", "unpause"))
+        v, log = browse("index.html?view=list", click(".gcell", "pause"), click(".gcell", "unpause"))
         ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed", "Pause and Resume in the goal cell work", (v, events(), log))
-        v, log = browse("index.html", click(".tbl .menu", "pause"), click(".tbl .menu", "unpause"), click(".tbl .menu", "cancel"), CONFIRM)
+        v, log = browse("index.html?view=list", click(".tbl .menu", "pause"), click(".tbl .menu", "unpause"), click(".tbl .menu", "cancel"), CONFIRM)
         ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed,goal_paused,goal_resumed,goal_cancelled", "so do the row menu's Pause, Resume and Drop", (v, events(), log))
+
+    if section("sessions map"):
+        # one session in each lane, and one that has exited. The supervisor also lists the sessions that
+        # really run on this computer, so these checks look for the ones made here.
+        me = "eeeeeeee-0000-0000-0000-0000000001%02d"
+        for i, name in enumerate(["busybee", "stuck", "sleeper", "resting", "gone"]):
+            post("/hook", {"input": dict(hook_event_name="SessionStart", session_id=me % i, cwd="/tmp/map/" + ("pair" if i < 2 else name), transcript_path="", source="startup"), "pid": 0, "pane": ""})
+            sql("update sessions set name='%s', named=true, status='%s', idle_since=now() - interval '%d minutes' where id='%s'" % (name, ["busy", "idle", "idle", "idle", "ended"][i], 10 + i, me % i))
+        sql("update sessions set status='idle' where id='%s'" % SID)
+        sql("insert into goals (session_id, text, status, note, recheck_at, max_nudges) values ('%s', 'ship it', 'blocked', 'Which box may I use?', null, 25), ('%s', 'train it', 'active', '', now() + interval '30 minutes', 25), ('%s', 'write it', 'done', '', null, 25)" % (me % 1, me % 2, me % 3))
+        sql("insert into samples (at, session_id, status) select now() - (i || ' minutes')::interval, '%s', case when i < 12 then 'busy' else 'idle' end from generate_series(1, 60) i on conflict do nothing" % (me % 0))
+        LANES = "(() => [...document.querySelectorAll('#map .fl-lane')].map((l) => l.querySelector('h2').childNodes[1].textContent + ':' + [...l.querySelectorAll('.fl-t b')].map((b) => b.textContent).sort()).join(' | '))()"
+        NEEDS = "(() => [...document.querySelectorAll('#attn .fl-card')].map((c) => [c.querySelector('b').textContent, c.querySelector('p').textContent, c.querySelector('[data-act=send]') ? 'can answer' : ''].join(' / ')).join(' | '))()"
+        BAR = "(() => [...document.querySelectorAll('#fbar button')].map((b) => b.textContent).join(' | '))()"
+        PEEK = "(() => { const p = document.querySelector('#peek'); return p.hidden ? 'closed' : [p.querySelector('h2').textContent, (p.querySelector('.pk-g') || {}).textContent, p.querySelectorAll('.fl-strip rect.w').length > 0].join(' / '); })()"
+        def tap(sel):
+            return "(() => { const b = document.querySelector('%s'); if (!b) return 'nothing to click'; b.click(); return 'clicked'; })()" % sel
+        ESC = "(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return 'esc'; })()"
+        v, log = browse("index.html", LANES, NEEDS, BAR, tap('.fl-t[href*="%s"]' % (me % 0)), PEEK, tap('.fl-t[href*="%s"]' % (me % 2)), PEEK, ESC, PEEK)
+        ok("EXCEPTION" not in log and [any(l.startswith(lane) and name in re.split("[:,]", l) for l in v[0].split(" | ")) for lane, name in (("Working", "busybee"), ("Waiting", "sleeper"), ("Quiet", "resting"), ("Quiet", "clickproj"))] == [True] * 4 and "gone" not in re.split("[:, ]", v[0]), "the map puts each session in the lane for what it needs, and leaves out the exited one", (v, log))
+        ok("stuck / Which box may I use? / can answer" in v[1].split(" | "), "one that needs you is at the top with its question and a way to answer", v)
+        n = [int(x) for x in re.findall(r"\d+", v[2])]
+        ok(re.sub(r"\d+ ", "", v[2]) == "Need you | Working | Waiting | Quiet" and n[0] == v[1].count(" | ") + 1 and n[1:] == [l.count(",") + 1 for l in v[0].split(" | ")], "the bar counts the lanes", v)
+        ok(v[4] == "busybee /  / true" and v[6].startswith("sleeper / train it"), "a click on a tile opens it at the side, with its goal and its last three hours", v)
+        ok(v[8] == "closed", "Esc closes it", v)
+        v, log = browse("index.html", tap('#fbar [data-f="working"]'), LANES, tap('#fbar [data-f="working"]'), LANES, tap("#grp"), "(() => [...document.querySelectorAll('#map .fl-box')].map((b) => b.querySelector('h2 span').textContent + ':' + b.querySelectorAll('.fl-t').length).sort().join(','))()", tap('#view [data-v="list"]'), "(() => [document.querySelector('#map').hidden, document.querySelectorAll('#rows tr[data-href]').length].join('/'))()")
+        ok("EXCEPTION" not in log and v[1].startswith("Working:") and "|" not in v[1] and v[3].count("|") == 2, "a click on the bar shows one lane, a second click all of them", (v, log))
+        ok("pair:2" in v[5] and "sleeper:1" in v[5], "Group by folder boxes the tiles by folder", v)
+        ok(v[7] == "true/%d" % sum(int(x.rsplit(":", 1)[1]) for x in v[5].split(",")), "and List shows the same sessions as rows", v)
+        # a fleet: 50 tiles stay within about two screens, and none runs off the side
+        sql("insert into sessions (id, name, cwd, status, named, idle_since) select 'fleet-' || i, 'fleet-worker-' || i, '/tmp/fleet', case when i %% 2 = 0 then 'busy' else 'idle' end, true, now() from generate_series(1, 45) i" .replace("%%", "%"))
+        v, log = browse("index.html", "(() => [document.querySelectorAll('.fl-t').length, document.documentElement.scrollWidth <= innerWidth, document.documentElement.scrollHeight <= innerHeight * 2.2 ? 'short' : document.documentElement.scrollHeight + ' of ' + innerHeight].join('/'))()", size=(1475, 780))
+        ok("EXCEPTION" not in log and v and int(v[0].split("/")[0]) >= 49 and v[0].endswith("/true/short"), "fifty sessions and more fit in about two screens", (v, log))
+        sql("delete from sessions where id like 'fleet-%'")
 
     if section("goals page"):
         fresh_goal()
@@ -244,13 +284,13 @@ try:
         # every folder gets a header (one session or more), so no row looks like it is in the folder above
         GRP = "(() => { const h = [...document.querySelectorAll('#rows tr.grp')], cp = h.find((x) => x.dataset.fold === '/tmp/clickproj'); return [h.length, new Set(h.map((x) => x.dataset.fold)).size, document.querySelectorAll('#rows tr[data-href]').length - document.querySelectorAll('#rows tr.in-grp').length, cp ? cp.querySelector('.grp-n').textContent : 'no clickproj'].join(' / '); })()"
         TOG = "(() => { document.querySelector('#grp').click(); return 'clicked'; })()"
-        v, log = browse("index.html", GRP, TOG, GRP, TOG, GRP)
+        v, log = browse("index.html?view=list", GRP, TOG, GRP, TOG, GRP)
         g = (v[0] if v else "").split(" / ")
         ok("EXCEPTION" not in log and len(g) == 4 and g[0] == g[1] and g[2] == "0" and g[3] == "1 Claude Code \u00b7 1 Codex", "every folder has a header and every session is under one; sessions in the same folder share it", (v, log))
         ok(v[2:3] and v[2].startswith("0 / 0 / ") and v[4:5] == v[:1], "Group by folder turns it off and on", v)
         FOLD = "(() => { document.querySelector('#rows tr[data-fold=\"/tmp/clickproj\"] .grp-tg').click(); return 'clicked'; })()"
         SHUT = "(() => { const h = document.querySelector('#rows tr[data-fold=\"/tmp/clickproj\"]'); return [document.querySelectorAll('#rows tr.in-grp').length, h.classList.contains('folded'), (h.querySelector('.grp-sum') || {}).textContent || ''].join(' / '); })()"
-        v, log = browse("index.html", SHUT, FOLD, SHUT, FOLD, SHUT)
+        v, log = browse("index.html?view=list", SHUT, FOLD, SHUT, FOLD, SHUT)
         a, b = (v[0] if v else "0").split(" / ")[0], (v[2] if len(v) > 2 else "0").split(" / ")[0]
         ok("EXCEPTION" not in log and len(v) == 5 and int(a) - int(b) == 2 and " / true / " in v[2] and "idle" in v[2] and v[4] == v[0], "a click on a folder folds its sessions into one line and back", (v, log))
 
@@ -285,7 +325,7 @@ try:
 
     if section("rename"):
         RN = "(() => { const b = document.querySelector('#rows tr[data-href*=\"%s\"] .rn-btn'); if (!b) return 'no rename button'; b.click(); const m = document.querySelector('.scrim:not([hidden])'); if (!m) return 'no dialog'; const ideas = [...m.querySelectorAll('[data-idea]')].map((x) => x.textContent).join(','); m.querySelector('#rn').value = 'click-renamed'; m.querySelector('[data-go]').click(); return ideas; })()" % SID
-        v, log = browse("index.html", RN, "(() => [...document.querySelectorAll('#rows .nm .t')].map((t) => t.textContent).join(','))()")
+        v, log = browse("index.html?view=list", RN, "(() => [...document.querySelectorAll('#rows .nm .t')].map((t) => t.textContent).join(','))()")
         ok("EXCEPTION" not in log and "clickproj" in (v[:1] or [""])[0], "each session has a rename button, and the dialog offers names from its folder", (v, log))
         ok(sql("select name from sessions where id='%s'" % SID) == "click-renamed" and "click-renamed" in (v[1:2] or [""])[0], "Rename renames it", (v, sql("select name from sessions where id='%s'" % SID)))
     ok(ran == GROUPS[PART], "every section of the group ran", ran)

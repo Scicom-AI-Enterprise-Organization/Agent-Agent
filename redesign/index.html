@@ -23,23 +23,25 @@
     <main class="page">
       <div class="page-head">
         <div>
-          <div class="page-title"><h1>Claude Code sessions</h1></div>
+          <div class="page-title"><h1>Sessions</h1></div>
           <div class="facts" id="facts"></div>
         </div>
         <div class="actions"><div class="pick" id="jm-all" title="The model that checks each goal when a session stops, decides when to wake the session and writes what it is told. Choosing one here applies it to every session."></div><button class="btn" id="tt" title="Name every session's terminal tab after the session, so the tabs in VS Code say which is which"><i data-icon="terminal"></i>Name terminals</button><button class="btn" id="bc"><i data-icon="send"></i>Message all</button><button class="btn primary" id="sg" title="Read each session's history, propose its goal, and set them together"><i data-icon="sparkles"></i>Set all goals</button></div>
       </div>
 
-      <div id="attn" style="margin-top:18px"></div>
-      <div class="stats" id="stats" style="margin-top:18px"></div>
+      <div class="fbar" id="fbar" role="group" aria-label="Sessions by what they need"></div>
+      <div id="attn"></div>
 
-      <div class="toolbar" style="margin-top:22px">
+      <div class="toolbar" style="margin-top:18px">
         <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search name, folder or goal"></label>
         <div class="row wrap" id="chips"></div>
+        <div class="seg" id="view" role="group" aria-label="View"><button data-v="map" title="A tile per session: the whole fleet at a glance">Map</button><button data-v="list" title="A row per session, with its goal and progress">List</button></div>
         <button class="btn sm gtoggle" id="grp" aria-pressed="true" title="Put sessions working in the same folder together"><i data-icon="folder"></i>Group by folder</button>
         <button class="btn sm ghost" id="fold-all" hidden title="Fold every folder group to one line, or open them all again"></button>
         <span class="totals" id="totals"></span>
       </div>
-      <div class="tbl-card">
+      <div id="map"></div>
+      <div class="tbl-card" id="list" hidden>
         <table class="tbl stbl">
           <thead><tr><th>Session</th><th>Status</th><th>Goal and latest progress</th><th class="r" title="Messages waiting to be read by this session">Unread</th><th>Last activity</th><th class="acts"></th></tr></thead>
           <tbody id="rows"></tbody>
@@ -49,24 +51,35 @@
     </main>
   </div>
 </div>
+<aside class="peek" id="peek" hidden aria-label="Session details"></aside>
 
 <script src="assets/icons.js"></script>
 <script src="assets/data.js"></script>
 <script src="assets/shell.js"></script>
+<script src="assets/fleet.js"></script>
 <script>
 (function () {
-  const { $, $$, esc, icon, rel, home, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, live, needsYou, paused, canPause } = UI;
+  const { $, $$, esc, icon, rel, home, sessionPill, goalPill, agentChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, live, needsYou, paused, canPause } = UI;
   let filter = (location.hash || "").slice(1) || "live", q = "";
-  let group = (() => { try { return localStorage.getItem("agent-agent-group") !== "0"; } catch (e) { return true; } })();
+  // Grouping by folder is remembered for each view: the list starts with it, the map starts by need.
+  const GKEY = () => (view === "map" ? "aa-map-folders" : "agent-agent-group");
+  const grouped = () => { let v = null; try { v = localStorage.getItem(GKEY()); } catch (e) {} return v == null ? view === "list" : v === "1"; };
+  let group = false;
   // folders folded shut by a click on their header, remembered across visits
   const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("aa-folded") || "[]"); } catch (e) { return []; } })());
   const saveFolded = () => { try { localStorage.setItem("aa-folded", JSON.stringify([...folded])); } catch (e) {} };
+  // Map or List, remembered; ?view= in the address wins.
+  let view = new URLSearchParams(location.search).get("view") || (() => { try { return localStorage.getItem("aa-view"); } catch (e) { return ""; } })();
+  if (view !== "list") view = "map";
+  group = grouped();
   const FILTERS = [
-    ["live", "Live", "", (s) => s.status !== "dead" && s.status !== "ended"],
-    ["working", "Working", "run", (s) => s.status === "busy"],
-    ["idle", "Idle", "", (s) => s.status === "idle"],
-    ["needs-you", "Need you", "warn", null],
-    ["exited", "Exited", "bad", (s) => s.status === "dead" || s.status === "ended"],
+    ["live", "All live", (s) => Fleet.alive(s)],
+    ["needs-you", "Need you", (s) => Fleet.lane(s) === "needs"],
+    ["working", "Working", (s) => Fleet.lane(s) === "working"],
+    ["waiting", "Waiting", (s) => Fleet.lane(s) === "waiting"],
+    ["quiet", "Quiet", (s) => Fleet.lane(s) === "quiet"],
+    ["idle", "Idle", (s) => s.status === "idle"],
+    ["exited", "Exited", (s) => !Fleet.alive(s)],
   ];
 
   function goalCell(s) {
@@ -88,39 +101,31 @@
 
   UI.page((st) => {
     const L = live(st), ny = needsYou(st);
-    const working = L.filter((s) => s.status === "busy").length, idle = L.filter((s) => s.status === "idle").length;
-    const activeGoals = st.goals.filter((g) => g.status === "active");
-    $("#facts").innerHTML = `<span><b>${L.length}</b> live</span><span><span class="eq" style="height:10px"><i></i><i></i><i></i></span> <b>${working}</b> working</span><span><b>${idle}</b> idle</span><span><b>${activeGoals.length}</b> with a goal</span>${L.filter(paused).length ? `<span><b>${L.filter(paused).length}</b> paused</span>` : ""}`;
+    const activeGoals = st.goals.filter((g) => g.status === "active").length;
+    $("#facts").innerHTML = `<span><b>${L.length}</b> live</span><span><b>${activeGoals}</b> active goals</span><span><b>${st.stats.goals_done_7d}</b> done in 7 days</span>`;
 
     const own = L.filter((s) => s.judge_model).length;
     $("#jm-all").innerHTML = `${icon("sparkles")}<span>Checked by</span>${UI.modelSelect(st, null)}${own ? `<span class="hint">${own} on ${own > 1 ? "their" : "its"} own</span>` : ""}`;
 
-    // What needs a human, said once at the top, with the way out beside it.
-    $("#attn").innerHTML = ny.map((s) => {
-      const perm = s.status === "waiting";
-      const why = perm ? "is waiting for you to approve a permission prompt in its terminal." : `paused its goal and needs you: ${esc((s.last_goal.note || "").split("\n").pop())}`;
-      return `<div class="notice warn" style="margin-bottom:8px">${icon("hand")}<div class="grow"><strong>${esc(s.name)}</strong> ${why}<div class="notice-actions"><a class="btn sm" href="session.html?id=${s.id}">Open session</a>${perm ? "" : `<button class="btn sm" data-act="send" data-id="${s.id}">${icon("send")}Answer it</button>`}</div></div></div>`;
-    }).join("");
-
-    const waitingJob = activeGoals.filter((g) => g.recheck_at).length;
-    const S = [
-      ["Working now", "activity", working, `of ${L.length} live`],
-      ["Idle with a goal", "hourglass", L.filter((s) => s.status === "idle" && s.goal).length, waitingJob ? `${waitingJob} waiting on a job` : "the supervisor wakes these"],
-      ["Need you", "hand", ny.length, ny.length ? "blocked or at a permission prompt" : "nothing is waiting on you"],
-      ["Nudges · 24 h", "zap", st.stats.nudges_24h, `${st.stats.wakes_24h} wake-ups from idle`],
-      ["Messages · 24 h", "messages-square", st.stats.messages_24h, `${st.messages.filter((m) => !m.delivered_at).length} not delivered yet`],
-      ["Goals done · 7 d", "circle-check", st.stats.goals_done_7d, `${activeGoals.length} active`],
-    ];
-    $("#stats").innerHTML = S.map(([k, ic, v, s]) => `<div class="stat"><div class="k">${icon(ic, "sm")}${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
-
-    const pass = (f, s) => (f[0] === "needs-you" ? ny.includes(s) : f[3](s));
-    $("#chips").innerHTML = FILTERS.map((f) => `<button class="fchip" data-f="${f[0]}" aria-pressed="${filter === f[0]}">${f[2] ? `<span class="d ${f[2]}"></span>` : ""}${f[1]}<span class="n">${st.sessions.filter((s) => pass(f, s)).length}</span></button>`).join("");
+    const count = (f) => st.sessions.filter(f[2]).length;
+    Fleet.bar($("#fbar"), FILTERS.slice(1, 5).map((f) => ({ key: f[0], label: f[1], n: count(f) })), filter);
+    $("#chips").innerHTML = FILTERS.filter((f) => ["live", "exited"].includes(f[0]) || (f[0] === filter && f[0] === "idle")).map((f) => `<button class="fchip" data-f="${f[0]}" aria-pressed="${filter === f[0]}">${f[1]}<span class="n">${count(f)}</span></button>`).join("");
     const F = FILTERS.find((f) => f[0] === filter) || FILTERS[0];
-    const rows = st.sessions.filter((s) => pass(F, s)).filter((s) => !q || (s.name + " " + s.cwd + " " + ((s.goal || s.last_goal || {}).text || "")).toLowerCase().includes(q));
+    const rows = st.sessions.filter(F[2]).filter((s) => !q || (s.name + " #" + s.num + " " + s.cwd + " " + ((s.goal || s.last_goal || {}).text || "") + " " + Fleet.doing(s)).toLowerCase().includes(q));
+    Fleet.needs($("#attn"), view === "map" && group ? [] : rows.filter((s) => Fleet.lane(s) === "needs"));
+    $("#view").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === view)));
+    $("#grp").setAttribute("aria-pressed", String(group));
+    $("#map").hidden = view !== "map"; $("#list").hidden = view !== "list";
     $("#totals").innerHTML = `<b>${rows.length}</b> of ${st.sessions.length} sessions`;
     // Each folder gets a header, where its first session would be, with its sessions under it,
     // so a session never looks like it belongs to the folder above.
     const empty = `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("bot")}</div><h3>${st.sessions.length ? "No session matches" : "No sessions yet"}</h3><p>${st.sessions.length ? "Clear the search or pick another filter." : "Start <code>claude</code> or <code>codex</code> in any folder. It shows up here as soon as its first hook fires."}</p></div></td></tr>`;
+    const pend = F[0] === "live" ? (st.pending || []).filter((p) => !q || p.cwd.toLowerCase().includes(q)) : [];
+    Fleet.peek();
+    if (view === "map") {
+      $("#fold-all").hidden = true;
+      return void Fleet.map($("#map"), rows, { byFolder: group, pending: pend, empty: `<div class="card">${empty.replace(/<\/?t[rd][^>]*>/g, "")}</div>` });
+    }
     const byDir = {};
     rows.forEach((s) => { (byDir[s.cwd] = byDir[s.cwd] || []).push(s); });
     const seq = [];
@@ -145,15 +150,14 @@
     $("#fold-all").hidden = !dirs.length;
     $("#fold-all").dataset.dirs = JSON.stringify(dirs);
     $("#fold-all").innerHTML = dirs.length && dirs.every((d) => folded.has(d)) ? `${icon("chevrons-up-down")}Unfold all` : `${icon("chevrons-up-down")}Fold all`;
-    // Codex terminals that have not had their first prompt: Codex says nothing until then
-    const pend = F[0] === "live" ? (st.pending || []).filter((p) => !q || p.cwd.toLowerCase().includes(q)) : [];
-    $("#rows").innerHTML = pend.map(pendRow).join("") + seq.map((x) => x.dir ? head(x) : row(x.s, x.grouped ? (x.last ? "in-grp last" : "in-grp") : "")).join("") || empty;
+    // Codex terminals that have not had their first prompt come last: Codex says nothing until then
+    $("#rows").innerHTML = seq.map((x) => x.dir ? head(x) : row(x.s, x.grouped ? (x.last ? "in-grp last" : "in-grp") : "")).join("") + pend.map(pendRow).join("") || empty;
   });
 
   const pendRow = (p) => `
       <tr class="pend" title="Codex writes nothing until its first prompt">
         <td><div class="who"><span class="glyph idle">${icon("code")}</span><div class="grow"><span class="t">New Codex terminal</span><span class="s mono truncate" title="${esc(p.cwd)}">${esc(home(p.cwd))}</span></div></div></td>
-        <td><span class="pill no-dot">Not started</span><span class="when">${agentChip(p)}${hostChip(p.host)}</span></td>
+        <td><span class="pill no-dot">Not started</span><span class="when">${agentChip(p)}</span></td>
         <td colspan="2"><span class="muted">Type its first prompt: it joins agent-agent then, with its name, goals and messages.</span></td>
         <td><span title="${esc(p.started)}">${rel(p.started)}</span><span class="s">opened</span></td>
         <td></td>
@@ -161,13 +165,17 @@
   const row = (s, cls) => `
       <tr data-href="session.html?id=${s.id}"${cls ? ` class="${cls}"` : ""}>
         <td><div class="who"><span class="glyph ${s.status}">${icon("bot")}</span><div class="grow"><span class="nm">${UI.numTag(s)}<a class="t link-plain${s.named ? "" : " unnamed"}" href="session.html?id=${s.id}">${esc(s.name)}</a><button class="btn sm icon-only ghost rn-btn" data-act="rename" data-id="${s.id}" title="Rename it${s.status !== "dead" && s.status !== "ended" ? " and its terminal tab" : ""}" aria-label="Rename ${esc(s.name)}">${icon("pencil")}</button></span><span class="s mono truncate" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span></div></div></td>
-        <td>${sessionPill(s)}<span class="when">${agentChip(s)}${hostChip(s.host)}${machineChip(s)}${UI.runChip(s)}</span></td>
+        <td>${sessionPill(s)}<span class="when">${agentChip(s)}${machineChip(s)}${UI.runChip(s)}</span></td>
         <td>${goalCell(s)}</td>
         <td class="r num">${s.unread ? `<span class="pill run no-dot" title="Delivered at its next tool call, or by waking it">${s.unread}</span>` : '<span class="muted">0</span>'}</td>
         <td><span title="${esc(s.last_seen)}">${rel(s.status === "idle" && s.idle_since ? s.idle_since : s.last_seen)}</span>${s.status === "idle" ? '<span class="s">idle since</span>' : ""}</td>
         <td class="acts"><div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Actions">${icon("ellipsis")}</button>${sessionMenu(s)}</div></td>
       </tr>`;
 
+  const changed = () => document.dispatchEvent(new CustomEvent("aa-changed"));
+  $("#view").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; view = b.dataset.v; try { localStorage.setItem("aa-view", view); } catch (err) {} group = grouped(); changed(); });
+  // a click on a part of the bar shows only those sessions; a second click shows all of them again
+  $("#fbar").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = filter === b.dataset.f ? "live" : b.dataset.f; history.replaceState(null, "", "#" + filter); changed(); });
   $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
   $("#tt").addEventListener("click", () => UI.confirm({ title: "Name every terminal after its session?", body: "Each live session's terminal tab is renamed to the session's name, in VS Code, tmux, Terminal and iTerm. In VS Code each terminal is shown for a moment while it is renamed. New sessions are named when they start, and a rename here renames the tab too.", action: "Name terminals", icon: "terminal", onConfirm: () => UI.run(null, "terminal_title", { session: "all" }, "Terminal tabs named", "terminal") }));
   $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; history.replaceState(null, "", "#" + filter); document.dispatchEvent(new CustomEvent("aa-changed")); });
@@ -187,11 +195,10 @@
     saveFolded();
     document.dispatchEvent(new CustomEvent("aa-changed"));
   });
-  $("#grp").setAttribute("aria-pressed", String(group));
   $("#grp").addEventListener("click", () => {
     group = !group;
     $("#grp").setAttribute("aria-pressed", String(group));
-    try { localStorage.setItem("agent-agent-group", group ? "1" : "0"); } catch (e) {}
+    try { localStorage.setItem(GKEY(), group ? "1" : "0"); } catch (e) {}
     document.dispatchEvent(new CustomEvent("aa-changed"));
   });
   $("#bc").addEventListener("click", () => sendDialog());

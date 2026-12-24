@@ -32,7 +32,14 @@ try {
   const send = (method, params = {}) => new Promise((r) => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
   await send("Runtime.enable"); await send("Network.enable"); await send("Page.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: W < 600 });
-  await send("Page.navigate", { url }); await sleep(2500);
+  await send("Page.navigate", { url }); await sleep(1000);
+  // a busy computer needs longer than a fixed wait: go on once the page has its data (login and the like have none)
+  for (let i = 0; i < 60; i++) {
+    const r = await send("Runtime.evaluate", { expression: "document.readyState === 'complete' && (!window.UI || !!UI.state())", returnByValue: true });
+    if (r.result?.value === true) break;
+    await sleep(250);
+  }
+  await sleep(1500);
   for (let i = 0; i < steps.length; i++) {
     const r = await send("Runtime.evaluate", { expression: steps[i], returnByValue: true, awaitPromise: true });
     console.log(`step ${i + 1}:`, JSON.stringify(r.result?.value ?? r.exceptionDetails?.exception?.description ?? r));

@@ -188,7 +188,7 @@
     </a>`;
 
   const live = (st) => st.sessions.filter((s) => s.status !== "dead" && s.status !== "ended");
-  const needsYou = (st) => st.sessions.filter((s) => s.status === "waiting" || (s.last_goal && !s.goal && s.last_goal.status === "blocked" && s.status !== "dead"));
+  const needsYou = (st) => st.sessions.filter((s) => s.status === "waiting" || (s.last_goal && !s.goal && s.last_goal.status === "blocked" && s.status !== "dead" && s.status !== "ended"));
 
   function renderSidebar() {
     const el = $("#sidebar");

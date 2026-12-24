@@ -56,6 +56,12 @@ func (s *Server) note(id, text string) {
 	}
 }
 
+func (s *Server) hasNotes(id string) bool {
+	s.folder.mu.Lock()
+	defer s.folder.mu.Unlock()
+	return len(s.folder.notes[id]) > 0
+}
+
 func (s *Server) takeNotes(id string) []string {
 	s.folder.mu.Lock()
 	defer s.folder.mu.Unlock()

@@ -125,7 +125,7 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 | Tool | What it does |
 | --- | --- |
 | `sessions` | who else is running, their status and goal |
-| `send` | message one session by name, or `all` |
+| `send` | message one session by name. A session's message to `all` is a note for information: each session reads it at its next turn, nobody is woken for it and nobody is asked to reply. Your own message to all still wakes them |
 | `inbox`, `whoami`, `rename` | read messages, see own name and goal, take a better name |
 | `goal_set`, `goal_progress`, `goal_done`, `goal_blocked` | manage its own goal |
 | `task_add`, `task_update`, `task_list` | the task board: a card per piece of work, moved through to do, in progress, blocked, done |
@@ -207,7 +207,7 @@ or **Open dashboard** in the menu bar.
 
 | Page | What is on it |
 | --- | --- |
-| **Sessions** | every session, its status, its goal and the latest progress line, grouped under a header per folder (click a header to fold that folder to one line with how many work and how many are idle, **Fold all** for every folder; **Group by folder** turns grouping off); the model and effort each one runs on; a pencil by each name to rename the session and its terminal tab, with name ideas from its folder and goal; **Name terminals**; **Set all goals**; what needs you |
+| **Sessions** | two views, remembered. **Map**, for looking after dozens at once: a small tile per session, in lanes by what it needs: **Needs you** (its question, with **Answer it**, the longest wait first), **Working**, **Waiting** (for a job or a usage limit) and **Quiet**. A tile says what the session is doing now, for how long, and how its last three hours went; click it for its goal, messages, model and context size at the side. The bar on top shows how the sessions divide and filters them, and **Group by folder** boxes the tiles by folder. **List** has a row per session: its status, its goal and the latest progress line, grouped under a header per folder (click a header to fold that folder to one line with how many work and how many are idle, **Fold all** for every folder; **Group by folder** turns grouping off); the model and effort each one runs on; a pencil by each name to rename the session and its terminal tab, with name ideas from its folder and goal; **Name terminals**; **Set all goals** |
 | a session's own page | its goal and notes, its model and effort with **Change** and **Compact**, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
 | **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; what share of its time each goal was worked on; goals finished a day; and the finished ones. Pick a lane, a bar or a finished goal to read it below the timeline: where its time went, what is happening now and what happens next |
 | **Messages** | who writes to whom as a Sankey chart (pick a band or a name to filter the list), messages a day, how long until they are read, and beside them every message relayed (click one to read all of it), 25 to a page, filtered by sender, recipient, text and whether it was read. `?from=<name>&to=<name>` links to one line |

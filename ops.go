@@ -127,7 +127,8 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		if len(to) == 0 {
 			return "", fmt.Errorf("no recipients (you can't message yourself)")
 		}
-		if err := st.Send(ctx, from, fromName, to, body); err != nil {
+		fyi := from != "user" && (a["to"] == "all" || a["to"] == "*")
+		if err := st.send(ctx, from, fromName, to, body, fyi); err != nil {
 			return "", err
 		}
 		for _, t := range to {
@@ -138,6 +139,10 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 					_ = st.AddNote(ctx, g.ID, time.Now().Format("01-02 15:04")+" the user answered: "+head(oneLine(body), 300))
 				}
 			}
+		}
+		if fyi {
+			return fmt.Sprintf("Queued for %s, for information: each reads it the next time it is at work, and no idle session is woken. Send to a name when you need somebody to act or answer.",
+				strings.Join(names, ", ")), nil
 		}
 		return fmt.Sprintf("Queued for %s. Busy sessions get it after their next tool call; idle ones are woken up.",
 			strings.Join(names, ", ")), nil

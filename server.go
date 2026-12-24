@@ -382,10 +382,12 @@ agent-agent will keep you working until it is done: when you stop, it checks the
 
 func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[string]any, error) {
 	st, cfg := s.st, s.c()
-	// 1. undelivered messages always come first
-	if t := s.inbox(ctx, sess); t != "" {
-		_ = st.SetStatus(ctx, sess.ID, "busy")
-		return block(t), nil
+	// 1. undelivered messages always come first; notes sent to everybody wait for its next turn
+	if st.ForMe(ctx, sess.ID) > 0 || s.hasNotes(sess.ID) {
+		if t := s.inbox(ctx, sess); t != "" {
+			_ = st.SetStatus(ctx, sess.ID, "busy")
+			return block(t), nil
+		}
 	}
 	tools := sess.ToolsSinceStop
 	_ = st.Exec(ctx, `UPDATE sessions SET tools_since_stop=0 WHERE id=$1`, sess.ID)
@@ -599,14 +601,24 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 		b.WriteString(notes + "\n\n")
 	}
 	fmt.Fprintf(&b, "%s %d new message(s) relayed to you (`%s`, #%d):\n", fromAA, len(msgs), sess.Name, sess.Num)
+	direct := 0
 	for _, m := range msgs {
 		from := m.FromName
 		if m.FromNum > 0 {
 			from = fmt.Sprintf("#%d %s", m.FromNum, m.FromName)
 		}
+		if m.FYI {
+			from += " to every session, for information"
+		} else {
+			direct++
+		}
 		fmt.Fprintf(&b, "\n--- from %s, %s ago ---\n%s\n", from, ago(m.CreatedAt), m.Body)
 	}
-	b.WriteString("\nAct on them. To reply, call the agent-agent send tool with to=<sender name or #number>.")
+	if direct > 0 {
+		b.WriteString("\nAct on them. To reply, call the agent-agent send tool with to=<sender name or #number>; reply only when the sender needs an answer, not to acknowledge.")
+	} else {
+		b.WriteString("\nNothing to do unless it changes your own work: do not reply, and carry on.")
+	}
 	s.st.Event(ctx, sess.ID, "delivered", fmt.Sprintf("%d message(s)", len(msgs)))
 	return b.String()
 }
