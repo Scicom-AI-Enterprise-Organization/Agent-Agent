@@ -69,10 +69,10 @@
   // folders folded shut by a click on their header, remembered across visits
   const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("aa-folded") || "[]"); } catch (e) { return []; } })());
   const saveFolded = () => { try { localStorage.setItem("aa-folded", JSON.stringify([...folded])); } catch (e) {} };
-  // The tab (and Map or List inside the first one), remembered; ?view= in the address wins.
+  // The tab (and Map or List inside Tiles) is ?view= in the address; without one it is the swarm.
   const VIEWS = ["map", "list", "timeline", "swarm", "columns"];
-  let view = new URLSearchParams(location.search).get("view") || (() => { try { return localStorage.getItem("aa-view"); } catch (e) { return ""; } })();
-  if (!VIEWS.includes(view)) view = "map";
+  const viewInUrl = () => { const v = new URLSearchParams(location.search).get("view"); return v === "tiles" ? "map" : VIEWS.includes(v) ? v : "swarm"; };
+  let view = viewInUrl();
   group = grouped();
   const FILTERS = [
     ["live", "All live", (s) => Fleet.alive(s)],
@@ -101,7 +101,7 @@
     return `<button class="btn sm ghost" data-act="goal" data-id="${s.id}">${icon("plus")}Set a goal</button>`;
   }
 
-  UI.page((st) => {
+  const draw = (st) => {
     const L = live(st), ny = needsYou(st);
     const activeGoals = st.goals.filter((g) => g.status === "active").length;
     $("#facts").innerHTML = `<span><b>${L.length}</b> live</span><span><b>${activeGoals}</b> active goals</span><span><b>${st.stats.goals_done_7d}</b> done in 7 days</span>`;
@@ -159,7 +159,7 @@
     $("#fold-all").innerHTML = dirs.length && dirs.every((d) => folded.has(d)) ? `${icon("chevrons-up-down")}Unfold all` : `${icon("chevrons-up-down")}Fold all`;
     // Codex terminals that have not had their first prompt come last: Codex says nothing until then
     $("#rows").innerHTML = seq.map((x) => x.dir ? head(x) : row(x.s, x.grouped ? (x.last ? "in-grp last" : "in-grp") : "")).join("") + pend.map(pendRow).join("") || empty;
-  });
+  };
 
   const pendRow = (p) => `
       <tr class="pend" title="Codex writes nothing until its first prompt">
@@ -179,21 +179,27 @@
         <td class="acts"><div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Actions">${icon("ellipsis")}</button>${sessionMenu(s)}</div></td>
       </tr>`;
 
-  const changed = () => document.dispatchEvent(new CustomEvent("aa-changed"));
+  // what is on screen follows a click at once; the refresh after it brings the latest state
+  const changed = () => { if (UI.state()) draw(UI.state()); document.dispatchEvent(new CustomEvent("aa-changed")); };
+  UI.page(draw);
   const show = (e) => {
     const b = e.target.closest("[data-v]"); if (!b) return;
+    if (b.dataset.v === view) return;
     view = b.dataset.v; group = grouped();
-    try { localStorage.setItem("aa-view", view); } catch (err) {}
-    if (location.search) history.replaceState(null, "", location.pathname + location.hash); // or ?view= would win on a reload
+    const u = new URL(location.href); u.searchParams.set("view", view === "map" ? "tiles" : view);
+    history.pushState(null, "", u); // so Back goes to the tab before
     changed();
   };
+  window.addEventListener("popstate", () => { const v = viewInUrl(); if (v !== view) { view = v; group = grouped(); changed(); } });
+  // "3 working" and the like in the top bar filter the tab that is open
+  document.addEventListener("click", (e) => { const a = e.target.closest('a[href^="index.html#"]'); if (a && !(e.metaKey || e.ctrlKey || e.shiftKey)) { e.preventDefault(); location.hash = a.hash; } });
   $("#tabs").addEventListener("click", show); $("#view").addEventListener("click", show);
   // a click on a part of the bar shows only those sessions; a second click shows all of them again
   $("#fbar").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = filter === b.dataset.f ? "live" : b.dataset.f; history.replaceState(null, "", "#" + filter); changed(); });
-  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); changed(); });
   $("#tt").addEventListener("click", () => UI.confirm({ title: "Name every terminal after its session?", body: "Each live session's terminal tab is renamed to the session's name, in VS Code, tmux, Terminal and iTerm. In VS Code each terminal is shown for a moment while it is renamed. New sessions are named when they start, and a rename here renames the tab too.", action: "Name terminals", icon: "terminal", onConfirm: () => UI.run(null, "terminal_title", { session: "all" }, "Terminal tabs named", "terminal") }));
-  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; history.replaceState(null, "", "#" + filter); document.dispatchEvent(new CustomEvent("aa-changed")); });
-  window.addEventListener("hashchange", () => { filter = (location.hash || "").slice(1) || "live"; document.dispatchEvent(new CustomEvent("aa-changed")); });
+  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; history.replaceState(null, "", "#" + filter); changed(); });
+  window.addEventListener("hashchange", () => { filter = (location.hash || "").slice(1) || "live"; changed(); });
   $("#rows").addEventListener("click", (e) => {
     const g = e.target.closest("tr[data-fold]");
     if (g && !e.target.closest("a, .menu")) {
@@ -219,7 +225,7 @@
   $("#sg").addEventListener("click", () => UI.suggestDialog());
   // the menu bar's "Set all goals…" lands here
   if (location.hash === "#set-goals") {
-    filter = "live"; history.replaceState(null, "", location.pathname);
+    filter = "live"; history.replaceState(null, "", location.pathname + location.search);
     const t = setInterval(() => { if (UI.state()) { clearInterval(t); UI.suggestDialog(); } }, 150);
   }
 })();

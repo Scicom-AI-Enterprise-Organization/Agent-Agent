@@ -347,7 +347,7 @@ var mcpTools = []tool{
 		schemaOf([]string{"id"}, map[string]string{"id": "the task's number", "status": "todo, doing, blocked or done", "note": "replaces the card's note: the latest state, the result, or why it is blocked", "title": "optional new title", "assign": "optional: me, a session's name, or nobody"})},
 	{"task_list", "Show the task board: the cards in this folder and the ones you are on or added, by column. all=true shows every project's.",
 		schemaOf(nil, map[string]string{"all": "\"true\" for every project's cards", "status": "optional: only todo, doing, blocked or done"})},
-	{"rename", "Rename yourself after the work you do, so the user and the other sessions can tell you apart: 2-4 words joined by dashes (sidon-wave6-render), not the folder name. Your number (#17) stays, and messages to your old name still reach you.",
+	{"rename", "Rename yourself after the work you do, so the user and the other sessions can tell you apart: 2-4 words joined by dashes (search-index-rebuild), not the folder name. Your number (#17) stays, and messages to your old name still reach you.",
 		schemaOf([]string{"name"}, map[string]string{"name": "new name: words joined by dashes, no spaces"})},
 }
 

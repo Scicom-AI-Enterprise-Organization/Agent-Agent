@@ -1,0 +1,414 @@
+# Agent-Agent reference
+
+Everything in detail. For what it is and how to start, see the [README](../README.md).
+
+[Installation](#installation) · [Goals](#goals) · [Between sessions](#between-sessions) · [On your phone](#on-your-phone) · [Telegram](#telegram) · [Dashboard](#dashboard) · [Command line](#command-line) · [Codex](#codex) · [Claude accounts](#claude-accounts) · [More than one machine](#more-than-one-machine) · [How it works](#how-it-works) · [Settings](#settings) · [Limits](#limits) · [Uninstall](#uninstall) · [Development](#development)
+
+## Installation
+
+Needs macOS or Linux, and a Postgres it can reach. On macOS, `install.sh` installs Go, Claude Code and a local `postgresql@16` through [Homebrew](https://brew.sh) if they are missing.
+
+```bash
+git clone https://github.com/Scicom-AI-Enterprise-Organization/Agent-Agent ~/Documents/Agent-Agent
+cd ~/Documents/Agent-Agent
+
+# reopen sessions in VS Code integrated terminals (workspace optional)
+./install.sh --vscode --workspace ~/Documents/my.code-workspace
+
+# or: reopen sessions in Terminal.app windows
+./install.sh --terminal
+
+# your own Postgres instead of the local one
+./install.sh --vscode --dsn 'postgres://user:pass@host:5432/agent_agent'
+```
+
+`install.sh` is safe to re-run. It builds the binary and runs `agent-agent install`, which:
+
+1. copies the binary to `~/.agent-agent/bin/agent-agent` (and links it into `~/.local/bin`)
+2. creates the database and tables if they are not there, and upgrades older ones in place
+3. adds its hooks to `~/.claude/settings.json` (backup: `settings.json.bak-agent-agent`)
+4. registers the `agent-agent` MCP server for every project (`claude mcp add --scope user`)
+5. loads the supervisor as a launchd agent, `com.scicom.agent-agent` (starts at login, restarted if it dies)
+6. with `--vscode`: installs the **Agent-Agent** VS Code extension
+7. builds the menu bar app into `~/Applications/Agent-Agent.app` and starts it at login
+
+If continue-claude-code is installed, the installer takes over from it: its tracked sessions and settings are imported, and its hooks, launchd agents, menu bar app and extension are removed. Its folder `~/.claude/session-restore` is left alone.
+
+**Terminal target only:** approve Terminal automation once, or the macOS prompt blocks the first restore:
+
+```bash
+osascript -e 'tell application "Terminal" to do script "echo ok"'
+```
+
+## Goals
+
+### Give a session a goal
+
+In any Claude Code session, type a prompt that starts with `goal:`
+
+```
+goal: all tests in tests/api pass and the PR is open
+```
+
+From then on, each time that session stops, a small model (through your own `claude` login) reads the goal and the session's last message and decides:
+
+| Verdict | What happens |
+| --- | --- |
+| **continue** | The stop is blocked. The session gets the reason and the next step, and keeps working. |
+| **done** | The goal is closed. You are told. |
+| **waiting on a job** | Training, CI or a deploy is running. The session is left idle until the job should be done, then woken to check. |
+| **needs you** | It needs a decision, a credential or approval. The goal pauses and resumes when you reply. |
+
+`goal: off` drops the goal, `goal: done` closes it, `goal: ?` shows it. A session can also set its own goal when you ask it to ("set a goal to…").
+
+**Pausing a goal.** When you want to work in a session yourself, or just want it left alone for a while, pause its goal: the **Pause** button on the Sessions page or the session's own page, `goal: pause` typed in the session, `/pause <session>` in Telegram, or `agent-agent goal <session> --pause`. A paused goal is not checked when the session stops, the session is not pushed back to work or woken for it, and typing in the session or a finished background job does not restart it. Only **Resume** does (`goal: resume`, `/resume <session>`, `--resume`). Messages are still delivered, and the session finishes whatever it was doing when you paused. Paused goals are listed in the daily digest so one is not forgotten.
+
+### Check commands: done is an exit code
+
+Add a command, and the goal is done exactly when it exits 0:
+
+```
+goal: MOS on the dev clips is at least 3.0 | check: python score.py --min 3.0
+```
+
+The command runs in the session's folder every time the session stops. While it fails, the session is sent back with the command's output, and the model's opinion cannot overrule it. A session cannot mark a checked goal done by itself (`goal_done` runs the check first); you still can, from the dashboard or the CLI. The session waits for the command, so keep it quick: it is cut off after `AA_CHECK_TIMEOUT` (2 minutes by default, 4 at most).
+
+### Goals from a session's history
+
+For sessions already under way you do not have to write the goals. The supervisor reads each session's transcript (what you typed, the latest compaction summary, the agent's last message) and proposes a goal with one of four states: **work left**, **finished**, **waiting on you**, **no clear goal**.
+
+- **Dashboard:** **Set all goals** on the Sessions page lists a proposal for every session without a goal. The ones with work left are ticked. Edit, tick or untick, then set them in one click. **Suggest from its history** in the goal dialog does it for one session.
+- **Menu bar:** **Set all goals…** opens that dialog.
+- **Command line:** `agent-agent goal all --suggest` proposes and sets nothing; `--auto` also sets the ones with work left.
+
+Setting a goal on an idle session wakes it, so it starts working right away.
+
+### When a session is woken, and with what
+
+A session is only typed into while it sits idle at its prompt. When and what is worked out from the session itself, by the same model call that checks the goal, so it costs nothing extra:
+
+- **Waiting on a job.** The session said what it is waiting for (`training started, about 2 hours`, `CI takes 6 minutes`, `done by 14:30`). It is woken just after the job should be done, and told what it was waiting for and what to do with the result: *It is 12:44, 2 h since you stopped to wait. The eval of checkpoint 12 should be finished: read the WER, and push the model if it beats 8.1.* If the job is still running, the next wait is worked out again from what the session says then. No wait is longer than `AA_WAKE_MAX` (2 hours), so a job that hung is noticed. The session's page shows the time and the message.
+- **Idle and unchecked.** You interrupted it, or it was just reopened, so nobody looked at it when it stopped. After `AA_IDLE_WAKE` its last message is read and it is told its next step, left to wait, or its goal is closed.
+- **Waiting on you.** It ended on a question for you, or needs a credential or an approval. It is not woken. The goal pauses and you are told.
+
+The old behaviour is the fallback: the goal text again (`Continue your goal: …`), every `AA_RECHECK` for a waiting job. It is used when the session gave nothing to estimate from, when the model call fails, when a wake-up went unanswered, and always when **Work out when to wake a session** is off in Settings (`AA_SMART_WAKE=0`) or the judge is off.
+
+### Which model does the checking
+
+One model checks a goal when a session stops, decides when to wake the session and writes what it is told. `haiku` by default: it answers in a few seconds. A larger model judges long or subtle work better and takes longer at every stop.
+
+- **For every session:** the **Checked by** menu at the top of the Sessions page, or `agent-agent model all sonnet`. Sessions that had a model of their own follow it too.
+- **For one session:** the **Checked by** menu on that session's page, or `agent-agent model <session> opus`. **Default** puts it back on the one for all.
+
+### When it stops pushing
+
+A goal is marked **stalled**, and you are told, when:
+
+- it has used its nudges (25 by default),
+- the session stopped 3 times in a row without using a tool,
+- the session stopped 5 times **in the same place**: the same message apart from the numbers, or the model seeing the same failure again. From the third time it is told to drop what it has been trying and take another approach,
+- it was woken 12 times in a row and never answered (a session that answers and is still waiting on a job is not counted).
+
+A prompt you type yourself resets the counts. A session that hit a **usage limit** is not nudged at all: it is left alone until the limit resets (the time is read from the error, including a weekly limit's day and time zone), then resumed. If the resume hits the limit again it waits for the new reset time; with no time given, tries back off from 20 minutes to 3 hours. Switching to a Claude account with room (cswap) resumes it right away.
+
+## Between sessions
+
+Each session gets a name: its folder name (`<folder>-codex` for a Codex session), with `-2`, `-3` added when two sessions share a folder. These MCP tools are available in every session:
+
+| Tool | What it does |
+| --- | --- |
+| `sessions` | who else is running, their status and goal |
+| `send` | message one session by name. A session's message to `all` is a note for information: each session reads it at its next turn, nobody is woken for it and nobody is asked to reply. Your own message to all still wakes them |
+| `inbox`, `whoami`, `rename` | read messages, see own name and goal, take a better name |
+| `goal_set`, `goal_progress`, `goal_done`, `goal_blocked` | manage its own goal |
+| `task_add`, `task_update`, `task_list` | the task board: a card per piece of work, moved through to do, in progress, blocked, done |
+| `board_set`, `board_get`, `board_delete` | facts other sessions may need: an endpoint, a path, a result |
+| `claim`, `release`, `resources` | claim every shared resource used (GPUs, nodes, ports, YouTube downloads), alone or shared, or wait in line for it; give it back; see who uses what |
+
+**Names and numbers.** Every agent has a number, shown as `#17`, and a name. Send to either: `send #17 …`, `agent-agent send 17 …`.
+- The number stays for the agent's life, also after `/clear` in the same terminal (a new conversation there carries on as the same agent, with the same name).
+- A new agent starts with its folder's name, which says little when several work in one folder or a session works on a remote box. So it is told the name is a placeholder, and on its first prompt it is asked to `rename` itself after its task, in 2 to 4 words (`search-index-rebuild`, `staging-deploy-watch`). You can rename any agent from the dashboard (the pencil by its name) or with `agent-agent rename`.
+- Its old names keep working: a message to one reaches it. Messages say who sent them by number and name: `from #12 search-codex`.
+
+**Messages.** A working session reads a message after its next tool call. One that is about to stop reads it before stopping. An idle one is woken up: the supervisor types a short prompt into its terminal.
+
+**Sessions in the same folder.** A Claude Code and a Codex session on one repo (or two of either) share its files, so they are put in touch:
+
+- a session that starts in a folder is told who else works there and what they are doing, and the others are told it started;
+- when one sets a goal or finishes it, the others in the folder hear about it;
+- when one changes a file (Edit, Write, Codex's apply_patch) that another one changed in the last 30 minutes, it is told to check with the other before going on, and the other is told the file changed under it.
+
+These notes reach a session at its next step. They never wake an idle one; a `send` between them still does. `whoami` lists the folder's other sessions. On the dashboard, sessions sharing a folder are grouped under it.
+
+**Resources.** Every session claims what it uses, so all of them (and you) can see who has what: GPUs as `gpu-<box>:<ids>` (`gpu-1024:4-6`), a whole node (`node-3`), ports, staging boxes, and outside services with limits such as `youtube`. A session is told so when it starts.
+
+- Claims on one box clash when their ids overlap: with `gpu-1024:0-4` held, `gpu-1024:4` is refused and `gpu-1024:5-7` is not. A bare `node-3` clashes with every `node-3:…`.
+- `shared=true` claims something several sessions may use at once (they still see each other); it clashes only with a claim that is not shared.
+- A refused session can `claim` again with `queue=true` to wait in line. The holder gets a message asking it to let go, and when the claim is released, runs out or its session exits, the first in line gets it and is told. A request waits up to 24 hours.
+- A session that runs a GPU job (`CUDA_VISIBLE_DEVICES=…`, `torchrun`, `vllm serve`, `docker run --gpus`, Slurm) or a YouTube download (`yt-dlp`) without a matching claim is reminded right after, with what others hold there. Once per resource per half hour.
+- A claim ends when it is released, when its time runs out, or when its session exits.
+- A production service claims nothing, so its GPUs would look free. List a GPU box in `~/.agent-agent/boxes.json` (see *GPU boxes*) and `nvidia-smi` is asked too: a GPU that is busy without a claim is not shown as free, `resources` lists it, and a session that claims it is warned.
+
+The **Resources** page draws who held each GPU and service over the last 24 hours or 7 days and until when it is booked, which GPUs of each box are free right now (and, on listed boxes, which are busy without a claim or claimed but idle), and GPU-hours by session; pick a session to follow it through all three. With them are the claims, who waits for what, and recent use; you can release a claim or take a session out of a line. `agent-agent resources` prints the same.
+
+**The task board.** The Board page opens on a kanban: **To do**, **In progress**, **Blocked**, **Done**. Sessions add a card per piece of work (`task_add`) and move it as they go (`task_update`): a card a session starts becomes its own. A card added for another session (`assign`) is sent to it as a message, and the session that asked is told when it is done. Every session's goal is on the board too, as a dashed card in the column where it stands (working, waiting for you, at a usage limit, done); switch **Session goals** off to see only the tasks. Drag a card to move it, filter by project folder, or use `agent-agent tasks`. Done cards stay for two weeks.
+
+## On your phone
+
+The dashboard has a phone layout (a tab bar, cards instead of tables, charts you can tap), and it can be added to the Home Screen as an app.
+
+```
+agent-agent phone        # opens the dashboard to other devices, prints the addresses and a pairing code
+agent-agent phone off    # back to this computer only
+```
+
+Or Settings → **Phone access**. Open one of the addresses on the phone and type the six-digit code. The code is good for 10 minutes, one device and five tries; after that the device keeps a key for 180 days, and you can remove it in Settings.
+
+Why a code: from the dashboard a session can be messaged and nudged, and sessions often run with permissions bypassed. So a device that is not paired gets the pairing page and nothing else, hooks and device management never leave the computer, and only a hash of each device key is stored. The connection is plain HTTP: on Tailscale it is encrypted by Tailscale, on ordinary Wi-Fi it is not, so prefer Tailscale outside a network you trust.
+
+## Telegram
+
+Settings → Telegram:
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token it gives you.
+2. Paste the token into Settings.
+3. Send your bot the six-digit code Settings then shows. That chat becomes the only chat the bot answers.
+
+You are told when a session needs you (with its question), when a goal stalls or finishes, when a permission prompt has waited two minutes, when a session hits a usage limit or exits with its goal unfinished, and you get the daily digest. Choose which in Settings.
+
+**Reply to a message and your reply goes to that session**, which wakes up and carries on. Or address one by name: `checkout: use the staging database`.
+
+```
+/ls                      what every session is doing
+/goal <session> <text>   set a goal (add " | check: <command>")
+/send <session|all> <text>
+/wake <session>   /done <session>   /drop <session>
+/pause <session>  /resume <session>
+/board                   facts and claimed resources
+/digest                  the last 24 hours
+```
+
+The token stays in `~/.agent-agent/env` on your machine and is never shown in the dashboard. What a session asks, goal texts and the digest pass through Telegram's servers.
+
+## Dashboard
+
+```bash
+agent-agent open        # http://127.0.0.1:7717/
+```
+
+or **Open dashboard** in the menu bar.
+
+| Page | What is on it |
+| --- | --- |
+| **Sessions** | four tabs over the same sessions; it opens on **Swarm**, and the tab is in the address (`?view=tiles`, `timeline`, `swarm`, `columns`), so a tab can be bookmarked. **Tiles**: a small tile per session, in lanes by what it needs: **Needs you** (its question, with **Answer it**, the longest wait first), **Working**, **Waiting** (for a job or a usage limit) and **Quiet**. A tile says what the session is doing now, for how long, and how its last three hours went; click it for its goal, messages, model and context size at the side. The bar on top shows how the sessions divide and filters them, and **Group by folder** boxes the tiles by folder. **Timeline**: a line per session on one clock, so you see who is busy, who stopped and when. **Swarm**: a circle per session, boxed by folder, bigger the more it worked in the last three hours, with a line between sessions that wrote to each other (point at one to bring out its own). **Columns**: needs you, working, waiting and quiet side by side, each scrolling by itself. Tiles also has a **List**, with a row per session: its status, its goal and the latest progress line, grouped under a header per folder (click a header to fold that folder to one line with how many work and how many are idle, **Fold all** for every folder; **Group by folder** turns grouping off); the model and effort each one runs on; a pencil by each name to rename the session and its terminal tab, with name ideas from its folder and goal; **Name terminals**; **Set all goals** |
+| a session's own page | its goal and notes, its model and effort with **Change** and **Compact**, a **working hours** plot (a row per day: working, idle with a goal, held up, idle), its timeline a page at a time, its messages |
+| **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; what share of its time each goal was worked on; goals finished a day; and the finished ones. Pick a lane, a bar or a finished goal to read it below the timeline: where its time went, what is happening now and what happens next |
+| **Messages** | who writes to whom as a Sankey chart (pick a band or a name to filter the list), messages a day, how long until they are read, and beside them every message relayed (click one to read all of it), 25 to a page, filtered by sender, recipient, text and whether it was read. `?from=<name>&to=<name>` links to one line |
+| the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
+| **Board** | the task kanban and shared facts |
+| **Resources** | who uses which GPU, node or service, grouped by box, who is waiting in line, and recent use |
+| **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
+| **Digest** | the daily summary, and the last 24 hours on demand |
+| **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram |
+| **Settings** | everything below, plus Telegram and the list of machines |
+
+Goals, Messages and Resources stay within about a screen and a half: long lists scroll inside their own card. On a small window or a phone the cards stack.
+
+The pages are the ones in [`redesign/`](../redesign), on the Scicom console design system: opened from disk they show mock data, served by the supervisor they show live data.
+
+**A new Codex terminal** writes nothing until its first prompt, so until then the Sessions page lists it as *New Codex terminal* under its folder; it becomes a full session (name, goals, messages) when you type its first prompt. When agent-agent types into a Codex terminal it presses Enter a second time a moment later: Codex can take a fast burst of typing for a paste and keep the first Enter as a new line.
+
+**Model, effort and compact.** A session's page, and **Change model or effort** / **Compact its context** in its `…` menu, change what a running session runs on. Claude Code's own `/model` and `/effort` also make the choice your default for every new session (and `/effort` reaches every open session on that model), so the dashboard does not type them: it stops that one Claude Code process and starts it again in the same terminal with `claude --resume <id> --model <m> --effort <e>`, which keeps the conversation and holds for that process only. Anything the session was running in the background stops with it. **Compact** types `/compact`, with what the summary should keep if you give it. A session that is working gets the change when it next stops. Codex sessions show their model and effort and can be compacted; Codex changes model in its own `/model` menu.
+
+**Menu bar.** The icon shows `working/live` (orange while any session works, yellow when one needs you). Click it for the usage of the Claude account in use and of Codex (5-hour and weekly, with when each resets), the dashboard, **Set all goals…**, every session with its status and goal, and per session: send a message, set or change the goal, nudge it, reopen it.
+
+## Command line
+
+```bash
+agent-agent ls                        # sessions, status, goals, unread
+agent-agent goal <session> <text> [--check <command>]
+agent-agent goal <session> --done | --cancel | --pause | --resume
+agent-agent goal <session|all> --suggest | --auto
+agent-agent send <session|all> <text> # message a session as yourself
+agent-agent model <session|all> <model|default>   # which model checks goals and writes wake-ups
+agent-agent wake <session> [text]     # type into its terminal now
+agent-agent resume <session>          # reopen an exited session
+agent-agent board                     # facts and claimed resources
+agent-agent resources                 # who uses what, and who waits
+agent-agent rename <session> <name>   # rename a session and its terminal tab
+agent-agent rename --terminals all    # name every terminal tab after its session
+agent-agent restart <session> [--model <m>] [--effort low|medium|high|xhigh|max]  # same conversation, new model or effort
+agent-agent compact <session> [what to keep]  # type /compact (when it stops, if it is working)
+agent-agent resources release <resource> [session]
+agent-agent board set <key> <value> | rm <key> | release <resource>
+agent-agent tasks                     # the task board, by column
+agent-agent tasks add <title> | mv <id> <todo|doing|blocked|done> | done <id> | give <id> <session> | rm <id>
+agent-agent digest                    # the last 24 hours
+agent-agent notify                    # send a test message to Telegram
+agent-agent log [session] [-n N]      # recent events
+agent-agent status                    # is the supervisor up?
+```
+
+`<session>` is a name from `ls` or the start of a session ID.
+
+## Codex
+
+When the [Codex CLI](https://github.com/openai/codex) is installed, `install` also writes our hooks to `~/.codex/hooks.json` (Codex reads Claude Code style hooks) and registers the MCP tools with `codex mcp add`. Codex sessions then get goals, messages, the board and wake-ups like Claude Code sessions, and show as **Codex** on the dashboard.
+
+- Codex asks once, when a Codex session next starts, whether to trust the new hooks. Sessions already open must be restarted to report in.
+- Interactive Codex runs every thread in one shared background server, which also runs the hooks and MCP servers. So a Codex session's terminal is found by its folder, and its tools know who is calling by folder too: two Codex sessions in one folder can be confused.
+- It is woken by typing into its terminal; with no terminal found, with `codex queue --thread <id> --message … --resume`.
+- After a restart it is reopened with `codex resume <id>` (with `--dangerously-bypass-approvals-and-sandbox` if it was started with `--yolo`).
+- Goal checks and wake-up planning still use Claude (`AA_JUDGE_MODEL`).
+
+## Claude accounts
+
+With [claude-swap](https://github.com/realiti4/claude-swap) installed, the dashboard's top bar shows the Claude account in use and its usage; its menu lists every account (5-hour, 7-day and per-model usage) and switches to one after you confirm. The supervisor never switches accounts by itself.
+
+**Codex quota.** Codex writes its quota into its logs after every turn, so the top bar also shows Codex's 5-hour and weekly usage, as of its last turn (no cswap needed). The chip reads out each window's percent for both (on a phone, the fuller one), and its menu has a Codex section with when each window resets.
+
+## More than one machine
+
+Install the supervisor on another machine (a GPU box, a second laptop) and point it at the same database. Its sessions then show up on your dashboard, can be messaged by name, and share the board and its claims.
+
+```bash
+# on the other machine: Linux or macOS, with claude logged in
+make build            # or copy dist/agent-agent-linux-amd64 from `make dist`
+./agent-agent install --dsn 'postgres://USER:PASSWORD@DB-HOST:5432/agent_agent'
+```
+
+Each supervisor looks after its own machine: it runs the hooks, the goal checks and the watchdog for the sessions there. A nudge for a session on the box, asked from your laptop's dashboard or from Telegram, is passed through the database and typed by the supervisor on the box within about 3 seconds. Telegram and the digest are handled by whichever supervisor has them configured, so there is one voice.
+
+**On Linux** there is no menu bar app or VS Code extension. Run `claude` inside tmux: that is how sessions are typed into, and after a reboot they are reopened as detached tmux sessions (`tmux ls`). The supervisor runs as a systemd user service (`agent-agent.service`).
+
+**The database has to be reachable from every machine.** If Postgres lives on your Mac and is only listening on a local socket (the Homebrew default), let the other machines in, over Tailscale for example:
+
+```bash
+# postgresql.conf
+listen_addresses = 'localhost,100.x.y.z'        # this Mac's Tailscale address
+
+# pg_hba.conf: Tailscale's address range, password required
+host  agent_agent  agent  100.64.0.0/10  scram-sha-256
+
+psql -d postgres -c "CREATE ROLE agent LOGIN PASSWORD '…'; GRANT ALL ON DATABASE agent_agent TO agent;"
+brew services restart postgresql@16
+```
+
+While the database is unreachable (the Mac is asleep, say), the other machines' hooks do nothing and their sessions run unsupervised; they pick up again when it is back. For machines that work overnight, a Postgres on an always-on host is the better home.
+
+## How it works
+
+```
+ Claude Code session ──hooks──▶ agent-agent hook ──HTTP──▶ ┌────────────────────┐
+        ▲      │                                           │  agent-agent serve │──▶ Postgres ◀── other machines
+        │      └──MCP tools──▶ agent-agent mcp ───HTTP───▶ │  (launchd/systemd) │
+        │                                                  └─────────┬──────────┘
+        └────── types into the terminal (VS Code extension, ─────────┘
+                Terminal.app, iTerm, tmux)          dashboard · menu bar · CLI · Telegram
+```
+
+- **Hooks** (`SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`) report every session to the supervisor. The `Stop` hook is where a goal is enforced: its answer can block the stop. `PostToolUse` and `UserPromptSubmit` are where messages are injected. If the supervisor is down, the hooks do nothing and Claude carries on.
+- **The watchdog** runs every 15 seconds. It reopens sessions from before a reboot, marks dead ones, finds `claude` processes the hooks never reported, resumes sessions stuck on a network error or a usage limit, wakes idle sessions that have unread messages or an unfinished goal, frees expired claims, samples what every session is doing once a minute, and writes the daily digest.
+- **Typing into a session** is only done when it is idle at its prompt. In VS Code this goes through the extension (job files in `~/.agent-agent/send` and `~/.agent-agent/pending`); Terminal.app and iTerm are driven with AppleScript, tmux with `send-keys`.
+- **Terminal tabs** are named after their sessions (`AA_TERMINAL_TITLES`, on by default): when a session starts or is reopened, when it is renamed, and for every live session with **Name terminals** on the Sessions page or `agent-agent rename --terminals all`. VS Code can only rename the active terminal, so the extension (2.1 or later: reload VS Code windows after installing) shows the terminal for a moment, names it and puts back the one that was showing (jobs in `~/.agent-agent/title`). tmux renames the window, Terminal.app sets the tab's custom title, iTerm the session name.
+- **Mac notifications** are posted by the menu bar app, so they carry Agent-Agent's name and icon, and a click opens the session's page. macOS asks once whether Agent-Agent may show notifications; until you allow it they fall back to `osascript`, which shows Script Editor's icon.
+- **Postgres** tables: `sessions`, `goals`, `messages`, `events`, `board`, `locks`, `samples`, `notifications`, `digests`, `machines`, `commands`.
+
+### After a restart
+
+Sessions recorded during a previous boot are reopened once the network is up: `claude --resume <id> [--permission-mode <mode>]` in the original folder, with a prompt to continue if the session was mid-turn. Sessions you closed yourself (`/exit`, Ctrl+D, `/clear`) are never reopened. A session is never opened twice. Goals, unread messages and claims are still there, because they never lived in the session.
+
+## Settings
+
+Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the menu bar or by hand. Changes apply within 15 seconds, no restart.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `AA_DSN` | local socket, db `agent_agent` | Postgres connection string |
+| `AA_ADDR` | `127.0.0.1:7717` | where the supervisor listens; `0.0.0.0:7717` opens it to paired devices (see *On your phone*) |
+| `AA_MACHINE` | the hostname | this machine's name on the dashboard |
+| `AA_JUDGE` | `claude` | `none` = no model check; a session is pushed until it calls `goal_done` or its check passes |
+| `AA_JUDGE_MODEL` | `haiku` | the model that checks goals and writes wake-ups: `haiku`, `sonnet`, `opus`, `fable` or a full model id. A session can have its own |
+| `AA_INFER_MODEL` | `sonnet` | model alias for proposing a goal from a session's history, and for **Write it with Claude** in the Send dialog |
+| `AA_CHECK_TIMEOUT` | `2m` | how long a goal's check command may run |
+| `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
+| `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
+| `AA_IDLE_WAKE` | `15m` | idle this long with a goal and unchecked, then looked at and woken |
+| `AA_SMART_WAKE` | `1` | work out from the session when to wake it and what to say; `0` = the goal text at fixed intervals |
+| `AA_WAKE_MAX` | `2h` | longest a waiting session is left before it is looked at again |
+| `AA_RECHECK` | `10m` | how long a "waiting on a job" session is left alone when nothing says how long the job takes |
+| `AA_RESTORE` | `1` | reopen sessions after a restart |
+| `AA_TARGET` | `terminal` (`tmux` on Linux) | `vscode`, `terminal` or `tmux` |
+| `AA_VSCODE_WORKSPACE` | | workspace to open before restoring |
+| `AA_AUTO_RESUME` | `1` | resume sessions that stopped on a network error or a usage limit |
+| `AA_RESUME_TEXT` | `update` | what is typed to resume them |
+| `AA_DIGEST_AT` | `08:00` | when the daily digest is written; empty = never |
+| `AA_TELEGRAM_TOKEN` | | bot token; empty = Telegram off |
+| `AA_TELEGRAM_CHAT` | | the paired chat, set by pairing |
+| `AA_TELEGRAM_NOTIFY` | all | which of `blocked,stalled,done,permission,limited,dead,digest` are sent |
+
+### GPU boxes
+
+`~/.agent-agent/boxes.json` lists the GPU boxes whose GPUs the supervisor can look at. Changes apply within 15 seconds.
+
+```json
+[
+  { "name": "lab-node4", "aka": ["node-4"], "ssh": ["-p", "825", "-i", "/Users/me/.ssh/lab", "me@203.0.113.7"] }
+]
+```
+
+- `name` is the box's one name. A claim under any name in `aka`, with or without `gpu-` in front, is filed under it, so `node-4:2` and `gpu-lab-node4:2` clash. Claims already made are renamed.
+- `ssh` is what goes after `ssh` to reach it (key login, no password). Leave it out to give the box its names only.
+- A box is read when somebody opens the Resources page, asks for `resources` or claims a GPU on it, and at most once a minute. It runs `nvidia-smi` and `ps` there, changes nothing, and needs no root. Of each command line only the program's and the model's name are kept.
+
+## Limits
+
+- It never answers a permission prompt. A session waiting on one is shown as **needs permission**, and you are told after two minutes.
+- The dashboard listens on `127.0.0.1` only and rejects requests from other origins. It can type into your terminals, so keep it there.
+- The Telegram bot answers one chat only, the one you paired. Anyone who has your bot token can read what the bot is sent, so treat it like a password.
+- A check command is run by the supervisor with your permissions, exactly as written. Only set ones you would run yourself.
+- The goal check costs one small model call per stop of a session that has a goal. Proposing goals from history costs one `sonnet` call per session.
+- Metrics start when you install this version: activity is sampled from then on, not reconstructed.
+- With FileVault on you still have to log in after a reboot. Restore runs at login.
+- Restored sessions open as separate terminals or windows. Old tabs, splits and positions are not kept.
+
+## Uninstall
+
+```bash
+./uninstall.sh
+```
+
+Removes the launchd agents (or the systemd service), the hooks, the MCP server, the VS Code extension and the menu bar app. Keeps `~/.agent-agent` and the database.
+
+## Development
+
+```bash
+make build    # ./agent-agent
+make test     # go vet + go test
+make dist     # macOS and Linux binaries in dist/
+PGPORT=5434 python3 scripts/integration_test.py ./agent-agent   # two supervisors, one scratch database, a stand-in Telegram
+PGPORT=5434 python3 scripts/browser_test.py ./agent-agent       # clicks the dashboard's buttons in headless Chrome (needs node)
+AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-agent serve
+```
+
+| File | What is in it |
+| --- | --- |
+| `server.go` | hook handling: registering sessions, goal enforcement on `Stop`, message injection |
+| `judge.go`, `check.go` | the done / continue / waiting / needs-you decision; check commands and going-in-circles detection |
+| `infer.go`, `draft.go` | proposing a goal from a session's transcript; writing out a message from a note |
+| `codex.go` | Codex sessions: finding their terminal, reading rollouts, `codex queue`, installing hooks and MCP |
+| `cswap.go` | Claude accounts through claude-swap |
+| `codexquota.go` | Codex's quota, read from its rollouts |
+| `folder.go` | sessions in the same folder: who is there, their goals, files both changed |
+| `watchdog.go` | the 15-second sweep and waking idle sessions |
+| `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
+| `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |
+| `gpus.go` | GPU boxes: one name each, and what `nvidia-smi` says runs on them |
+| `telegram.go`, `digest.go` | the bot, notifications, the daily digest |
+| `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
+| `metrics.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |
+| `ops.go`, `client.go` | the operations behind the MCP tools, CLI, dashboard, menu bar and Telegram |
+| `store.go` | Postgres schema and queries |
+| `install.go` | installer, launchd, extension packaging, menu bar build |
+| `redesign/` | the dashboard: mockups from disk, the real thing when served |
+| `vscode-extension/`, `menubar/` | embedded into the binary and installed by it |

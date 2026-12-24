@@ -62,23 +62,23 @@
       let best = null;
       for (const gap of [48, 32, 20, 8]) { // as airy as the window allows
         best = null;
-        [1.2, 1.8, 2.6, 4, 6, 9].forEach((wide) => { const t = pack(list, W, H, wide, gap); if (!best || t.tall < best.tall - 4) best = t; });
+        [0.7, 1, 1.4, 2, 3, 5, 9].forEach((wide) => [false, true].forEach((rows) => { const t = pack(list, W, H, wide, gap, rows); if (!best || t.tall < best.tall - 4) best = t; }));
         if (best.tall <= H) break;
       }
       kept = { key, ...best };
     }
     return { boxes: kept.boxes.map((b, i) => ({ ...b, ss: list[i][1].sort(byNum) })), h: kept.h };
   }
-  function pack(list, W, H, wide, gap) {
-    const most = Math.max(1, Math.floor((W - 8) / CW - 0.25)), step = 8, done = [];
+  function pack(list, W, H, wide, gap, inRows) {
+    const most = Math.max(1, Math.floor((W - 8) / CW - 0.25)), step = list.length > 20 ? 16 : 8, done = [];
     let floor = Math.max(H, 200);
     list.forEach(([d, ss]) => {
-      const n = ss.length, cols = Math.min(most, n <= 3 ? n : Math.ceil(Math.sqrt(n * wide)), n), lines = Math.ceil(n / cols);
+      const n = ss.length, cols = Math.min(most, n < 3 || (n === 3 && wide > 1) ? n : Math.ceil(Math.sqrt(n * wide)), n), lines = Math.ceil(n / cols);
       const b = { d, cols, w: cols * CW + (lines > 1 ? CW / 4 : 0) + 6, h: lines * CH + 22 };
       let best = null;
       while (!best && b.w <= W) {
         for (let y = 0; y + b.h <= floor; y += step) for (let x = 0; x + b.w <= W; x += step) {
-          const cost = 3 * ((y + b.h / 2 - H / 2) / H) ** 2 + ((x + b.w / 2 - W / 2) / W) ** 2;
+          const cost = inRows ? y * W + x : 3 * ((y + b.h / 2 - H / 2) / H) ** 2 + ((x + b.w / 2 - W / 2) / W) ** 2;
           if (best && cost >= best.cost) continue;
           if (!done.some((o) => x < o.x + o.w + gap && o.x < x + b.w + gap && y < o.y + o.h + gap && o.y < y + b.h + gap)) best = { x, y, cost };
         }
@@ -86,6 +86,12 @@
       }
       done.push(Object.assign(b, best || { x: 0, y: floor }));
       if (!best) floor += b.h + gap; // wider than the picture: a line of its own
+    });
+    if (inRows) done.forEach((b) => { // each row to the middle
+      if (b.row) return;
+      const row = done.filter((o) => !o.row && o.y === b.y), clear = row.every((o) => done.every((q) => row.includes(q) || q.y >= o.y + o.h || q.y + q.h <= o.y));
+      const dx = clear ? (W - Math.max(...row.map((o) => o.x + o.w)) - Math.min(...row.map((o) => o.x))) / 2 : 0;
+      row.forEach((o) => { o.row = true; o.x += dx; });
     });
     const x0 = Math.min(...done.map((b) => b.x)), x1 = Math.max(...done.map((b) => b.x + b.w)), y0 = Math.min(...done.map((b) => b.y)), y1 = Math.max(...done.map((b) => b.y + b.h));
     const tall = y1 - y0, h = Math.max(H, tall);

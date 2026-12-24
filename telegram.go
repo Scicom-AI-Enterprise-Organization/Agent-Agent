@@ -157,7 +157,7 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 const tgHelp = `Agent-Agent
 
 Reply to any of my messages and your reply goes to that session.
-Or start a message with a session's name:  budgie: use the tokens, not raw hex
+Or start a message with a session's name:  checkout: use the staging database
 
 /ls                      sessions and what they are doing
 /goal <session> <text>   give a session a goal (add " | check: <command>" to verify it)

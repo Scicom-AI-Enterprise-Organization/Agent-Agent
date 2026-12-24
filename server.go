@@ -236,7 +236,7 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 			if first {
 				extra = append(extra, fmt.Sprintf("%s Your agent-agent name `%s` (#%d) only comes from your folder, so the user and the other sessions "+
 					"cannot tell what you do. Before you start, call the agent-agent rename tool with a short name for this task: 2-4 words joined by "+
-					"dashes, saying what or where you work (e.g. `sidon-wave6-render`, `b300-uplink-watch`). Your number #%d stays the same, and "+
+					"dashes, saying what or where you work (e.g. `search-index-rebuild`, `staging-deploy-watch`). Your number #%d stays the same, and "+
 					"messages to your old name still reach you.", fromAA, sess.Name, sess.Num, sess.Num))
 			}
 		}
@@ -556,7 +556,7 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		fromAA, kind, sess.Name, sess.Num)
 	if !sess.Named {
 		fmt.Fprintf(&b, " Your name `%s` only says which folder you started in. Once you know what your task is, call rename with a short name "+
-			"for the work (2-4 words joined by dashes, e.g. `sidon-wave6-render`, `b300-uplink-watch`), so the user and the other sessions can tell you apart.", sess.Name)
+			"for the work (2-4 words joined by dashes, e.g. `search-index-rebuild`, `staging-deploy-watch`), so the user and the other sessions can tell you apart.", sess.Name)
 	}
 	if locks, _ := s.st.Locks(ctx); len(locks) > 0 {
 		b.WriteString(" Claimed right now: ")

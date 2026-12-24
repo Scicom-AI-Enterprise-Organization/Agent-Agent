@@ -253,7 +253,7 @@ type Session struct {
 	Aliases                   []string // names it had before, still reachable by them
 }
 
-// Tag is how an agent is shown and addressed: "#17 sidon-wave6".
+// Tag is how an agent is shown and addressed: "#17 search-index".
 func (s *Session) Tag() string {
 	if s.Num > 0 {
 		return fmt.Sprintf("#%d %s", s.Num, s.Name)
@@ -424,7 +424,7 @@ type touch struct {
 }
 
 // nameDir: the folder a new session is named after. Codex sessions get "-codex", so one next
-// to a Claude Code session in the same folder reads "sidon-codex", not "sidon-2".
+// to a Claude Code session in the same folder reads "search-codex", not "search-2".
 func nameDir(t touch) string {
 	if t.Agent == "codex" {
 		return strings.TrimRight(t.Cwd, "/") + "-codex"
