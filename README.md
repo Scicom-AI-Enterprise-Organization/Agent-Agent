@@ -129,3 +129,7 @@ make build && make test
 ```
 
 [Tests and a map of the code](docs/reference.md#development)
+
+## License
+
+[MIT](LICENSE)
