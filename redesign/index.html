@@ -21,7 +21,7 @@
   <div class="main">
     <header id="topbar" data-crumbs='[{"label":"Supervise"},{"label":"Sessions"}]'></header>
     <main class="page">
-      <div class="page-head">
+      <div class="page-head one">
         <div>
           <div class="page-title"><h1>Sessions</h1></div>
           <div class="facts" id="facts"></div>
@@ -29,19 +29,19 @@
         <div class="actions"><div class="pick" id="jm-all" title="The model that checks each goal when a session stops, decides when to wake the session and writes what it is told. Choosing one here applies it to every session."></div><button class="btn" id="tt" title="Name every session's terminal tab after the session, so the tabs in VS Code say which is which"><i data-icon="terminal"></i>Name terminals</button><button class="btn" id="bc"><i data-icon="send"></i>Message all</button><button class="btn primary" id="sg" title="Read each session's history, propose its goal, and set them together"><i data-icon="sparkles"></i>Set all goals</button></div>
       </div>
 
-      <div class="fbar" id="fbar" role="group" aria-label="Sessions by what they need"></div>
-      <div id="attn"></div>
-
-      <div class="toolbar" style="margin-top:18px">
+      <div class="toolbar" style="margin:16px 0 0">
+        <div class="seg tabs" id="tabs" role="group" aria-label="How to show the sessions"><button data-v="map" title="A tile per session, by what it needs">Tiles</button><button data-v="timeline" title="A line per session, all on one clock: who is busy, who stopped">Timeline</button><button data-v="swarm" title="A circle per session, by folder, with who writes to whom">Swarm</button><button data-v="columns" title="Needs you, working, waiting and quiet side by side">Columns</button></div>
         <label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search name, folder or goal"></label>
         <div class="row wrap" id="chips"></div>
-        <div class="seg" id="view" role="group" aria-label="View"><button data-v="map" title="A tile per session: the whole fleet at a glance">Map</button><button data-v="list" title="A row per session, with its goal and progress">List</button></div>
+        <div class="seg" id="view" role="group" aria-label="Tiles or rows"><button data-v="map" title="A tile per session: the whole fleet at a glance">Map</button><button data-v="list" title="A row per session, with its goal and progress">List</button></div>
         <button class="btn sm gtoggle" id="grp" aria-pressed="true" title="Put sessions working in the same folder together"><i data-icon="folder"></i>Group by folder</button>
         <button class="btn sm ghost" id="fold-all" hidden title="Fold every folder group to one line, or open them all again"></button>
         <span class="totals" id="totals"></span>
       </div>
+      <div class="fbar" id="fbar" role="group" aria-label="Sessions by what they need"></div>
+      <div id="attn"></div>
       <div id="map"></div>
-      <div class="tbl-card" id="list" hidden>
+      <div class="tbl-card" id="list" style="margin-top:14px" hidden>
         <table class="tbl stbl">
           <thead><tr><th>Session</th><th>Status</th><th>Goal and latest progress</th><th class="r" title="Messages waiting to be read by this session">Unread</th><th>Last activity</th><th class="acts"></th></tr></thead>
           <tbody id="rows"></tbody>
@@ -57,20 +57,22 @@
 <script src="assets/data.js"></script>
 <script src="assets/shell.js"></script>
 <script src="assets/fleet.js"></script>
+<script src="assets/fleet-views.js"></script>
 <script>
 (function () {
   const { $, $$, esc, icon, rel, home, sessionPill, goalPill, agentChip, machineChip, checkChip, latestLine, sessionMenu, sendDialog, live, needsYou, paused, canPause } = UI;
   let filter = (location.hash || "").slice(1) || "live", q = "";
   // Grouping by folder is remembered for each view: the list starts with it, the map starts by need.
-  const GKEY = () => (view === "map" ? "aa-map-folders" : "agent-agent-group");
+  const GKEY = () => ({ map: "aa-map-folders", timeline: "aa-timeline-folders" }[view] || "agent-agent-group");
   const grouped = () => { let v = null; try { v = localStorage.getItem(GKEY()); } catch (e) {} return v == null ? view === "list" : v === "1"; };
   let group = false;
   // folders folded shut by a click on their header, remembered across visits
   const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("aa-folded") || "[]"); } catch (e) { return []; } })());
   const saveFolded = () => { try { localStorage.setItem("aa-folded", JSON.stringify([...folded])); } catch (e) {} };
-  // Map or List, remembered; ?view= in the address wins.
+  // The tab (and Map or List inside the first one), remembered; ?view= in the address wins.
+  const VIEWS = ["map", "list", "timeline", "swarm", "columns"];
   let view = new URLSearchParams(location.search).get("view") || (() => { try { return localStorage.getItem("aa-view"); } catch (e) { return ""; } })();
-  if (view !== "list") view = "map";
+  if (!VIEWS.includes(view)) view = "map";
   group = grouped();
   const FILTERS = [
     ["live", "All live", (s) => Fleet.alive(s)],
@@ -112,20 +114,25 @@
     $("#chips").innerHTML = FILTERS.filter((f) => ["live", "exited"].includes(f[0]) || (f[0] === filter && f[0] === "idle")).map((f) => `<button class="fchip" data-f="${f[0]}" aria-pressed="${filter === f[0]}">${f[1]}<span class="n">${count(f)}</span></button>`).join("");
     const F = FILTERS.find((f) => f[0] === filter) || FILTERS[0];
     const rows = st.sessions.filter(F[2]).filter((s) => !q || (s.name + " #" + s.num + " " + s.cwd + " " + ((s.goal || s.last_goal || {}).text || "") + " " + Fleet.doing(s)).toLowerCase().includes(q));
-    Fleet.needs($("#attn"), view === "map" && group ? [] : rows.filter((s) => Fleet.lane(s) === "needs"));
+    Fleet.needs($("#attn"), view !== "list" && (view !== "map" || group) ? [] : rows.filter((s) => Fleet.lane(s) === "needs"));
     $("#view").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === view)));
+    const tab = view === "list" ? "map" : view;
+    $("#tabs").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === tab)));
+    $("#view").hidden = tab !== "map";
+    $("#grp").hidden = view === "swarm" || view === "columns"; // the swarm always is by folder, the columns never
     $("#grp").setAttribute("aria-pressed", String(group));
-    $("#map").hidden = view !== "map"; $("#list").hidden = view !== "list";
+    $("#map").hidden = view === "list"; $("#list").hidden = view !== "list";
     $("#totals").innerHTML = `<b>${rows.length}</b> of ${st.sessions.length} sessions`;
     // Each folder gets a header, where its first session would be, with its sessions under it,
     // so a session never looks like it belongs to the folder above.
     const empty = `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("bot")}</div><h3>${st.sessions.length ? "No session matches" : "No sessions yet"}</h3><p>${st.sessions.length ? "Clear the search or pick another filter." : "Start <code>claude</code> or <code>codex</code> in any folder. It shows up here as soon as its first hook fires."}</p></div></td></tr>`;
     const pend = F[0] === "live" ? (st.pending || []).filter((p) => !q || p.cwd.toLowerCase().includes(q)) : [];
-    Fleet.peek();
-    if (view === "map") {
+    if (view !== "list") {
       $("#fold-all").hidden = true;
-      return void Fleet.map($("#map"), rows, { byFolder: group, pending: pend, empty: `<div class="card">${empty.replace(/<\/?t[rd][^>]*>/g, "")}</div>` });
+      Fleet[view]($("#map"), rows, { byFolder: group, pending: pend, filtered: F[0] !== "live", messages: st.messages, empty: `<div class="card" style="margin-top:14px">${empty.replace(/<\/?t[rd][^>]*>/g, "")}</div>` });
+      return void Fleet.peek();
     }
+    Fleet.peek();
     const byDir = {};
     rows.forEach((s) => { (byDir[s.cwd] = byDir[s.cwd] || []).push(s); });
     const seq = [];
@@ -173,7 +180,14 @@
       </tr>`;
 
   const changed = () => document.dispatchEvent(new CustomEvent("aa-changed"));
-  $("#view").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; view = b.dataset.v; try { localStorage.setItem("aa-view", view); } catch (err) {} group = grouped(); changed(); });
+  const show = (e) => {
+    const b = e.target.closest("[data-v]"); if (!b) return;
+    view = b.dataset.v; group = grouped();
+    try { localStorage.setItem("aa-view", view); } catch (err) {}
+    if (location.search) history.replaceState(null, "", location.pathname + location.hash); // or ?view= would win on a reload
+    changed();
+  };
+  $("#tabs").addEventListener("click", show); $("#view").addEventListener("click", show);
   // a click on a part of the bar shows only those sessions; a second click shows all of them again
   $("#fbar").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = filter === b.dataset.f ? "live" : b.dataset.f; history.replaceState(null, "", "#" + filter); changed(); });
   $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); document.dispatchEvent(new CustomEvent("aa-changed")); });

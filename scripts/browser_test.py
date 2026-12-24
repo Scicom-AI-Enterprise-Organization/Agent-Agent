@@ -195,10 +195,30 @@ try:
         ok("EXCEPTION" not in log and v[1].startswith("Working:") and "|" not in v[1] and v[3].count("|") == 2, "a click on the bar shows one lane, a second click all of them", (v, log))
         ok("pair:2" in v[5] and "sleeper:1" in v[5], "Group by folder boxes the tiles by folder", v)
         ok(v[7] == "true/%d" % sum(int(x.rsplit(":", 1)[1]) for x in v[5].split(",")), "and List shows the same sessions as rows", v)
+        # the other tabs show the same sessions in the same lanes
+        sql("insert into messages (from_session, from_name, to_session, body) values ('%s', 'busybee', '%s', 'over to you')" % (me % 0, me % 1))
+        TIME = "(() => [...document.querySelectorAll('.tm section')].map((x) => x.getAttribute('aria-label') + ':' + [...x.querySelectorAll('.tm-r')].map((r) => r.querySelector('.tm-n a').textContent + (r.querySelector('.fl-strip .w') ? '+worked' : '') + (r.querySelector('[data-act=send]') ? '+answer' : '')).sort()).join(' | '))()"
+        COLS = "(() => [...document.querySelectorAll('.co-c')].map((x) => x.querySelector('h2').childNodes[1].textContent + ' ' + x.querySelector('h2 b').textContent + ':' + [...x.querySelectorAll('.co-h a')].map((a) => a.textContent).sort()).join(' | '))()"
+        CLASH = "const hit = (l) => l.some((a, i) => l.some((b, j) => j < i && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)), box = (q) => [...document.querySelectorAll(q)].map((x) => x.getBoundingClientRect());"
+        SWARM = "(() => { " + CLASH + " return [document.querySelectorAll('.sw-n').length, document.querySelectorAll('.sw-n.needs .q').length === document.querySelectorAll('.sw-i').length, document.querySelectorAll('.sw-l path[data-a=\"%s\"][data-b=\"%s\"]').length, hit(box('.sw-b')) || hit(box('.sw-n text:last-child')) ? 'overlap' : 'clear'].join('/'); })()" % (me % 0, me % 1)
+        v, log = browse("index.html?view=list", tap('#tabs [data-v="timeline"]'), TIME, tap('.tm-r[data-peek="%s"]' % (me % 2)), PEEK, tap('#tabs [data-v="swarm"]'), SWARM, "(() => { document.querySelector('.sw-n[data-peek=\"%s\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return 'clicked'; })()" % (me % 1), PEEK, tap('#tabs [data-v="columns"]'), COLS, "localStorage.getItem('aa-view') + location.search")
+        lanes_of = lambda t: {x.split(":", 1)[0]: x.split(":", 1)[1].split(",") for x in t.split(" | ")}
+        t = lanes_of(v[1])
+        ok("EXCEPTION" not in log and "stuck+answer" in t["Needs you"] and "busybee+worked" in t["Working"] and "sleeper" in t["Waiting"] and "resting" in t["Quiet"], "the Timeline tab has a line per session by what it needs, with its hours and a way to answer", (v, log))
+        ok(v[3].startswith("sleeper / train it"), "a click on a line opens it at the side", v)
+        total = sum(len(x) for x in t.values())
+        ok(v[5] == "%d/true/1/clear" % total, "the Swarm tab has a circle per session, a line between two that wrote to each other, and nothing overlaps", (v[5], total))
+        ok(v[7].startswith("stuck / ship it"), "a click on a circle opens it at the side", v)
+        c = lanes_of(v[9])
+        ok(sorted(k.rsplit(" ", 1)[0] for k in c) == ["Needs you", "Quiet", "Waiting", "Working"] and all(int(k.rsplit(" ", 1)[1]) == len(x) for k, x in c.items()) and sum(len(x) for x in c.values()) == total, "the Columns tab has the same sessions, counted per column", (c, total))
+        ok(v[10] == "columns", "the tab is remembered", v)
         # a fleet: 50 tiles stay within about two screens, and none runs off the side
         sql("insert into sessions (id, name, cwd, status, named, idle_since) select 'fleet-' || i, 'fleet-worker-' || i, '/tmp/fleet', case when i %% 2 = 0 then 'busy' else 'idle' end, true, now() from generate_series(1, 45) i" .replace("%%", "%"))
         v, log = browse("index.html", "(() => [document.querySelectorAll('.fl-t').length, document.documentElement.scrollWidth <= innerWidth, document.documentElement.scrollHeight <= innerHeight * 2.2 ? 'short' : document.documentElement.scrollHeight + ' of ' + innerHeight].join('/'))()", size=(1475, 780))
         ok("EXCEPTION" not in log and v and int(v[0].split("/")[0]) >= 49 and v[0].endswith("/true/short"), "fifty sessions and more fit in about two screens", (v, log))
+        SIZE = "(() => { " + CLASH + " return [document.querySelectorAll('.tm-r, .sw-n, .co-i').length > 48, document.documentElement.scrollWidth <= innerWidth, hit(box('.sw-b')) || hit(box('.sw-n text:last-child')) ? 'overlap' : 'clear', document.documentElement.scrollHeight <= innerHeight * 2.4 ? 'short' : document.documentElement.scrollHeight].join('/'); })()"
+        v, log = browse("index.html?view=timeline", SIZE, tap('#tabs [data-v="swarm"]'), SIZE, tap('#tabs [data-v="columns"]'), SIZE, size=(1475, 780))
+        ok("EXCEPTION" not in log and v[::2] == ["true/true/clear/short"] * 3, "and so they do in the other tabs, with no name over another", (v, log))
         sql("delete from sessions where id like 'fleet-%'")
 
     if section("goals page"):

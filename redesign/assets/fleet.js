@@ -81,7 +81,10 @@
   function put(el, html) { // leave the page alone when nothing changed: no flicker, and focus stays
     if (el._html === html) return;
     const f = document.activeElement && el.contains(document.activeElement) && document.activeElement.dataset.peek;
+    const at = [...el.querySelectorAll("[data-scroll]")].map((x) => [x.dataset.scroll, x.scrollTop]);
     el.innerHTML = el._html = html;
+    el.style.setProperty("--beat", -(performance.now() % 2400) + "ms"); // the pulse goes on where it was
+    at.forEach(([k, y]) => { const x = el.querySelector(`[data-scroll="${k}"]`); if (x) x.scrollTop = y; });
     if (f) el.querySelector(`[data-peek="${CSS.escape(f)}"]`)?.focus({ preventScroll: true });
   }
 
@@ -103,9 +106,10 @@
         return ss.length ? `<section class="fl-lane"><h2>${mark(key)}${name}<b>${ss.length}</b><small>${hint}</small></h2><div class="fl-grid${key === "quiet" || key === "gone" ? " sm" : ""}">${ss.map((s) => tile(s, opt)).join("")}</div></section>` : "";
       }).join("");
     }
-    if (opt.pending.length) html += `<p class="fl-pend" title="Codex writes nothing until its first prompt, so these have no name or goal yet">${icon("code")}<span><b>${opt.pending.length} new Codex terminal${opt.pending.length > 1 ? "s" : ""}</b> not started yet: ${opt.pending.map((p) => `<span title="${esc(home(p.cwd))}">${esc(base(p.cwd))}</span>`).join(", ")}. Type a first prompt there and ${opt.pending.length > 1 ? "they join" : "it joins"} the map.</span></p>`;
+    html += pendLine(opt.pending);
     put(el, html || (rows.length ? "" : opt.empty));
   }
+  const pendLine = (list) => !list.length ? "" : `<p class="fl-pend" title="Codex writes nothing until its first prompt, so these have no name or goal yet">${icon("code")}<span><b>${list.length} new Codex terminal${list.length > 1 ? "s" : ""}</b> not started yet: ${list.map((p) => `<span title="${esc(home(p.cwd))}">${esc(base(p.cwd))}</span>`).join(", ")}. Type a first prompt there and ${list.length > 1 ? "they join" : "it joins"} the others.</span></p>`;
 
   // The bar over the page: how the fleet divides, and the filter.
   function bar(el, parts, on) {
@@ -132,7 +136,7 @@
     const el = $("#peek"), st = UI.state();
     if (id !== undefined) { open = id; if (id) loadPulse(); }
     const s = open && st && st.sessions.find((x) => x.id === open);
-    document.querySelectorAll(".fl-t.on, .fl-card.on").forEach((x) => x.classList.remove("on"));
+    document.querySelectorAll("[data-peek].on").forEach((x) => x.classList.remove("on"));
     if (!s) { open = null; el.hidden = true; el._html = ""; return; }
     const g = s.goal || (s.last_goal && s.last_goal.status !== "replaced" ? s.last_goal : null), p = pulseOf(s), last = latestLine(s), l = lane(s);
     const talk = st.messages.filter((m) => m.from_id === s.id || m.to_id === s.id).slice(0, 4);
@@ -151,7 +155,7 @@
     put(el, html);
     el.hidden = false;
     el.scrollTop = fresh || id !== undefined ? 0 : top;
-    document.querySelectorAll(`.fl-t[data-peek="${CSS.escape(open)}"], .fl-card[data-peek="${CSS.escape(open)}"]`).forEach((x) => x.classList.add("on"));
+    document.querySelectorAll(`.page [data-peek="${CSS.escape(open)}"]`).forEach((x) => x.classList.add("on"));
   }
   document.addEventListener("click", (e) => {
     if (e.target.closest("[data-peek-close]")) return peek(null);
@@ -163,9 +167,9 @@
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !open || document.querySelector(".scrim:not([hidden])")) return;
     const back = open; peek(null);
-    document.querySelector(`.fl-t[data-peek="${CSS.escape(back)}"]`)?.focus();
+    document.querySelector(`.page a[data-peek="${CSS.escape(back)}"]`)?.focus();
   });
   let wait; addEventListener("resize", () => { clearTimeout(wait); wait = setTimeout(() => document.dispatchEvent(new CustomEvent("aa-changed")), 200); });
 
-  window.Fleet = { alive, lane, doing, map, bar, needs, peek };
+  window.Fleet = { alive, lane, doing, map, bar, needs, peek, held, line, strip, put, base, pulseOf, pulse: () => pulse, longest, byNum, byStop, loadPulse, pendLine, hhmm };
 })();
