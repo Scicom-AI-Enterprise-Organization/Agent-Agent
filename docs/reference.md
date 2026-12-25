@@ -180,10 +180,19 @@ Settings → Telegram:
 
 You are told when a session needs you (with its question), when a goal stalls or finishes, when a permission prompt has waited two minutes, when a session hits a usage limit or exits with its goal unfinished, and you get the daily digest. Choose which in Settings.
 
-**Reply to a message and your reply goes to that session**, which wakes up and carries on. Or address one by name: `checkout: use the staging database`.
+**Just write.** Your message reaches a session, which wakes up if it was idle, and **its answer comes back to the chat**. Say who it is for in any of these ways:
+
+- reply to any message about a session
+- `#5 add streaming mode`, by number
+- `for tiny tts, add streaming mode`, by a few words of its name, or `checkout: use staging`
+- `#5` alone: what you write next goes to #5, until half an hour passes without a message or you send `/stop`
+- nothing: you get a button per session, the likeliest first. Tap one, or answer `#5`
+
+`all: …` goes to every session. When a session says a background job is still running, what it says at the end comes to the chat too. If you go on at the computer, its answers stay there. Only text gets through, no voice notes or pictures.
 
 ```
-/ls                      what every session is doing
+/ls                      what every session is doing; tap one to talk to it
+/stop                    stop talking to it
 /goal <session> <text>   set a goal (add " | check: <command>")
 /send <session|all> <text>
 /wake <session>   /done <session>   /drop <session>
@@ -413,7 +422,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `limits.go` | caps on speed and requests, and who uses how much of them |
 | `gpus.go` | GPU boxes: one name each, and what `nvidia-smi` says runs on them |
 | `ping/`, `cmd/claude-ping` | claude-ping: remote boxes over one lasting SSH connection; the second is the binary by itself |
-| `telegram.go`, `digest.go` | the bot, notifications, the daily digest |
+| `telegram.go`, `telegram_chat.go`, `digest.go` | the bot, notifications, the daily digest |
 | `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
 | `metrics.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |
 | `ops.go`, `client.go` | the operations behind the MCP tools, CLI, dashboard, menu bar and Telegram |

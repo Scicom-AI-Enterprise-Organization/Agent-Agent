@@ -179,6 +179,17 @@ ALTER TABLE sessions ALTER COLUMN num SET DEFAULT nextval('sessions_num_seq');
 CREATE UNIQUE INDEX IF NOT EXISTS sessions_num ON sessions(num);
 -- a note from one session to everybody: read when the session is at work anyway, never a reason to wake it
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS fyi boolean NOT NULL DEFAULT false;
+-- a message from Telegram: 1 its answer goes back there, 2 answered (a background job that ends
+-- makes it 1 again), 3 the human went on at the computer
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS tg smallint NOT NULL DEFAULT 0;
+-- which session a message in the Telegram chat is about, or the text that waits for a "who is that for?"
+CREATE TABLE IF NOT EXISTS tg_links (
+  message_id  bigint PRIMARY KEY,
+  session_id  text NOT NULL DEFAULT '',
+  text        text NOT NULL DEFAULT '',
+  done        boolean NOT NULL DEFAULT false,
+  at          timestamptz NOT NULL DEFAULT now()
+);
 -- a claim can be shared, and several sessions can then hold one resource
 ALTER TABLE locks ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false;
 DO $$ BEGIN
@@ -299,6 +310,7 @@ type Message struct {
 	Body      string
 	CreatedAt time.Time
 	FYI       bool // sent to everybody by a session
+	Phone     bool // the human wrote it in Telegram
 }
 
 const sessionCols = `id, name, cwd, transcript, pid, tmux_pane, status, last_event, last_seen,
@@ -791,7 +803,7 @@ func (st *Store) send(ctx context.Context, fromID, fromName string, to []*Sessio
 func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, error) {
 	rows, err := st.db.Query(ctx, `UPDATE messages SET delivered_at=now()
 		WHERE to_session=$1 AND delivered_at IS NULL
-		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), from_name, body, created_at, fyi`, sessionID)
+		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), from_name, body, created_at, fyi, tg>0`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -799,7 +811,7 @@ func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, e
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.FromNum, &m.FromName, &m.Body, &m.CreatedAt, &m.FYI); err != nil {
+		if err := rows.Scan(&m.ID, &m.FromNum, &m.FromName, &m.Body, &m.CreatedAt, &m.FYI, &m.Phone); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

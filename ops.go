@@ -128,7 +128,12 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return "", fmt.Errorf("no recipients (you can't message yourself)")
 		}
 		fyi := from != "user" && (a["to"] == "all" || a["to"] == "*")
-		if err := st.send(ctx, from, fromName, to, body, fyi); err != nil {
+		if from == "user" && a["via"] == "telegram" && len(to) == 1 {
+			err = st.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, tg) VALUES ('user','user',$1,$2,1)`, to[0].ID, body)
+		} else {
+			err = st.send(ctx, from, fromName, to, body, fyi)
+		}
+		if err != nil {
 			return "", err
 		}
 		for _, t := range to {

@@ -102,7 +102,7 @@ Also: metrics, a daily digest, the full event log, and a phone layout (`agent-ag
 
 ## Away from the desk
 
-- **Telegram:** you are told when a session needs you, and your reply goes back into it. [Set it up](docs/reference.md#telegram)
+- **Telegram:** you are told when a session needs you. Write to any session from the chat, and its answer comes back. [Set it up](docs/reference.md#telegram)
 - **After a restart:** open sessions are reopened. Ones stopped by a network error or a usage limit carry on when they can.
 - **More machines:** install it on a GPU box with the same database, and its sessions show up next to yours. [How](docs/reference.md#more-than-one-machine)
 

@@ -228,6 +228,11 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		}
 		human := !job && !strings.HasPrefix(p, fromAA) && p != s.c().ResumeText &&
 			!strings.HasPrefix(p, "The laptop restarted while you were working")
+		if job { // what it says when the job ends is part of the answer
+			_ = st.Exec(ctx, `UPDATE messages SET tg=1 WHERE to_session=$1 AND tg=2 AND created_at > now()-interval '24 hours'`, sess.ID)
+		} else if human {
+			_ = st.Exec(ctx, `UPDATE messages SET tg=3 WHERE to_session=$1 AND tg=2`, sess.ID)
+		}
 		if human && !sess.Named {
 			s.folder.mu.Lock()
 			s.folder.init()
@@ -296,6 +301,7 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		return map[string]any{}, nil
 
 	case "Stop":
+		s.tgAnswer(ctx, sess, in.LastAssistant)
 		return s.onStop(ctx, sess, in)
 
 	case "StopFailure":
@@ -617,7 +623,7 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 		b.WriteString(notes + "\n\n")
 	}
 	fmt.Fprintf(&b, "%s %d new message(s) relayed to you (`%s`, #%d):\n", fromAA, len(msgs), sess.Name, sess.Num)
-	direct := 0
+	direct, phone := 0, false
 	for _, m := range msgs {
 		from := m.FromName
 		if m.FromNum > 0 {
@@ -628,12 +634,19 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 		} else {
 			direct++
 		}
+		if m.Phone {
+			from, phone = "the user, on their phone", true
+		}
 		fmt.Fprintf(&b, "\n--- from %s, %s ago ---\n%s\n", from, ago(m.CreatedAt), m.Body)
 	}
 	if direct > 0 {
 		b.WriteString("\nAct on them. To reply, call the agent-agent send tool with to=<sender name or #number>; reply only when the sender needs an answer, not to acknowledge.")
 	} else {
 		b.WriteString("\nNothing to do unless it changes your own work: do not reply, and carry on.")
+	}
+	if phone {
+		b.WriteString("\nThe user reads your answer on their phone: the last thing you say before you stop is sent to them there. " +
+			"Make it short and complete in itself, in plain text, without tables. If you leave a background job running, say so; what you say when it ends is sent too.")
 	}
 	s.st.Event(ctx, sess.ID, "delivered", fmt.Sprintf("%d message(s)", len(msgs)))
 	return b.String()

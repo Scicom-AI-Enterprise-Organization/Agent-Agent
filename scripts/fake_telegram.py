@@ -34,6 +34,10 @@ class H(BaseHTTPRequestHandler):
                     return self.reply({"ok": True, "result": ups})
                 time.sleep(0.2)
             return self.reply({"ok": True, "result": []})
+        if method in ("editMessageText", "editMessageReplyMarkup", "answerCallbackQuery", "setMyCommands"):
+            with open(os.path.join(DIR, "calls.jsonl"), "a") as f:
+                f.write(json.dumps({"method": method, **body}) + "\n")
+            return self.reply({"ok": True, "result": True})
         if method == "sendMessage":
             state["next_msg"] += 1
             with open(SENT, "a") as f:

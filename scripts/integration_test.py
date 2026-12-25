@@ -375,6 +375,64 @@ try:
     ok(sql("select status from goals where session_id='%s' order by id desc limit 1" % B) == "active", "…and re-opens its goal")
     tgmsg(6, "/goal projb ship it | check: true"); time.sleep(2)
     ok(sql("select check_cmd from goals where session_id='%s' and status='active'" % B) == "true", "/goal with a check works from Telegram")
+    print("telegram: who a message is for, and the answer")
+    def calls(method):
+        p = os.path.join(WORK, "calls.jsonl")
+        return [c for c in (json.loads(l) for l in open(p)) if c["method"] == method] if os.path.exists(p) else []
+    def tap(uid, data, msg, chat=4242):
+        with open(upd, "a") as f:
+            f.write(json.dumps({"update_id": uid, "callback_query": {"id": "t%d" % uid, "data": data, "message": {"message_id": msg, "chat": {"id": chat}}}}) + "\n")
+    def until(f, secs=15):
+        for _ in range(secs * 5):
+            if f():
+                return True
+            time.sleep(0.2)
+        return False
+    def got(sid, body):
+        return sql("select count(*) from messages where to_session='%s' and body='%s'" % (sid, body)) == "1"
+    ok(len(calls("setMyCommands")) >= 1, "the bot's menu of commands is set")
+    V = "eeeeeeee-0000-0000-0000-000000000007"; hook(7799, "SessionStart", V, "/tmp/projV", source="startup")
+    op(7799, "rename", {"session": V, "name": "tiny-tts-vocoder"}); bnum = sql("select num from sessions where id='%s'" % V)
+    seen = len(sent())
+    tgmsg(20, "please add streaming mode")
+    ok(until(lambda: len(sent()) > seen) and "Who is that for" in sent()[-1]["text"] and len(sent()[-1]["reply_markup"]["inline_keyboard"]) >= 2, "an unclear message is asked about, with a button per session", sent()[-1])
+    ask = sent()[-1]["message_id"]
+    tap(21, "to:" + V, ask, chat=666); time.sleep(1)
+    ok(not got(V, "please add streaming mode"), "a stranger's tap does nothing")
+    tap(22, "to:" + V, ask)
+    ok(until(lambda: got(V, "please add streaming mode")) and until(lambda: any(c["message_id"] == ask and "tiny-tts-vocoder" in c["text"] for c in calls("editMessageText"))), "a tap sends it to that session and says so", calls("editMessageText"))
+    tap(23, "to:" + A, ask); until(lambda: any("already" in c.get("text", "") for c in calls("answerCallbackQuery")))
+    ok(not got(A, "please add streaming mode"), "the same question cannot be answered twice")
+    tgmsg(24, "for tiny vocoder, use 24 kHz")
+    ok(until(lambda: got(V, "for tiny vocoder, use 24 kHz")), "a few words of the name are enough", (sent()[-1], [(x["name"], x["cwd"]) for x in get(7799, "/api/state")["sessions"]]))
+    tgmsg(25, "#%s are you downloading" % bnum)
+    ok(until(lambda: got(V, "are you downloading")), "#number and the text")
+    seen = len(sent()); tgmsg(26, "which one is quicker"); until(lambda: len(sent()) > seen)
+    tgmsg(27, "#%s" % bnum)
+    ok(until(lambda: got(V, "which one is quicker")) and until(lambda: len(sent()) > seen + 1), "a number alone answers the question")
+    seen = len(sent()); tgmsg(28, "#%s" % bnum)
+    ok(until(lambda: len(sent()) > seen) and "Now talking to" in sent()[-1]["text"], "a number alone, with nothing waiting, starts a talk", sent()[-1])
+    tgmsg(29, "and now without a name")
+    ok(until(lambda: got(V, "and now without a name")), "what follows goes to the same session")
+    tgmsg(30, "/stop"); until(lambda: "I ask again" in sent()[-1]["text"])
+    out = json.dumps(hook(7799, "PostToolUse", V, "/tmp/projV", tool_name="Bash", tool_input={"command": "ls"}))
+    ok("on their phone" in out and "please add streaming mode" in out, "the session is told the user reads its answer on a phone", out[:600])
+    hook(7799, "Stop", V, "/tmp/projV", last_assistant_message="Streaming mode is in, first audio after 180 ms.")
+    ok(until(lambda: any(m["text"].startswith("💬") and "180 ms" in m["text"] for m in sent())), "its answer comes back to Telegram", [m["text"][:80] for m in sent()[-4:]])
+    ans = [m for m in sent() if m["text"].startswith("💬")]
+    hook(7799, "UserPromptSubmit", V, "/tmp/projV", prompt="<task-notification>the benchmark ended</task-notification>")
+    hook(7799, "Stop", V, "/tmp/projV", last_assistant_message="The benchmark ended: 170 ms.")
+    ok(until(lambda: any("170 ms" in m["text"] for m in sent())), "so does what it says when its background job ends")
+    hook(7799, "UserPromptSubmit", V, "/tmp/projV", prompt="thanks, now clean up")
+    hook(7799, "Stop", V, "/tmp/projV", last_assistant_message="Cleaned up at the desk.")
+    time.sleep(4)
+    ok(not any("at the desk" in m["text"] for m in sent()), "what is asked at the computer stays there")
+    tgmsg(31, "make it 100 ms", reply_to=ans[0]["message_id"])
+    ok(until(lambda: got(V, "make it 100 ms")), "replying to the answer goes to that session")
+    sql("delete from sessions where id='%s'" % V)
+    sql("delete from events where session_id='%s' or (kind='telegram_received' and detail not in ('use 10.2.3.4', '/ls') and detail not like '/goal%%')" % V)
+    sql("delete from notifications where session_id='%s'" % V)
+
     # what went to and came from Telegram is in the event log, under the session it was about
     ok(sql("select count(*) from events where kind='telegram_sent' and session_id='%s' and detail like 'blocked:%%'" % B) == "1", "the question sent to Telegram is in that session's timeline")
     ok(sql("select count(*) from events where kind='telegram_received' and session_id='%s'" % B) == "2", "the reply and the /goal are in its timeline too", sql("select session_id, detail from events where kind='telegram_received'"))
