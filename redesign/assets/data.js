@@ -203,6 +203,11 @@
     { resource: "lab-internet", session_id: sid("admin-redesign"), holder: "admin-redesign", note: "finished pictures to storage", rate: "4 MB/s up", shared: true, claimed_at: ago(30), expires_at: inMin(110) },
     { resource: "picture-model", session_id: sid("admin-redesign"), holder: "admin-redesign", note: "product pictures", rate: "6 at a time", shared: true, claimed_at: ago(68), expires_at: inMin(110) },
   );
+  const rules = [
+    { id: 1, text: "Commit and push when the work is done, no need to ask.", by: "you", updated_at: ago(2900) },
+    { id: 2, text: "Never put customer names in tests, screenshots or commit messages.", by: "you", updated_at: ago(1500) },
+    { id: 3, text: "Run long jobs on the lab machines, not on this laptop.", by: "search-index", updated_at: ago(130) },
+  ];
   const waiting = [{ id: 7, resource: "gpu-lab1:2", session_id: sid("checkout-tests"), who: "checkout-tests", minutes: 30, note: "ranking check on the new cache", shared: false, created_at: ago(2) }];
   const tk = (id, title, status, owner, folder, by, min, note = "", done = null) => ({ id, title, note, status, session_id: owner ? sid(owner) : null, owner: owner || "", owner_up: !!owner && owner !== "log-viewer",
     folder: folder, by, by_session: by === "you" ? null : sid(by), created_at: ago(min + 60), updated_at: ago(min), done_at: done == null ? null : ago(done) });
@@ -276,7 +281,7 @@
     daemon: { version: "0.2.0", machine: "alex-mbp", addr: "127.0.0.1:7717", postgres: true, dsn: "postgres:///agent_agent?host=/tmp&port=5434", started: ago(175), boot: ago(176), hooks: true, mcp: true, extension: true },
     user: { name: "alex", host: "alex-mbp" },
     pending: [{ pid: 4242, cwd: "/Users/alex/code/newsletter", started: ago(6), host: "vscode", agent: "codex" }],
-    settings, sessions, goals, messages, events, machines, board, tasks, locks, limits, waiting, digests, telegram,
+    settings, sessions, goals, messages, events, machines, board, tasks, locks, limits, rules, rules_unread: [sid("log-viewer"), sid("checkout-tests")], waiting, digests, telegram,
     stats: { nudges_24h: 38, wakes_24h: 5, messages_24h: 6, goals_done_7d: 9, restored_last_boot: 3 },
   };
 
@@ -507,6 +512,9 @@
         else { const s = sessions.find((x) => x.id === args.session); if (s) s.judge_model = m; }
         return Promise.resolve({ ok: true, text: "Mockup: model set" });
       }
+      if (op === "rule_add") rules.push({ id: 1 + Math.max(0, ...rules.map((r) => r.id)), text: args.text, by: "you", updated_at: ago(0) });
+      if (op === "rule_set") rules.forEach((r) => { if (String(r.id) === args.id) Object.assign(r, { text: args.text, by: "you", updated_at: ago(0) }); });
+      if (op === "rule_remove") rules.splice(rules.findIndex((r) => String(r.id) === args.id), 1);
       if (op === "digest") return Promise.resolve({ ok: true, text: JSON.stringify(Object.assign({}, digestBody, { since: ago(1440), until: ago(0) })) });
       return Promise.resolve({ ok: true, text: "Mockup: " + op + " " + JSON.stringify(args || {}) });
     },

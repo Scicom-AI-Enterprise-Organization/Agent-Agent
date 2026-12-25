@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Agent-Agent">
+<meta name="theme-color" content="#f3f4f7">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Rules — Agent-Agent</title>
+<script>(function(){var t="light";try{t=localStorage.getItem("agent-agent-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}document.documentElement.dataset.theme=t})()</script>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/agent.css">
+<link rel="stylesheet" href="assets/mobile.css">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" data-active="rules"></aside>
+  <div class="main">
+    <header id="topbar" data-crumbs='[{"label":"Configure"},{"label":"Rules"}]'></header>
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <div class="page-title"><h1>Rules for every agent</h1></div>
+          <div class="facts" id="facts"></div>
+        </div>
+      </div>
+
+      <div class="card rl-new">
+        <label for="rt"><b>Add a rule</b></label>
+        <div class="rl-add"><textarea class="input" id="rt" rows="2" maxlength="600" placeholder="Commit and push when the work is done, no need to ask."></textarea><button class="btn primary" id="add"><i data-icon="plus"></i>Add</button></div>
+        <p class="hint">Every Claude Code and Codex session gets it: running ones at their next step, new ones when they start. Nobody is woken for it. What you tell a session directly, and a project's own CLAUDE.md, AGENTS.md or notes, come first.</p>
+      </div>
+
+      <div class="card" style="margin-top:16px"><div id="rules"></div></div>
+    </main>
+  </div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/shell.js"></script>
+<script>
+(function () {
+  const { $, esc, icon, rel, clock, modal, confirm, run } = UI;
+  let R = [];
+
+  UI.page((st) => {
+    R = st.rules || [];
+    const behind = new Set(st.rules_unread || []), L = UI.live(st), late = L.filter((s) => behind.has(s.id));
+    $("#facts").innerHTML = `<span><b>${R.length}</b> rule${R.length === 1 ? "" : "s"}</span>` + (!L.length || (!R.length && !late.length) ? ""
+      : late.length ? `<span title="${esc(late.map((s) => s.name).join(", "))}"><span>read by <b>${L.length - late.length}</b> of ${L.length} running agents, the others read ${R.length === 1 ? "it" : "them"} at their next step</span></span>`
+        : `<span><span>read by all <b>${L.length}</b> running agents</span></span>`);
+    const html = R.map((r) => `<div class="rl" data-rule="${r.id}"><span class="rl-n">${r.id}</span><div><div class="rl-t">${esc(r.text)}</div>
+      <div class="hint">${r.by === "you" ? "by you" : `written down by <b>${esc(r.by)}</b>`}, <time title="${esc(clock(r.updated_at))}">${rel(r.updated_at)}</time></div></div>
+      <div class="rl-b"><button class="btn sm ghost" data-edit="${r.id}">${icon("pencil", "sm")}Change</button><button class="btn sm ghost" data-rm="${r.id}">${icon("trash-2", "sm")}Remove</button></div></div>`).join("")
+      || `<div class="empty" style="border:0"><div class="ic">${icon("scale")}</div><h3>No rules yet</h3><p>Write down what you keep telling every agent, one rule at a time. A rule for one project belongs in that project's CLAUDE.md or AGENTS.md.</p></div>`;
+    if ($("#rules").innerHTML !== html) $("#rules").innerHTML = html;
+  });
+
+  async function add() {
+    const t = $("#rt"), b = $("#add");
+    if (!t.value.trim() || b.disabled) return t.focus();
+    b.disabled = true;
+    t.blur(); // the page is not redrawn while a field has the focus
+    if (await run(null, "rule_add", { text: t.value.trim() }, "Rule added", "check")) t.value = "";
+    b.disabled = false;
+  }
+  $("#add").addEventListener("click", add);
+  $("#rt").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); add(); } });
+  $("#rules").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-edit], [data-rm]"); if (!b) return;
+    const r = R.find((x) => String(x.id) === (b.dataset.edit || b.dataset.rm)); if (!r) return;
+    if (b.dataset.rm) return confirm({ title: `Remove rule ${r.id}?`, body: esc(r.text), action: "Remove", danger: true, onConfirm: () => run(null, "rule_remove", { id: String(r.id) }, "Rule removed", "trash-2") });
+    const s = modal(`<div class="modal-head"><h2>Change rule ${r.id}</h2><p>Every agent gets the new list at its next step.</p></div>
+      <div class="modal-body"><textarea class="input" id="re" rows="4" maxlength="600" aria-label="The rule">${esc(r.text)}</textarea></div>
+      <div class="modal-foot">${UI.errRow}<button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon("check")}Save</button></div>`);
+    $("[data-go]", s).addEventListener("click", () => run(s, "rule_set", { id: String(r.id), text: $("#re", s).value.trim() }, "Rule changed", "check"));
+  });
+})();
+</script>
+</body>
+</html>

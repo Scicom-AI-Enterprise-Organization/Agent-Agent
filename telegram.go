@@ -190,6 +190,7 @@ var tgCommands = []map[string]string{
 	{"command": "ls", "description": "Sessions: what they do, tap one to talk to it"},
 	{"command": "stop", "description": "Stop talking to the chosen session"},
 	{"command": "board", "description": "Shared facts and claimed resources"},
+	{"command": "rules", "description": "The rules every agent follows"},
 	{"command": "digest", "description": "The last 24 hours"},
 	{"command": "help", "description": "How to use this chat"},
 }
@@ -214,6 +215,8 @@ A session's answer comes back here. Reply to any message about a session and you
 /done <session>          mark its goal done
 /drop <session>          drop its goal
 /board                   shared facts and claimed resources
+/rules                   the rules every agent follows
+/rule <text>             add one
 /digest                  what happened in the last 24 hours`
 
 func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
@@ -352,6 +355,10 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 			}
 		case "/board":
 			say(human("board_get", nil))
+		case "/rules":
+			say(human("rules", nil) + "\n\nAdd one with /rule <text>. Change or remove them on the Rules page.")
+		case "/rule":
+			say(human("rule_add", map[string]string{"text": rest}))
 		case "/digest":
 			d, err := s.buildDigest(ctx, time.Now().Add(-24*time.Hour), time.Now())
 			if err != nil {

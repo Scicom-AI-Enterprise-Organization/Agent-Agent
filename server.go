@@ -138,6 +138,7 @@ type hookIn struct {
 	PermissionMode   string          `json:"permission_mode"`
 	ToolName         string          `json:"tool_name"`
 	ToolInput        json.RawMessage `json:"tool_input"`
+	AgentID          string          `json:"agent_id"` // set inside a subagent
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -263,6 +264,9 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 				extra = append(extra, goalBrief(g))
 			}
 		}
+		if t := s.rulesNews(ctx, sess); t != "" {
+			extra = append(extra, t)
+		}
 		if t := s.inbox(ctx, sess); t != "" {
 			extra = append(extra, t)
 		}
@@ -281,6 +285,11 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		}
 		if w := s.plainSSH(sess, in.ToolName, in.ToolInput); w != "" {
 			extra = append(extra, w)
+		}
+		if in.AgentID == "" { // a subagent would read them in place of the session
+			if t := s.rulesNews(ctx, sess); t != "" {
+				extra = append(extra, t)
+			}
 		}
 		if t := s.inbox(ctx, sess); t != "" {
 			extra = append(extra, t)
@@ -602,6 +611,7 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		}
 	}
 	b.WriteString(s.matesIntro(ctx, sess))
+	b.WriteString(s.rulesIntro(ctx, sess))
 	if g, _ := s.st.ActiveGoal(ctx, sess.ID); g != nil {
 		fmt.Fprintf(&b, "\nActive goal for this session (keep working until it is done): %s", g.Text)
 		if g.Note != "" {

@@ -73,6 +73,10 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
           </ul>
           <p>You can add and drag cards and post facts from the Board page.</p>
         </div></section>
+        <section class="card gcard"><div class="card-head"><div><h2><i data-icon="scale"></i>Rules</h2></div></div><div class="card-body guide">
+          <p>What you want of every agent goes on the <a href="rules.html">Rules</a> page, one rule at a time: <i>commit and push when the work is done, no need to ask</i>. A session gets the rules when it starts and after a compact, and again at its next step when you change them.</p>
+          <p>What you tell a session directly comes first, and so do a project's own CLAUDE.md, AGENTS.md and notes. You can also tell any agent to add a rule for everybody, or send <code>/rule &lt;text&gt;</code> from Telegram. Only you change and remove them.</p>
+        </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="cpu"></i>Resources</h2></div></div><div class="card-body guide">
           <p>Every session claims what it uses with <code>claim</code>, so the others can see who has what: GPUs as <code>gpu-&lt;box&gt;:&lt;ids&gt;</code>, a whole node, ports, staging boxes, and outside services with limits such as <code>youtube</code>.</p>
           <ul>
@@ -133,6 +137,7 @@ agent-agent wake &lt;session&gt; [text]     type into its terminal now
 agent-agent resume &lt;session&gt;          reopen an exited session
 agent-agent board                     facts and claimed resources
 agent-agent resources                 who uses what, and who waits
+agent-agent rules                     what every agent follows: add, change, rm
 agent-agent rename &lt;session&gt; &lt;name&gt;   rename a session and its terminal tab
 agent-agent rename --terminals all    name every terminal tab after its session
 agent-agent tasks                     the task board: add, mv, done, give, rm

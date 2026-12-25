@@ -812,3 +812,15 @@ button.hb.off { opacity: .35; }
 .lwho span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .lwho b { font-weight: 650; white-space: nowrap; }
 .lwho.mute b { font-weight: 400; color: var(--text-3); } .lwho.off { opacity: .45; }
 .lim .ln { margin-top: 6px; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* rules */
+.rl-new { padding: 16px 20px 14px; margin-top: 18px; }
+.rl-add { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
+.rl-add .input { flex: 1; min-width: 0; resize: vertical; }
+.rl { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--border); align-items: start; }
+.rl:first-child { border-top: 0; }
+.rl-n { font: 600 12px/22px var(--font-mono); color: var(--text-3); }
+.rl-t { font-size: 14px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.rl .hint { margin-top: 3px; }
+.rl-b { display: flex; gap: 4px; }
+@media (max-width: 720px) { .rl { grid-template-columns: 22px minmax(0, 1fr); padding: 14px 16px; } .rl-b { grid-column: 2; margin-left: -8px; } .rl-add { flex-direction: column; } .rl-add .input { width: 100%; } }

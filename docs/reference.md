@@ -124,6 +124,7 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 | `task_add`, `task_update`, `task_list` | the task board: a card per piece of work, moved through to do, in progress, blocked, done |
 | `board_set`, `board_get`, `board_delete` | facts other sessions may need: an endpoint, a path, a result |
 | `limit_set`, `limit_remove` | a cap that all sessions share: a link's speed, a service's requests per second |
+| `rules`, `rule_add` | what the user wants of every session |
 | `claim`, `release`, `resources` | claim every shared resource used (GPUs, nodes, ports, YouTube downloads), alone or shared, or wait in line for it; give it back; see who uses what |
 
 **Names and numbers.** Every agent has a number, shown as `#17`, and a name. Send to either: `send #17 …`, `agent-agent send 17 …`.
@@ -142,6 +143,8 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 - when one changes a file (Edit, Write, Codex's apply_patch) that another one changed in the last 30 minutes, it is told to check with the other before going on, and the other is told the file changed under it.
 
 These notes reach a session at its next step. They never wake an idle one; a `send` between them still does. `whoami` lists the folder's other sessions. On the dashboard, sessions sharing a folder are grouped under it.
+
+**Rules.** What you want of every session, whatever it works on (*commit and push when the work is done, no need to ask*), goes on the **Rules** page. Each Claude Code and Codex session gets the list when it starts and after its context is compacted, and the whole list again at its next step when it changes; nobody is woken for it. The page shows how many running sessions have read the current version. What you tell a session directly comes first, and so do a project's own instructions (CLAUDE.md, AGENTS.md, its notes) about that project. A session can write a rule down with `rule_add` when you ask it to, which you are notified of and which carries its name; changing and removing rules is yours alone. Rules are told, not enforced. Up to 40, of up to 600 characters.
 
 **Resources.** Every session claims what it uses, so all of them (and you) can see who has what: GPUs as `gpu-<box>:<ids>` (`gpu-1024:4-6`), a whole node (`node-3`), ports, staging boxes, and outside services with limits such as `youtube`. A session is told so when it starts.
 
@@ -198,6 +201,8 @@ You are told when a session needs you (with its question), when a goal stalls or
 /wake <session>   /done <session>   /drop <session>
 /pause <session>  /resume <session>
 /board                   facts and claimed resources
+/rules                   the rules every agent follows
+/rule <text>             add one
 /digest                  the last 24 hours
 ```
 
@@ -220,6 +225,7 @@ or **Open dashboard** in the menu bar.
 | the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
 | **Board** | the task kanban and shared facts |
 | **Resources** | who uses which GPU, node or service, grouped by box, who is waiting in line, and recent use |
+| **Rules** | what every agent has to follow, and how many have read it |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
 | **Digest** | the daily summary, and the last 24 hours on demand |
 | **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram |
@@ -248,6 +254,8 @@ agent-agent wake <session> [text]     # type into its terminal now
 agent-agent resume <session>          # reopen an exited session
 agent-agent board                     # facts and claimed resources
 agent-agent resources                 # who uses what, and who waits
+agent-agent rules                     # what every session follows
+agent-agent rules add <text> | change <number> <text> | rm <number>
 agent-agent rename <session> <name>   # rename a session and its terminal tab
 agent-agent rename --terminals all    # name every terminal tab after its session
 agent-agent restart <session> [--model <m>] [--effort low|medium|high|xhigh|max]  # same conversation, new model or effort
@@ -419,6 +427,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |
+| `rules.go` | what every session has to follow, and who has read it |
 | `limits.go` | caps on speed and requests, and who uses how much of them |
 | `gpus.go` | GPU boxes: one name each, and what `nvidia-smi` says runs on them |
 | `ping/`, `cmd/claude-ping` | claude-ping: remote boxes over one lasting SSH connection; the second is the binary by itself |

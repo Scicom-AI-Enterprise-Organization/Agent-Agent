@@ -86,6 +86,7 @@ sequenceDiagram
 - **Messages** by name or number (`#17`). A note to everyone wakes nobody.
 - **Claims** on GPUs, nodes, ports or rate-limited services, with a line to wait in.
 - **Limits** on a link's speed or a service's requests, with how much each session uses and what is left.
+- **Rules** you write once and every session follows: *commit and push when the work is done, no need to ask*.
 - **A board** of tasks and shared facts.
 - **Same folder:** sessions are warned when they change the same file.
 - **Remote boxes:** every session is told to use `claude-ping`, which comes with it: one SSH connection that stays open, and jobs that outlive your laptop. [How](docs/claude-ping.md)

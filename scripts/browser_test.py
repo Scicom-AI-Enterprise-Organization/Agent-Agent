@@ -11,7 +11,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
-GROUPS = [["session page"], ["send dialog", "messages page"],  # the page lists what the dialog sent
+GROUPS = [["session page", "rules page"], ["send dialog", "messages page"],  # the page lists what the dialog sent
           ["claude accounts", "activity page", "folders"], ["sessions page", "goals page"], ["task board", "resources page", "rename"], ["sessions map"]]
 if len(sys.argv) < 3:
     runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
@@ -41,6 +41,7 @@ def sql(q):
 
 fails, ran = [], []
 def section(title):
+    assert any(title in g for g in GROUPS), title + " is in no group, so it would never run"
     if title not in GROUPS[PART]:
         return False
     print(title)
@@ -327,6 +328,17 @@ try:
         ok("EXCEPTION" not in log and v[:1] == ["todo:label the new speakers | doing: | blocked: | done:"], "the card is in To do", (v, log))
         ok(v[2:3] == ["todo: | doing:label the new speakers | blocked: | done:"] and sql("select status from tasks where title='label the new speakers'") == "doing", "Move to in progress moves it", v)
         ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
+
+    if section("rules page"):
+        LIST = "(() => [...document.querySelectorAll('#rules .rl')].map((r) => r.querySelector('.rl-t').textContent).join(' | ') + ' / ' + document.querySelector('#facts').textContent)()"
+        ADD = "(() => { document.querySelector('#rt').value = 'Push when it is <b>done</b>'; document.querySelector('#add').click(); return 'clicked'; })()"
+        EDIT = "(() => { document.querySelector('[data-edit]').click(); const s = document.querySelector('.scrim:not([hidden])'); s.querySelector('#re').value = 'Push at the end'; s.querySelector('[data-go]').click(); return 'clicked'; })()"
+        GONE = "(() => { document.querySelector('[data-rm]').click(); document.querySelector('.scrim:not([hidden]) [data-go]').click(); return 'clicked'; })()"
+        v, log = browse("rules.html", LIST, ADD, LIST, EDIT, LIST, GONE, LIST)
+        ok("EXCEPTION" not in log and v[:1] == [" / 0 rules"], "there are no rules at first", (v, log))
+        ok(v[2:3] and v[2].startswith("Push when it is <b>done</b> / 1 rule") and "read by 0 of" in v[2], "a rule added on the page shows, with who has read it", (v, log[-400:]))
+        ok(v[4:5] and v[4].startswith("Push at the end / 1 rule"), "Change changes it", v)
+        ok(v[6:7] and v[6].startswith(" / 0 rules") and sql("select count(*) from rules") == "0", "Remove takes it away", v)
 
     if section("resources page"):
         post("/op", {"op": "claim", "session": SID, "args": {"resource": "lab-net", "shared": "true", "rate": "6 MB/s up"}})

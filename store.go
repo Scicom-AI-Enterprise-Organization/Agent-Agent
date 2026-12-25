@@ -221,6 +221,14 @@ CREATE TABLE IF NOT EXISTS limits (
   updated_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (resource, unit, what)
 );
+-- what the user wants of every session, and which version of it each session has read
+CREATE TABLE IF NOT EXISTS rules (
+  id          bigserial PRIMARY KEY,
+  text        text NOT NULL,
+  by_name     text NOT NULL DEFAULT '',
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rules text NOT NULL DEFAULT '';
 -- the kanban on the board: pieces of work, which column they are in and who is on them
 CREATE TABLE IF NOT EXISTS tasks (
   id          bigserial PRIMARY KEY,

@@ -152,7 +152,7 @@
 
   const EVENT = {
     check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""], task: ["clipboard-check", ""],
-    claimed: ["lock", "run"], released: ["lock", ""], claim_wait: ["hourglass", "warn"], limit: ["gauge", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
+    claimed: ["lock", "run"], released: ["lock", ""], claim_wait: ["hourglass", "warn"], limit: ["gauge", ""], rule: ["scale", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], judge_model: ["sparkles", ""], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
     goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], account_switched: ["user-check", "run"], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
@@ -175,6 +175,7 @@
       { id: "activity", label: "Activity", icon: "activity", href: "activity.html" },
     ],
     configure: [
+      { id: "rules", label: "Rules", icon: "scale", href: "rules.html" },
       { id: "settings", label: "Settings", icon: "sliders-horizontal", href: "settings.html" },
     ],
     help: [
@@ -251,7 +252,7 @@
 
   /* ── Phone: a tab bar in place of the sidebar, and a sheet for the rest ── */
   const TABS = [["sessions", "Sessions", "bot", "index.html"], ["goals", "Goals", "target", "goals.html"], ["messages", "Messages", "messages-square", "messages.html"], ["activity", "Activity", "activity", "activity.html"]];
-  const MORE = [["board", "Board", "clipboard", "board.html", "tasks and shared facts"], ["resources", "Resources", "cpu", "resources.html", "who uses which GPU, node or service"], ["metrics", "Metrics", "chart-line", "metrics.html", "work, nudges and outcomes over time"], ["digest", "Digest", "scroll-text", "digest.html", "the daily summary"], ["settings", "Settings", "sliders-horizontal", "settings.html", "goals, restarts, Telegram, phone access"], ["guide", "Guide", "book-open", "guide.html", "how it all works"]];
+  const MORE = [["board", "Board", "clipboard", "board.html", "tasks and shared facts"], ["resources", "Resources", "cpu", "resources.html", "who uses which GPU, node or service"], ["metrics", "Metrics", "chart-line", "metrics.html", "work, nudges and outcomes over time"], ["digest", "Digest", "scroll-text", "digest.html", "the daily summary"], ["rules", "Rules", "scale", "rules.html", "what every agent has to follow"], ["settings", "Settings", "sliders-horizontal", "settings.html", "goals, restarts, Telegram, phone access"], ["guide", "Guide", "book-open", "guide.html", "how it all works"]];
   function renderTabbar() {
     const side = $("#sidebar");
     if (!side) return;
@@ -868,7 +869,7 @@
 
   // is the page laid out by the window's height (the same rule as .page.fit in agent.css)?
   const fits = () => matchMedia("(min-width: 1101px) and (min-height: 700px)").matches && !!document.querySelector(".page.fit");
-  window.UI = { fits, runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { errRow, fits, runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

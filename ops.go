@@ -204,6 +204,16 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		return s.boardOp(ctx, req.Op, me, a)
 
+	case "rules", "rule_add", "rule_set", "rule_remove":
+		var me *Session
+		if req.fromSession() {
+			var err error
+			if me, err = s.caller(ctx, req); err != nil {
+				return "", err
+			}
+		}
+		return s.ruleOp(ctx, req.Op, me, a)
+
 	case "task_add", "task_update", "task_delete", "task_list":
 		var me *Session
 		if req.fromSession() {
