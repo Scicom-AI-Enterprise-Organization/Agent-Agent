@@ -326,6 +326,10 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	limits, err := st.limits(ctx)
+	if err != nil {
+		return nil, err
+	}
 	waiting, err := st.LockRequests(ctx)
 	if err != nil {
 		return nil, err
@@ -396,7 +400,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	return map[string]any{
 		"daemon": map[string]any{"version": version, "addr": cfg.Addr, "postgres": true, "dsn": maskDSN(cfg.DSN),
 			"started": s.started, "hooks": hooks, "mcp": mcp, "extension": ext, "machine": st.Machine},
-		"machines": machines, "board": facts, "tasks": tasks, "locks": locks, "waiting": waiting, "digests": digests, "telegram": s.tgStatus(),
+		"machines": machines, "board": facts, "tasks": tasks, "locks": locks, "limits": shareOut(limits, locks), "waiting": waiting, "digests": digests, "telegram": s.tgStatus(),
 		"user":     map[string]string{"name": name, "host": strings.TrimSuffix(host, ".local")},
 		"settings": settings,
 		"sessions": sessions, "pending": s.pendingTerms(held), "goals": goals, "messages": messages, "events": events,

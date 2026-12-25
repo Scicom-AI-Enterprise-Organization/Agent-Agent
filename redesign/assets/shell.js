@@ -152,7 +152,7 @@
 
   const EVENT = {
     check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""], task: ["clipboard-check", ""],
-    claimed: ["lock", "run"], released: ["lock", ""], claim_wait: ["hourglass", "warn"], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
+    claimed: ["lock", "run"], released: ["lock", ""], claim_wait: ["hourglass", "warn"], limit: ["gauge", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], judge_model: ["sparkles", ""], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
     goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], account_switched: ["user-check", "run"], goal_blocked: ["hand", "warn"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],

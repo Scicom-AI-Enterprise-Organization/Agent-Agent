@@ -28,7 +28,10 @@ type acctCache struct {
 
 var accts acctCache
 
-const acctTTL = 90 * time.Second
+const (
+	acctTTL      = 90 * time.Second
+	acctErrorTTL = 15 * time.Second // an error is asked again sooner
+)
 
 // cswapBin finds cswap: on PATH, or where uv and pipx put it (launchd's PATH has neither).
 func cswapBin() string {
@@ -50,7 +53,9 @@ func runCswap(ctx context.Context, timeout time.Duration, args ...string) ([]byt
 	if bin == "" {
 		return nil, errors.New("cswap is not installed")
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	// Let it finish when the page that asked has been closed or left: a killed list would show as
+	// an error everywhere, and a killed switch could stop halfway.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	home, _ := os.UserHomeDir()
@@ -84,7 +89,11 @@ func runCswap(ctx context.Context, timeout time.Duration, args ...string) ([]byt
 func accounts(ctx context.Context, fresh bool) (json.RawMessage, time.Time, error) {
 	accts.mu.Lock()
 	defer accts.mu.Unlock()
-	if !fresh && !accts.at.IsZero() && time.Since(accts.at) < acctTTL {
+	ttl := acctTTL
+	if accts.err != "" {
+		ttl = acctErrorTTL
+	}
+	if !fresh && !accts.at.IsZero() && time.Since(accts.at) < ttl {
 		if accts.err != "" {
 			return nil, accts.at, errors.New(accts.err)
 		}

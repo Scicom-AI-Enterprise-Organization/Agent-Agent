@@ -553,6 +553,8 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		"what: GPUs (gpu-<box>:<ids>, e.g. gpu-1024:4-6), whole nodes, ports, staging boxes, and rate-limited outside services "+
 		"such as YouTube downloads (youtube). claim with shared=true when others may use it at the same time; if it is taken, "+
 		"claim with queue=true to wait in line, or ask the holder with send. resources lists what is claimed. "+
+		"Links and services with a cap on speed or requests are shared by all sessions: claim them with shared=true and rate=<your share, e.g. 4 MB/s up or "+
+		"3 requests/s>, keep within what is left, and claim again when your rate changes. When the user or a measurement gives such a cap, record it with limit_set. "+
 		"There is a board shared by all sessions: board_set / board_get for facts another session may need (an endpoint, "+
 		"a path, a result). The board also has a task kanban: task_add a card per "+
 		"piece of work, task_update it to doing when you start and done when it is finished, task_list to see where things stand.",
@@ -569,6 +571,16 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 				b.WriteString("; ")
 			}
 			fmt.Fprintf(&b, "%s by %s until %s", l.Resource, l.Holder, l.ExpiresAt.Local().Format("15:04"))
+		}
+		b.WriteString(".")
+	}
+	if limits, _ := s.st.limits(ctx); len(limits) > 0 {
+		b.WriteString(" Limits over all sessions together: ")
+		for i, l := range limits {
+			if i > 0 {
+				b.WriteString("; ")
+			}
+			fmt.Fprintf(&b, "%s at most %s", l.Resource, l.rate())
 		}
 		b.WriteString(".")
 	}

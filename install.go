@@ -528,7 +528,7 @@ func loadAgent(label string, prog []string, env map[string]string, logPath strin
 	_ = exec.Command("launchctl", "bootout", dom+"/"+label).Run()
 	var out []byte
 	var err error
-	for i := 0; i < 5; i++ { // bootout is asynchronous; bootstrap can race it
+	for i := 0; i < 50; i++ { // bootout is asynchronous, and slow on a busy computer; bootstrap can race it
 		time.Sleep(400 * time.Millisecond)
 		if out, err = exec.Command("launchctl", "bootstrap", dom, plist).CombinedOutput(); err == nil {
 			return nil

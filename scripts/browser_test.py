@@ -329,6 +329,18 @@ try:
         ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
 
     if section("resources page"):
+        post("/op", {"op": "claim", "session": SID, "args": {"resource": "lab-net", "shared": "true", "rate": "6 MB/s up"}})
+        SET = "(() => { document.querySelector('#add-limit').click(); const s = document.querySelector('.scrim:not([hidden])'); s.querySelector('#lr').value = 'lab-net'; s.querySelector('#la').value = '25 MB/s'; s.querySelector('#ln').value = 'the whole link'; s.querySelector('[data-go]').click(); return 'clicked'; })()"
+        LIMS = "(() => [...document.querySelectorAll('#limits .lim')].map((l) => [l.querySelector('.t'), l.querySelector('.v'), l.querySelector('.lf'), ...l.querySelectorAll('.lwho span, .lwho b')].map((x) => x.textContent).join(' / ')).join(' | '))()"
+        UNSET = "(() => { document.querySelector('#limits [data-limit]').click(); document.querySelector('.scrim:not([hidden]) [data-del]').click(); return 'clicked'; })()"
+        v, log = browse("resources.html", LIMS, SET, LIMS, UNSET, LIMS)
+        me = sql("select name from sessions where id='%s'" % SID)
+        free = "lab-net / 6 MB/s / no limit set / %s / 6 up" % me
+        ok("EXCEPTION" not in log and v[:1] == [free], "a speed an agent says it uses shows without a limit", (v, log))
+        ok(v[2:3] == ["lab-net / 6 of 25 MB/s / 19 left / %s / 6 up" % me], "a limit added on the page shows who shares it and what is left", v)
+        ok(v[4:5] == [free] and sql("select count(*) from limits") == "0", "Remove takes the limit away", v)
+        post("/op", {"op": "limit_set", "args": {"resource": "lab-net", "limit": "25 MB/s"}})
+        post("/op", {"op": "release", "session": SID, "args": {"resource": "lab-net"}})
         post("/op", {"op": "claim", "session": SID, "args": {"resource": "gpu-1024:0-3", "note": "pseudo-labels"}})
         ROWS = "(() => [...document.querySelectorAll('#locks .clm .t')].map((t) => t.textContent).join(',') + ' / ' + document.querySelectorAll('#sidebar .nav-item[href=\"resources.html\"]').length)()"
         REL = "(() => { const b = document.querySelector('#locks [data-release]'); if (!b) return 'no release button'; b.click(); return 'clicked'; })()"

@@ -189,7 +189,7 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		return out, nil
 
-	case "board_set", "board_get", "board_delete", "claim", "release", "resources", "cancel_wait":
+	case "board_set", "board_get", "board_delete", "claim", "release", "resources", "cancel_wait", "limit_set", "limit_remove":
 		var me *Session
 		if req.fromSession() {
 			var err error

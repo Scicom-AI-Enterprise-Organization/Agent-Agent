@@ -152,7 +152,7 @@ func TestRenameBoxes(t *testing.T) {
 		res string
 		d   time.Duration
 	}{{a, "node-4:2", time.Hour}, {a, "gpu-b300-node4:2", 3 * time.Hour}, {b, "gpu-b300-node4:5", time.Hour}} {
-		if _, held, err := st.claim(ctx, c.s, c.res, "", c.d, false); err != nil || len(held) > 0 {
+		if _, held, err := st.claim(ctx, c.s, c.res, "", "", c.d, false); err != nil || len(held) > 0 {
 			t.Fatal(c.res, held, err)
 		}
 	}
@@ -173,7 +173,7 @@ func TestRenameBoxes(t *testing.T) {
 	if strings.Join(got, " ") != "b300-node4:2 b300-node4:5" {
 		t.Errorf("after renaming: %v", got)
 	}
-	if _, held, err := st.claim(ctx, b, "node-4:2", "", time.Hour, false); err != nil || len(held) != 1 {
+	if _, held, err := st.claim(ctx, b, "node-4:2", "", "", time.Hour, false); err != nil || len(held) != 1 {
 		t.Errorf("another name for a GPU that is taken must be refused: %v %v", held, err)
 	}
 }

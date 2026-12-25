@@ -197,6 +197,19 @@ CREATE TABLE IF NOT EXISTS lock_requests (
   shared      boolean NOT NULL DEFAULT false,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+-- how much of it a session uses (4 MB/s up, 3 requests/s), and the limit over all sessions
+ALTER TABLE locks ADD COLUMN IF NOT EXISTS rate text NOT NULL DEFAULT '';
+ALTER TABLE lock_requests ADD COLUMN IF NOT EXISTS rate text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS limits (
+  resource    text NOT NULL,
+  unit        text NOT NULL,
+  what        text NOT NULL DEFAULT '',
+  amount      double precision NOT NULL,
+  note        text NOT NULL DEFAULT '',
+  by_name     text NOT NULL DEFAULT '',
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (resource, unit, what)
+);
 -- the kanban on the board: pieces of work, which column they are in and who is on them
 CREATE TABLE IF NOT EXISTS tasks (
   id          bigserial PRIMARY KEY,

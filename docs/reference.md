@@ -123,6 +123,7 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 | `goal_set`, `goal_progress`, `goal_done`, `goal_blocked` | manage its own goal |
 | `task_add`, `task_update`, `task_list` | the task board: a card per piece of work, moved through to do, in progress, blocked, done |
 | `board_set`, `board_get`, `board_delete` | facts other sessions may need: an endpoint, a path, a result |
+| `limit_set`, `limit_remove` | a cap that all sessions share: a link's speed, a service's requests per second |
 | `claim`, `release`, `resources` | claim every shared resource used (GPUs, nodes, ports, YouTube downloads), alone or shared, or wait in line for it; give it back; see who uses what |
 
 **Names and numbers.** Every agent has a number, shown as `#17`, and a name. Send to either: `send #17 …`, `agent-agent send 17 …`.
@@ -144,6 +145,7 @@ These notes reach a session at its next step. They never wake an idle one; a `se
 
 **Resources.** Every session claims what it uses, so all of them (and you) can see who has what: GPUs as `gpu-<box>:<ids>` (`gpu-1024:4-6`), a whole node (`node-3`), ports, staging boxes, and outside services with limits such as `youtube`. A session is told so when it starts.
 
+- **Limits.** `limit_set` records a cap over all sessions together, such as `25 MB/s`, `10 MB/s up`, `20 requests/s` or `2 at a time`. Each session says its own share with its claim (`shared=true`, `rate="4 MB/s up"`) and is told what is left. The Resources page shows each cap with the agents that share it. A speed written only in a claim's note is read from there. Those holding a claim when a limit changes are told without being woken. Nothing slows a session down that takes more; it is told, and the page shows it in red. Only you can change a limit you set.
 - Claims on one box clash when their ids overlap: with `gpu-1024:0-4` held, `gpu-1024:4` is refused and `gpu-1024:5-7` is not. A bare `node-3` clashes with every `node-3:…`.
 - `shared=true` claims something several sessions may use at once (they still see each other); it clashes only with a claim that is not shared.
 - A refused session can `claim` again with `queue=true` to wait in line. The holder gets a message asking it to let go, and when the claim is released, runs out or its session exits, the first in line gets it and is told. A request waits up to 24 hours.
@@ -242,6 +244,7 @@ agent-agent rename --terminals all    # name every terminal tab after its sessio
 agent-agent restart <session> [--model <m>] [--effort low|medium|high|xhigh|max]  # same conversation, new model or effort
 agent-agent compact <session> [what to keep]  # type /compact (when it stops, if it is working)
 agent-agent resources release <resource> [session]
+agent-agent resources limit <resource> "25 MB/s" [note] | unlimit <resource>   # a cap all sessions share
 agent-agent board set <key> <value> | rm <key> | release <resource>
 agent-agent tasks                     # the task board, by column
 agent-agent tasks add <title> | mv <id> <todo|doing|blocked|done> | done <id> | give <id> <session> | rm <id>
@@ -407,6 +410,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |
+| `limits.go` | caps on speed and requests, and who uses how much of them |
 | `gpus.go` | GPU boxes: one name each, and what `nvidia-smi` says runs on them |
 | `ping/`, `cmd/claude-ping` | claude-ping: remote boxes over one lasting SSH connection; the second is the binary by itself |
 | `telegram.go`, `digest.go` | the bot, notifications, the daily digest |

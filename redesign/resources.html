@@ -34,6 +34,14 @@
 
       <div class="stats slim" id="tiles"></div>
 
+      <div class="card lims">
+        <div class="card-head">
+          <div><h2><i data-icon="gauge"></i>Speed and rate limits</h2><p>Each cap is shared by all agents together. The bar shows who uses how much of it.</p></div>
+          <div class="row"><button class="btn sm" id="add-limit"><i data-icon="plus"></i>Add a limit</button></div>
+        </div>
+        <div class="lgrid" id="limits"></div>
+      </div>
+
       <div class="fitgrid r-main">
         <div class="card r-time">
           <div class="card-head">
@@ -70,7 +78,7 @@
 (function () {
   const { $, $$, esc, icon, rel, clock, confirm, run, EVENT } = UI;
   let q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
-  let range = "24h", who = "", tab = "claims", VIEW = null, viewAt = 0, SMI = {}, smiAt = 0, viewSig = "", drawn = "";
+  let range = "24h", who = "", tab = "claims", VIEW = null, viewAt = 0, SMI = {}, smiAt = 0, viewSig = "", drawn = "", LIM = [];
   $("#q").value = q;
   const GPUS = 8; // shown per box, unless a claim names a higher one
   // the same rule as the supervisor's: one box, and the whole box or overlapping ids
@@ -173,9 +181,44 @@
     });
   }
 
+  // Caps on speed and requests, each with the agents that share it.
+  const n2 = (x) => String(+(+x).toFixed(x < 10 ? 2 : 1));
+  const uOf = (l) => esc(l.unit + (l.what ? " " + l.what : ""));
+  const limKey = (l) => [l.resource, l.unit, l.what].join("|");
+  function limitsList(all) {
+    return all.filter((l) => !q || [l.resource, l.unit, l.note, ...l.shares.map((x) => x.who), ...l.silent.map((x) => x.who)].join(" ").toLowerCase().includes(q))
+      .filter((l) => !who || l.shares.concat(l.silent).some((x) => x.who === who))
+      .sort((a, b) => b.set - a.set || byName(a.resource, b.resource)).map((l) => {
+        const left = l.amount - l.used, over = l.set && left < -0.001, full = Math.max(l.amount, l.used) || 1, off = (x) => (who && x.who !== who ? " off" : "");
+        const tip = (x) => `${x.who}: ${n2(x.amount)} ${l.unit}${x.what ? " " + x.what : ""}${x.from_note ? ", read from the note on its claim" : ""}\nClaim: ${x.resource}`;
+        const head = l.set ? `<b>${n2(l.used)}</b> of ${n2(l.amount)} ${uOf(l)}` : `<b>${n2(l.used)}</b> ${uOf(l)}`;
+        const state = !l.set ? '<span class="lf">no limit set</span>' : over ? `<span class="lf over">${icon("triangle-alert", "sm")}${n2(-left)} over</span>` : `<span class="lf">${n2(Math.max(0, left))} left</span>`;
+        const bar = l.set ? `<div class="lbar${over ? " over" : ""}" role="img" aria-label="${esc(`${n2(l.used)} of ${n2(l.amount)} ${l.unit} in use`)}">${l.shares.map((x) => `<i class="${off(x)}" style="flex:${x.amount / full} 0 0" title="${esc(tip(x))}"></i>`).join("")}${left > 0.001 ? `<u style="flex:${left / full} 0 0" title="${esc(`${n2(left)} ${l.unit} left`)}"></u>` : ""}</div>` : "";
+        const people = l.shares.map((x) => `<button class="lwho${off(x)}" data-pick="${esc(x.who)}" title="${esc(tip(x))}"><span>${esc(x.who)}</span><b>${n2(x.amount)}${x.what && x.what !== l.what ? " " + esc(x.what) : ""}</b></button>`)
+          .concat(l.silent.map((x) => `<button class="lwho mute${off(x)}" data-pick="${esc(x.who)}" title="Claims it, but did not say how much it uses"><span>${esc(x.who)}</span><b>not said</b></button>`)).join("");
+        return `<div class="lim" data-res="${esc(l.resource)}"><div class="l1"><span class="mono t" title="${esc(l.resource)}">${esc(l.resource)}</span><span class="sp"></span><button class="btn sm ghost" data-limit="${esc(limKey(l))}">${l.set ? "Change" : "Set a limit"}</button></div>
+          <div class="l2"><span class="v">${head}</span><span class="sp"></span>${state}</div>${bar}
+          <div class="lp">${people || '<span class="muted">No agent says it uses this now.</span>'}</div>
+          ${l.set ? `<div class="ln" title="${esc((l.note ? l.note + "\n" : "") + `Set by ${l.by}, ${clock(l.updated_at)}`)}">${esc(l.note || `Set by ${l.by}`)}</div>` : ""}</div>`;
+      }).join("") || `<div class="card-empty">${all.length ? "Nothing matches." : "No limits yet. Agents record a cap here when you give them one or they measure it, and you can add one yourself."}</div>`;
+  }
+  const limErr = '<div class="hint" data-err style="color:var(--bad);display:flex;gap:6px;align-items:flex-start;margin-right:auto;text-align:left"></div>';
+  function limitDialog(l) {
+    const s = UI.modal(`<div class="modal-head"><h2>${l && l.set ? "Change a limit" : "Add a limit"}</h2><p>It counts for all agents together. Those using it now are told, and so is everyone who claims it later. Agents cannot change a limit you set.</p></div>
+      <div class="modal-body">
+        <div class="field"><label for="lr">Resource</label><input class="input mono" id="lr" value="${esc(l ? l.resource : "")}" placeholder="the name agents claim it under, e.g. node-3-internet" ${l ? "readonly" : ""}></div>
+        <div class="field" style="margin-top:12px"><label for="la">At most</label><input class="input" id="la" value="${l && l.set ? esc(`${n2(l.amount)} ${l.unit}${l.what ? " " + l.what : ""}`) : ""}" placeholder="${l ? "a number, then " + esc(l.unit) : "25 MB/s, or 20 requests/s, or 2 at a time"}"></div>
+        <div class="field" style="margin-top:12px"><label for="ln">Note</label><textarea class="input" id="ln" rows="3" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="Why, and what to watch for">${esc(l ? l.note : "")}</textarea></div>
+      </div>
+      <div class="modal-foot">${limErr}${l && l.set ? '<button class="btn" data-del>Remove</button>' : ""}<button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon("save")}Save</button></div>`);
+    $("[data-go]", s).addEventListener("click", () => run(s, "limit_set", { resource: $("#lr", s).value.trim(), limit: $("#la", s).value.trim(), note: $("#ln", s).value.trim() }, "Limit saved", "check"));
+    const del = $("[data-del]", s);
+    if (del) del.addEventListener("click", () => run(s, "limit_remove", { resource: l.resource, unit: l.unit, what: l.what }, "Limit removed", "check"));
+  }
+
   const claimsList = (L, W) => L.filter(seen).filter((l) => !who || l.holder === who).sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at)).map((l) => {
     const left = (new Date(l.expires_at) - Date.now()) / 60000, ws = W.filter((w) => clash(w.resource, l.resource));
-    return `<div class="clm"><div class="c1"><span class="t mono">${esc(l.resource)}</span>${l.shared ? '<span class="chip" title="Others may use it at the same time">shared</span>' : ""}<span class="sp"></span><span class="u${left < 10 ? " soon" : ""}" title="Since ${esc(clock(l.claimed_at))}, until ${esc(clock(l.expires_at))}">frees up ${rel(l.expires_at)}</span><button class="btn sm ghost" data-release="${esc(l.resource)}" data-holder="${esc(l.holder)}" data-sid="${esc(l.session_id)}">Release</button></div>
+    return `<div class="clm"><div class="c1"><span class="t mono">${esc(l.resource)}</span>${l.shared ? '<span class="chip" title="Others may use it at the same time">shared</span>' : ""}${l.rate ? `<span class="chip" title="How much of it this agent uses">${esc(l.rate)}</span>` : ""}<span class="sp"></span><span class="u${left < 10 ? " soon" : ""}" title="Since ${esc(clock(l.claimed_at))}, until ${esc(clock(l.expires_at))}">frees up ${rel(l.expires_at)}</span><button class="btn sm ghost" data-release="${esc(l.resource)}" data-holder="${esc(l.holder)}" data-sid="${esc(l.session_id)}">Release</button></div>
       <div class="c2"><a class="tag" href="session.html?id=${l.session_id}">${esc(l.holder)}</a>${ws.map((w) => `<span class="tag wait" title="${esc(w.who)} is waiting for ${esc(w.resource)}${w.note ? ": " + esc(w.note) : ""}">${icon("hourglass", "sm")}${esc(w.who)}</span>`).join("")}${l.note ? `<span class="c3" title="${esc(l.note)}">${esc(l.note)}</span>` : ""}</div></div>`;
   }).join("") || `<div class="card-empty">${L.length ? "Nothing matches." : "Nothing is in use. When a session claims a GPU, a node, a port or a service, it shows here."}</div>`;
 
@@ -185,8 +228,9 @@
   const waitsList = (W) => W.filter((w) => seen({ resource: w.resource, holder: w.who, note: w.note })).map((w) => `<div class="clm"><div class="c1"><span class="t mono">${esc(w.resource)}</span>${w.shared ? '<span class="chip">shared</span>' : ""}<span class="sp"></span><span class="u" title="${esc(clock(w.created_at))}">asked ${rel(w.created_at)}</span><button class="btn sm ghost" data-unwait="${w.id}" data-who="${esc(w.who)}" data-res="${esc(w.resource)}">Take out</button></div>
       <div class="c2"><a class="tag" href="session.html?id=${w.session_id}">${esc(w.who)}</a><span class="muted">needs it for ${mins(w.minutes)}</span>${w.note ? `<span class="c3" title="${esc(w.note)}">${esc(w.note)}</span>` : ""}</div></div>`).join("") || '<div class="card-empty">Nobody is waiting. A session that finds something taken can wait in line: the holder is asked, and it passes over when they let go.</div>';
 
-  const historyList = (st) => (st.events || []).filter((e) => ["claimed", "released", "claim_wait"].includes(e.kind) && seen({ resource: e.detail, holder: e.session || "" }) && (!who || e.session === who)).slice(0, 40).map((e) => {
+  const historyList = (st) => (st.events || []).filter((e) => ["claimed", "released", "claim_wait", "limit"].includes(e.kind) && seen({ resource: e.detail, holder: e.session || "" }) && (!who || e.session === who)).slice(0, 40).map((e) => {
     const [ic, tone] = EVENT[e.kind] || ["lock", ""], did = { claimed: "took", released: "let go of", claim_wait: "is waiting for" }[e.kind];
+    if (e.kind === "limit") return `<div class="rh"><span class="ic ${tone}">${icon(ic, "sm")}</span><span class="d">Limit: <span class="mono">${esc(e.detail)}</span></span><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`;
     return `<div class="rh"><span class="ic ${tone}">${icon(ic, "sm")}</span><span class="d">${e.session ? `<a href="session.html?id=${e.session_id}">${esc(e.session)}</a>` : ""} ${did} <span class="mono">${esc(e.detail)}</span></span><time title="${esc(clock(e.at))}">${rel(e.at)}</time></div>`;
   }).join("") + '<div class="card-empty"><a class="link" href="activity.html?f=board">All of it in Activity</a></div>';
 
@@ -212,7 +256,7 @@
     // what is held now comes from the state, which is fresher than the history; since when, from the history
     const every = past.filter((u) => !u.open).concat(L.map((l) => Object.assign({}, l, { open: true, to: l.expires_at, from: (past.find((u) => u.open && u.session_id === l.session_id && u.resource === l.resource) || {}).from || l.claimed_at })));
     const size = boxes(every), holders = new Set(L.map((l) => l.session_id)), next = L.slice().sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at))[0];
-    if (who && VIEW && !every.some((u) => u.holder === who)) who = "";
+    if (who && VIEW && !every.some((u) => u.holder === who)) who = ""; // the picked one is gone
     const g = drawMap(L, W, size);
     $("#facts").innerHTML = `<span><b>${L.length}</b> in use</span><span>by <b>${holders.size}</b> session${holders.size === 1 ? "" : "s"}</span>`;
     const T = [
@@ -225,6 +269,9 @@
     $("#unpick").hidden = !who;
     $("#unpick").innerHTML = who ? `${icon("x", "sm")}Only ${esc(who)}` : "";
     $("#tabs").innerHTML = [["claims", "In use", L.length + g.loose.length], ["waits", "Waiting", W.length], ["history", "Recent", null]].map(([k, name, n]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${tab === k}">${name}${n == null ? "" : `<span class="n">${n}</span>`}</button>`).join("");
+    LIM = st.limits || [];
+    const lim = limitsList(LIM), box = $("#limits");
+    if (box.dataset.sig !== lim) { const y = box.scrollTop; box.innerHTML = lim; box.dataset.sig = lim; box.scrollTop = y; }
     const top = $("#locks").scrollTop;
     $("#locks").innerHTML = tab === "claims" ? claimsList(L, W) + looseList(g.loose) : tab === "waits" ? waitsList(W) : historyList(st);
     $("#locks").scrollTop = top;
@@ -235,10 +282,17 @@
   $("#range").addEventListener("click", (e) => { const b = e.target.closest("[data-r]"); if (!b) return; range = b.dataset.r; $$("#range button").forEach((x) => x.setAttribute("aria-pressed", x === b)); document.dispatchEvent(new CustomEvent("aa-changed")); });
   $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (!b) return; tab = b.dataset.t; $("#locks").scrollTop = 0; document.dispatchEvent(new CustomEvent("aa-changed")); });
   $("#map").addEventListener("click", (e) => { const b = e.target.closest("[data-who]"); if (b) pick(who === b.dataset.who ? "" : b.dataset.who); });
+  $("#limits").addEventListener("click", (e) => {
+    const p = e.target.closest("[data-pick]"), b = e.target.closest("[data-limit]");
+    if (p) pick(who === p.dataset.pick ? "" : p.dataset.pick);
+    if (b) limitDialog(LIM.find((l) => limKey(l) === b.dataset.limit));
+  });
+  $("#add-limit").addEventListener("click", () => limitDialog(null));
   $("#unpick").addEventListener("click", () => pick(""));
   $("#how").addEventListener("click", () => UI.modal(`<div class="modal-head"><h2>How claims work</h2></div><div class="modal-body how">
     <p>Every session claims what it uses, so the others can see it is taken: GPUs as <code>gpu-1024:4-6</code>, a whole node as <code>node-3</code>, ports, staging boxes, and outside services with limits such as <code>youtube</code>. Claims on one box clash when their GPU numbers overlap. A shared claim lets others use it too.</p>
     <p>A session that finds something taken can wait in line. The holder is asked, and it passes to the first in line when it is released or its time runs out.</p>
+    <p>A link or a service with a cap on speed or requests is claimed as shared, and each agent says how much of it is its own (<code>rate</code>). The cap counts for all of them together. Agents are told what is left; nothing slows them down if they take more.</p>
     <p>A claim ends when it is released, when its time runs out, or when its session exits. A session that runs a GPU job or a YouTube download without a claim is reminded.</p>
     <p>Free here means no session claims it and, on the boxes the supervisor can look at with nvidia-smi, that nothing is running on it. Something busy without a claim is usually a production service. A box shows once a session has claimed GPUs on it by number in the last 7 days, with ${GPUS} GPUs unless a claim names a higher one.</p></div>
     <div class="modal-foot"><button class="btn primary" data-close>Got it</button></div>`));

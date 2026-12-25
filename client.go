@@ -75,6 +75,19 @@ func callOp(cfg Config, op string, args map[string]string) (string, error) {
 	return callOpT(cfg, op, args, 30*time.Second)
 }
 
+// callAs is callOp for a command a session may run itself: it is then the session's doing, not the user's.
+func callAs(cfg Config, op string, args map[string]string) (string, error) {
+	var resp opResp
+	pid, agent := agentAncestor(os.Getppid())
+	if err := post(cfg, "/op", opReq{Op: op, PID: pid, Agent: agent, Args: args}, 30*time.Second, &resp); err != nil {
+		return "", fmt.Errorf("daemon not reachable at %s (%v). Is it running? `agent-agent status`", cfg.Addr, err)
+	}
+	if !resp.OK {
+		return "", errors.New(resp.Text)
+	}
+	return resp.Text, nil
+}
+
 func callOpT(cfg Config, op string, args map[string]string, timeout time.Duration) (string, error) {
 	var resp opResp
 	if err := post(cfg, "/op", opReq{Op: op, Args: args}, timeout, &resp); err != nil {
@@ -183,8 +196,13 @@ func runCLI(cfg Config, cmd string, args []string) error {
 				a["holder"] = args[2]
 			}
 			out, err = callOp(cfg, "release", a)
+		case len(args) >= 3 && args[0] == "limit":
+			out, err = callAs(cfg, "limit_set", map[string]string{"resource": args[1], "limit": args[2], "note": strings.Join(args[3:], " ")})
+		case len(args) == 2 && args[0] == "unlimit":
+			out, err = callAs(cfg, "limit_remove", map[string]string{"resource": args[1]})
 		default:
-			return errors.New("usage: agent-agent resources | resources release <resource> [session]")
+			return errors.New("usage: agent-agent resources | resources release <resource> [session]\n" +
+				"       agent-agent resources limit <resource> \"<number> <unit>\" [note] | resources unlimit <resource>")
 		}
 	case "tasks":
 		switch {
@@ -336,10 +354,14 @@ var mcpTools = []tool{
 	{"board_delete", "Remove a fact from the shared board when it is no longer true.",
 		schemaOf([]string{"key"}, map[string]string{"key": "the key to remove"})},
 	{"claim", "Claim every shared resource before you use it, so the other sessions can see who uses what: GPUs (gpu-<box>:<ids>, e.g. gpu-1024:4-6; claims on the same box clash when their ids overlap), a whole node, a port, a staging box, a dataset being rewritten, or a rate-limited outside service such as YouTube downloads (youtube). Fails and names the holder when it is taken; with queue=true you wait in line instead: the holder is asked, and it becomes yours by itself when they let go. Call again to extend your own claim.",
-		schemaOf([]string{"resource"}, map[string]string{"resource": "stable name others would use too: gpu-1024:4-6, node-3, node-3:0-5, port-8091, youtube", "minutes": "how long you need it (default 60)", "note": "what you are doing with it", "shared": "\"true\" if others may use it at the same time (they still see that you do)", "queue": "\"true\" to wait in line when it is taken"})},
+		schemaOf([]string{"resource"}, map[string]string{"resource": "stable name others would use too: gpu-1024:4-6, node-3, node-3:0-5, port-8091, youtube", "minutes": "how long you need it (default 60)", "note": "what you are doing with it", "rate": "how much of a limited link or service you use: a number and a unit, e.g. 4 MB/s up, 3 requests/s, 2 at a time (commas between several). Counted against its limit; claim again when it changes", "shared": "\"true\" if others may use it at the same time (they still see that you do)", "queue": "\"true\" to wait in line when it is taken"})},
 	{"release", "Release a resource you claimed as soon as you are done with it (it passes to whoever waits for it), or stop waiting for one.",
 		schemaOf([]string{"resource"}, map[string]string{"resource": "the resource name"})},
-	{"resources", "List the shared resources in use right now (who, what for, until when) who is waiting for which, and GPUs that are busy without a claim (production services). Check it before you pick a GPU or a node.",
+	{"limit_set", "Record a cap that all sessions share together, when the user gives one or you measured it: a link's speed, a service's requests per second, downloads at a time. It shows on the Resources page with who uses how much, and everyone who claims the resource is told what is left. Setting it again replaces it; a cap the user set, only the user changes. Your own share is not a cap: that is rate on your claim.",
+		schemaOf([]string{"resource", "limit"}, map[string]string{"resource": "the name sessions claim it under, e.g. node-3-internet, stt-endpoint, youtube", "limit": "a number and a unit, e.g. 25 MB/s, 10 MB/s up, 20 requests/s, 2 at a time (commas between several)", "note": "who said so or how it was measured, and what to watch for"})},
+	{"limit_remove", "Remove the cap on a resource when it no longer holds.",
+		schemaOf([]string{"resource"}, map[string]string{"resource": "the resource name"})},
+	{"resources", "List the shared resources in use right now (who, what for, until when), who is waiting for which, the caps on speed and requests with who uses how much of them, and GPUs that are busy without a claim (production services). Check it before you pick a GPU or a node, or start a big transfer.",
 		schemaOf(nil, nil)},
 	{"task_add", "Add a card to the task board (a kanban every session and the user can see: to do, in progress, blocked, done). Use one card per piece of work, so everyone can see what is finished and what is still going on. Give it to another session with assign to hand work over: it is told.",
 		schemaOf([]string{"title"}, map[string]string{"title": "the piece of work, short", "note": "optional detail: what done looks like, where things are", "status": "todo (default), doing, blocked or done", "assign": "optional: me, a session's name, or nobody. A card you add as doing or blocked is yours unless you say otherwise"})},

@@ -28,6 +28,7 @@ type Lock struct {
 	SessionID string    `json:"session_id"`
 	Holder    string    `json:"holder"`
 	Note      string    `json:"note"`
+	Rate      string    `json:"rate"` // how much of it the session says it uses: "4 MB/s up"
 	Shared    bool      `json:"shared"`
 	ClaimedAt time.Time `json:"claimed_at"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -40,6 +41,7 @@ type LockRequest struct {
 	Who       string    `json:"who"`
 	Minutes   int       `json:"minutes"`
 	Note      string    `json:"note"`
+	Rate      string    `json:"rate"` // how much of it the session says it uses: "4 MB/s up"
 	Shared    bool      `json:"shared"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -107,7 +109,7 @@ func (st *Store) Locks(ctx context.Context) ([]Lock, error) {
 }
 
 func (st *Store) locks(ctx context.Context) ([]Lock, error) {
-	rows, err := st.db.Query(ctx, `SELECT l.resource, l.session_id, coalesce(s.name, l.holder), l.note, l.shared, l.claimed_at, l.expires_at
+	rows, err := st.db.Query(ctx, `SELECT l.resource, l.session_id, coalesce(s.name, l.holder), l.note, l.rate, l.shared, l.claimed_at, l.expires_at
 		FROM locks l LEFT JOIN sessions s ON s.id=l.session_id ORDER BY l.resource, l.claimed_at`)
 	if err != nil {
 		return nil, err
@@ -116,7 +118,7 @@ func (st *Store) locks(ctx context.Context) ([]Lock, error) {
 	out := []Lock{}
 	for rows.Next() {
 		var l Lock
-		if err := rows.Scan(&l.Resource, &l.SessionID, &l.Holder, &l.Note, &l.Shared, &l.ClaimedAt, &l.ExpiresAt); err != nil {
+		if err := rows.Scan(&l.Resource, &l.SessionID, &l.Holder, &l.Note, &l.Rate, &l.Shared, &l.ClaimedAt, &l.ExpiresAt); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -125,7 +127,7 @@ func (st *Store) locks(ctx context.Context) ([]Lock, error) {
 }
 
 func (st *Store) LockRequests(ctx context.Context) ([]LockRequest, error) {
-	rows, err := st.db.Query(ctx, `SELECT r.id, r.resource, r.session_id, s.name, r.minutes, r.note, r.shared, r.created_at
+	rows, err := st.db.Query(ctx, `SELECT r.id, r.resource, r.session_id, s.name, r.minutes, r.note, r.rate, r.shared, r.created_at
 		FROM lock_requests r JOIN sessions s ON s.id=r.session_id ORDER BY r.id`)
 	if err != nil {
 		return nil, err
@@ -134,7 +136,7 @@ func (st *Store) LockRequests(ctx context.Context) ([]LockRequest, error) {
 	out := []LockRequest{}
 	for rows.Next() {
 		var q LockRequest
-		if err := rows.Scan(&q.ID, &q.Resource, &q.SessionID, &q.Who, &q.Minutes, &q.Note, &q.Shared, &q.CreatedAt); err != nil {
+		if err := rows.Scan(&q.ID, &q.Resource, &q.SessionID, &q.Who, &q.Minutes, &q.Note, &q.Rate, &q.Shared, &q.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, q)
@@ -186,7 +188,7 @@ func (st *Store) grantWaiting(ctx context.Context) {
 		if err != nil || sess == nil {
 			continue
 		}
-		l, held, err := st.claim(ctx, sess, q.Resource, q.Note, time.Duration(q.Minutes)*time.Minute, q.Shared)
+		l, held, err := st.claim(ctx, sess, q.Resource, q.Note, q.Rate, time.Duration(q.Minutes)*time.Minute, q.Shared)
 		if err != nil || len(held) > 0 {
 			continue
 		}
@@ -200,7 +202,7 @@ func (st *Store) grantWaiting(ctx context.Context) {
 
 // claim takes a resource for a session, or extends the session's own claim on it. held lists
 // the other sessions' claims in the way; nothing is taken then.
-func (st *Store) claim(ctx context.Context, sess *Session, resource, note string, d time.Duration, shared bool) (*Lock, []Lock, error) {
+func (st *Store) claim(ctx context.Context, sess *Session, resource, note, rate string, d time.Duration, shared bool) (*Lock, []Lock, error) {
 	if d <= 0 {
 		d = defaultClaim
 	}
@@ -217,7 +219,7 @@ func (st *Store) claim(ctx context.Context, sess *Session, resource, note string
 	}
 	resource = canonRes(resource)
 	box, _, _ := resParts(resource)
-	rows, err := tx.Query(ctx, `SELECT l.resource, l.session_id, coalesce(s.name, l.holder), l.note, l.shared, l.claimed_at, l.expires_at
+	rows, err := tx.Query(ctx, `SELECT l.resource, l.session_id, coalesce(s.name, l.holder), l.note, l.rate, l.shared, l.claimed_at, l.expires_at
 		FROM locks l LEFT JOIN sessions s ON s.id=l.session_id
 		WHERE l.session_id <> $1 AND l.expires_at > now() AND (lower(l.resource)=$2 OR lower(l.resource) LIKE $2 || ':%')`, sess.ID, box)
 	if err != nil {
@@ -226,7 +228,7 @@ func (st *Store) claim(ctx context.Context, sess *Session, resource, note string
 	var held []Lock
 	for rows.Next() {
 		var l Lock
-		if rows.Scan(&l.Resource, &l.SessionID, &l.Holder, &l.Note, &l.Shared, &l.ClaimedAt, &l.ExpiresAt) == nil &&
+		if rows.Scan(&l.Resource, &l.SessionID, &l.Holder, &l.Note, &l.Rate, &l.Shared, &l.ClaimedAt, &l.ExpiresAt) == nil &&
 			clash(l.Resource, resource) && !(shared && l.Shared) {
 			held = append(held, l)
 		}
@@ -236,13 +238,14 @@ func (st *Store) claim(ctx context.Context, sess *Session, resource, note string
 		return nil, held, nil
 	}
 	var l Lock
-	if err := tx.QueryRow(ctx, `INSERT INTO locks (resource, session_id, holder, note, shared, expires_at)
-		VALUES ($1,$2,$3,$4,$5, now() + $6::interval)
+	if err := tx.QueryRow(ctx, `INSERT INTO locks (resource, session_id, holder, note, rate, shared, expires_at)
+		VALUES ($1,$2,$3,$4,$5,$6, now() + $7::interval)
 		ON CONFLICT (resource, session_id) DO UPDATE SET expires_at=excluded.expires_at, holder=excluded.holder, shared=excluded.shared,
-			note=CASE WHEN excluded.note='' THEN locks.note ELSE excluded.note END
-		RETURNING resource, session_id, holder, note, shared, claimed_at, expires_at`,
-		resource, sess.ID, sess.Name, note, shared, fmt.Sprintf("%d seconds", int(d.Seconds()))).
-		Scan(&l.Resource, &l.SessionID, &l.Holder, &l.Note, &l.Shared, &l.ClaimedAt, &l.ExpiresAt); err != nil {
+			note=CASE WHEN excluded.note='' THEN locks.note ELSE excluded.note END,
+			rate=CASE WHEN excluded.rate='' THEN locks.rate ELSE excluded.rate END
+		RETURNING resource, session_id, holder, note, rate, shared, claimed_at, expires_at`,
+		resource, sess.ID, sess.Name, note, rate, shared, fmt.Sprintf("%d seconds", int(d.Seconds()))).
+		Scan(&l.Resource, &l.SessionID, &l.Holder, &l.Note, &l.Rate, &l.Shared, &l.ClaimedAt, &l.ExpiresAt); err != nil {
 		return nil, nil, err
 	}
 	_, _ = tx.Exec(ctx, `DELETE FROM lock_requests WHERE session_id=$1 AND lower(resource)=lower($2)`, sess.ID, resource)
@@ -287,6 +290,11 @@ func (s *Server) lockOp(ctx context.Context, op string, me *Session, a map[strin
 		res = canonRes(res)
 		shared, queue := a["shared"] == "true", a["queue"] == "true"
 		note := strings.TrimSpace(a["note"])
+		rates, err := parseRates(a["rate"])
+		if err != nil {
+			return "", err
+		}
+		rate := ratesText(rates)
 		st.expireLocks(ctx)
 		had := false // extending its own claim: what runs there is its own
 		if mine, err := st.locks(ctx); err == nil {
@@ -294,7 +302,7 @@ func (s *Server) lockOp(ctx context.Context, op string, me *Session, a map[strin
 				had = had || (x.SessionID == me.ID && strings.EqualFold(x.Resource, res))
 			}
 		}
-		l, held, err := st.claim(ctx, me, res, note, d, shared)
+		l, held, err := st.claim(ctx, me, res, note, rate, d, shared)
 		if err != nil {
 			return "", err
 		}
@@ -306,8 +314,8 @@ func (s *Server) lockOp(ctx context.Context, op string, me *Session, a map[strin
 			var n int
 			_ = st.db.QueryRow(ctx, `SELECT count(*) FROM lock_requests WHERE session_id=$1 AND lower(resource)=lower($2)`, me.ID, res).Scan(&n)
 			if n == 0 {
-				if err := st.Exec(ctx, `INSERT INTO lock_requests (resource, session_id, minutes, note, shared) VALUES ($1,$2,$3,$4,$5)`,
-					res, me.ID, int(d.Minutes()), note, shared); err != nil {
+				if err := st.Exec(ctx, `INSERT INTO lock_requests (resource, session_id, minutes, note, rate, shared) VALUES ($1,$2,$3,$4,$5,$6)`,
+					res, me.ID, int(d.Minutes()), note, rate, shared); err != nil {
 					return "", err
 				}
 				st.Event(ctx, me.ID, "claim_wait", fmt.Sprintf("%s (held by %s)", res, holders(held)))
@@ -351,7 +359,7 @@ func (s *Server) lockOp(ctx context.Context, op string, me *Session, a map[strin
 					". It may be a production service. Unless it is yours, leave it alone, and claim other GPUs if you need them empty."
 			}
 		}
-		return out, nil
+		return out + s.limitsOn(ctx, me, res), nil
 
 	case "release":
 		res := canonRes(a["resource"])
@@ -412,12 +420,19 @@ func (s *Server) lockOp(ctx context.Context, op string, me *Session, a map[strin
 		}
 		reqs, _ := st.LockRequests(ctx)
 		busy := gpuUseText(s.gpuStates(8*time.Second, ""), locks, "")
-		if len(locks) == 0 && len(reqs) == 0 && busy == "" {
+		limits, _ := st.limits(ctx)
+		if len(locks) == 0 && len(reqs) == 0 && len(limits) == 0 && busy == "" {
 			return "Nothing is claimed.", nil
 		}
 		out := locksText(locks)
 		if len(locks) == 0 {
 			out = "Nothing is claimed.\n"
+		}
+		if all := shareOut(limits, locks); len(all) > 0 {
+			out += "\nSpeed and rate limits:\n"
+			for _, l := range all {
+				out += l.line() + "\n"
+			}
 		}
 		if len(reqs) > 0 {
 			out += "\nWaiting in line:\n"
@@ -468,6 +483,9 @@ func locksText(locks []Lock) string {
 			how = "in shared use by"
 		}
 		fmt.Fprintf(&b, "%s: %s %s until %s", l.Resource, how, l.Holder, l.ExpiresAt.Local().Format("01-02 15:04"))
+		if l.Rate != "" {
+			b.WriteString(", using " + l.Rate)
+		}
 		if l.Note != "" {
 			b.WriteString(" (" + l.Note + ")")
 		}

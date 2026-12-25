@@ -45,6 +45,8 @@ Everyday:
   agent-agent board                    shared facts and claimed resources
   agent-agent resources                who uses which GPU, node or service, and who waits
   agent-agent resources release <resource> [session]
+  agent-agent resources limit <resource> "<number> <unit>" [note] | unlimit <resource>
+                                       a cap all sessions share, e.g. "25 MB/s" or "20 requests/s"
   agent-agent board set <key> <value> | rm <key> | release <resource>
   agent-agent tasks                    the task board: to do, in progress, blocked, done
   agent-agent tasks add <title> | mv <id> <column> | done <id> | give <id> <session> | rm <id>

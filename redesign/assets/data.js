@@ -189,6 +189,20 @@
     { resource: "lab-2:0-5", session_id: sid("admin-redesign"), holder: "admin-redesign", note: "product pictures, ~3 h", claimed_at: ago(70), expires_at: inMin(110) },
   ];
   locks.forEach((l) => { if (l.shared === undefined) l.shared = false; });
+  const sh = (who, amount, resource, what = "", from_note = false) => ({ session_id: sid(who), who, amount, what, resource, from_note });
+  const limits = [
+    { resource: "lab-internet", set: true, amount: 25, unit: "MB/s", what: "", note: "Shared with the shop itself. Keep big copies slow during the day.", by: "you", updated_at: ago(300), used: 16,
+      shares: [sh("search-index", 11, "lab-internet", "down"), sh("admin-redesign", 4, "lab-internet", "up"), sh("checkout-tests", 1, "lab-internet", "down")], silent: [] },
+    { resource: "supplier-api", set: true, amount: 20, unit: "requests/s", what: "", note: "The supplier blocks us above this.", by: "you", updated_at: ago(900), used: 15,
+      shares: [sh("search-index", 12, "supplier-api"), sh("storefront-scenarios", 3, "supplier-api", "", true)], silent: [sh("checkout-speed", 0, "supplier-api")] },
+    { resource: "picture-model", set: true, amount: 8, unit: "at a time", what: "", note: "Slower than 2 s per picture above 8.", by: "admin-redesign", updated_at: ago(70), used: 10,
+      shares: [sh("admin-redesign", 6, "picture-model"), sh("search-index", 4, "picture-model")], silent: [] },
+  ];
+  locks.push(
+    { resource: "lab-internet", session_id: sid("search-index"), holder: "search-index", note: "product pictures from the supplier", rate: "11 MB/s down", shared: true, claimed_at: ago(35), expires_at: inMin(200) },
+    { resource: "lab-internet", session_id: sid("admin-redesign"), holder: "admin-redesign", note: "finished pictures to storage", rate: "4 MB/s up", shared: true, claimed_at: ago(30), expires_at: inMin(110) },
+    { resource: "picture-model", session_id: sid("admin-redesign"), holder: "admin-redesign", note: "product pictures", rate: "6 at a time", shared: true, claimed_at: ago(68), expires_at: inMin(110) },
+  );
   const waiting = [{ id: 7, resource: "gpu-lab1:2", session_id: sid("checkout-tests"), who: "checkout-tests", minutes: 30, note: "ranking check on the new cache", shared: false, created_at: ago(2) }];
   const tk = (id, title, status, owner, folder, by, min, note = "", done = null) => ({ id, title, note, status, session_id: owner ? sid(owner) : null, owner: owner || "", owner_up: !!owner && owner !== "log-viewer",
     folder: folder, by, by_session: by === "you" ? null : sid(by), created_at: ago(min + 60), updated_at: ago(min), done_at: done == null ? null : ago(done) });
@@ -262,7 +276,7 @@
     daemon: { version: "0.2.0", machine: "alex-mbp", addr: "127.0.0.1:7717", postgres: true, dsn: "postgres:///agent_agent?host=/tmp&port=5434", started: ago(175), boot: ago(176), hooks: true, mcp: true, extension: true },
     user: { name: "alex", host: "alex-mbp" },
     pending: [{ pid: 4242, cwd: "/Users/alex/code/newsletter", started: ago(6), host: "vscode", agent: "codex" }],
-    settings, sessions, goals, messages, events, machines, board, tasks, locks, waiting, digests, telegram,
+    settings, sessions, goals, messages, events, machines, board, tasks, locks, limits, waiting, digests, telegram,
     stats: { nudges_24h: 38, wakes_24h: 5, messages_24h: 6, goals_done_7d: 9, restored_last_boot: 3 },
   };
 

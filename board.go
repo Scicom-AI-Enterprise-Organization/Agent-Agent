@@ -45,6 +45,8 @@ func (s *Server) boardOp(ctx context.Context, op string, me *Session, a map[stri
 	switch op {
 	case "claim", "release", "resources", "cancel_wait":
 		return s.lockOp(ctx, op, me, a)
+	case "limit_set", "limit_remove":
+		return s.limitOp(ctx, op, me, a)
 	case "board_set":
 		key, val := strings.TrimSpace(a["key"]), strings.TrimSpace(a["value"])
 		if key == "" || val == "" {
@@ -59,7 +61,11 @@ func (s *Server) boardOp(ctx context.Context, op string, me *Session, a map[stri
 			return "", err
 		}
 		st.Event(ctx, sid, "board", key+" = "+head(val, 160))
-		return "Posted " + key + " to the board. Every session can read it with board_get.", nil
+		out := "Posted " + key + " to the board. Every session can read it with board_get."
+		if me != nil && len(ratesIn(val)) > 0 {
+			out += " If this is a limit on speed or requests that all sessions share, set it with limit_set too: the Resources page then shows it with who uses how much, and everyone who claims that resource is told."
+		}
+		return out, nil
 
 	case "board_get":
 		facts, err := st.Facts(ctx)
