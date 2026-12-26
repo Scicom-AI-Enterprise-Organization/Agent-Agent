@@ -224,6 +224,25 @@ func isCodexRollout(path string) bool {
 	return strings.HasPrefix(filepath.Base(path), "rollout-") || strings.Contains(path, "/.codex/sessions/")
 }
 
+// codexSource: what started a thread, from the first line of its rollout: "cli" or "vscode" for a
+// terminal, "exec" for a one-off run; "" when it does not say.
+func codexSource(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	line, _ := bufio.NewReaderSize(io.LimitReader(f, 8<<20), 1<<16).ReadBytes('\n')
+	var l struct {
+		Payload struct {
+			Source any `json:"source"`
+		} `json:"payload"`
+	}
+	_ = json.Unmarshal(line, &l)
+	src, _ := l.Payload.Source.(string) // a subagent's is an object
+	return src
+}
+
 type rolloutLine struct {
 	Timestamp time.Time `json:"timestamp"`
 	Type      string    `json:"type"`

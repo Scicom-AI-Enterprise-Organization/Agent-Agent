@@ -276,7 +276,7 @@ claude-ping <command>                 # work on a remote box; same as agent-agen
 
 ## Codex
 
-When the [Codex CLI](https://github.com/openai/codex) is installed, `install` also writes our hooks to `~/.codex/hooks.json` (Codex reads Claude Code style hooks) and registers the MCP tools with `codex mcp add`. Codex sessions then get goals, messages, the board and wake-ups like Claude Code sessions, and show as **Codex** on the dashboard.
+When the [Codex CLI](https://github.com/openai/codex) is installed, `install` also writes our hooks to `~/.codex/hooks.json` (Codex reads Claude Code style hooks) and registers the MCP tools with `codex mcp add`. Codex sessions then get goals, messages, the board and wake-ups like Claude Code sessions, and show as **Codex** on the dashboard. All Codex sessions share one background server; a tool call is matched to its session by the thread ID Codex sends with it (by folder with an older Codex that sends none). A `codex exec` run is listed while it runs and closed as soon as it ends.
 
 - Codex asks once, when a Codex session next starts, whether to trust the new hooks. Sessions already open must be restarted to report in.
 - Interactive Codex runs every thread in one shared background server, which also runs the hooks and MCP servers. So a Codex session's terminal is found by its folder, and its tools know who is calling by folder too: two Codex sessions in one folder can be confused.

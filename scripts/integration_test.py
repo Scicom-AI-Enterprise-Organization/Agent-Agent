@@ -949,6 +949,28 @@ try:
                               capture_output=True, text=True, env=dict(base, AA_ADDR="127.0.0.1:7796"), timeout=30).stdout
         name2 = sql("select name from sessions where id='%s'" % C2)
         ok(name2 and name2 in mout and '"isError":false' in mout, "its MCP tools know which session is calling, by folder", (mout, name2))
+        # a one-off `codex exec` in the same folder, newer than the terminal's session
+        CE = "01a28896-0000-7000-8000-0000000000ee"
+        te = os.path.join(WORK, "rollout-exec.jsonl")
+        with open(te, "w") as f:
+            f.write(json.dumps({"type": "session_meta", "payload": {"id": CE, "cwd": cx2, "source": "exec"}}) + "\n")
+        ch(CE, cx2, te, "SessionStart", source="startup")
+        def asks(meta):
+            r = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"_meta": meta, "name": "whoami", "arguments": {}}})
+            return subprocess.run([os.path.join(srv, "codex"), "-c", "cd %s && printf '%%s\\n' '%s' | %s mcp; true" % (cx2, r, BIN), "app-server"],
+                                  capture_output=True, text=True, env=dict(base, AA_ADDR="127.0.0.1:7796"), timeout=30).stdout
+        namee = sql("select name from sessions where id='%s'" % CE)
+        a, b = asks({"threadId": C2, "sessionId": C2}), asks({"threadId": CE})
+        ok("`%s`" % name2 in a.split("Same folder")[0] and "`%s`" % namee in b.split("Same folder")[0], "two Codex sessions in one folder are told apart by the thread that calls", (a, b))
+        a = asks({"threadId": "01a28896-0000-7000-8000-0000000000ff"})
+        ok('"isError":true' in a and "know this session yet" in a, "a thread nobody knows is not taken for another one in the folder", a)
+        a = asks({"threadId": "01a28896-0000-7000-8000-0000000000fe", "sessionId": C2})
+        ok("`%s`" % name2 in a.split("Same folder")[0], "a subagent's thread counts as its session", a)
+        ch(CE, cx2, te, "SessionEnd", reason="other")
+        ok(sql("select status from sessions where id='%s'" % CE) == "ended", "a one-off codex exec is over as soon as it ends", sql("select status from sessions where id='%s'" % CE))
+        r = op(7796, "send", {"to": "#" + sql("select num from sessions where id='%s'" % CE), "message": "are you there"})
+        ok(r["ok"] and "has closed" in r["text"] and name2 in r["text"], "writing to it says that it has closed, and who runs there now", r)
+        sql("delete from messages where body='are you there'")
 
         # `codex resume` in the same terminal: the old terminal closes (SessionEnd), a new codex
         # starts in the folder, and the new one says nothing until its first prompt

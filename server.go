@@ -323,6 +323,10 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		// reboot) is left for the watchdog: it restores it after a reboot, or marks it
 		// exited once the process has been gone for a while.
 		switch {
+		case sess.Agent == "codex" && codexSource(sess.Transcript) == "exec":
+			// a one-off `codex exec`: over when it ends, and nobody to write to
+			_ = st.Exec(ctx, `UPDATE sessions SET pid=0 WHERE id=$1`, sess.ID)
+			_ = st.SetStatus(ctx, sess.ID, "ended")
 		case sess.Agent == "codex":
 			// Codex always says "other": quit, a new thread in the same terminal, or a crash. Let
 			// go of the terminal (a new thread there claims it), and let the watchdog decide.

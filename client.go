@@ -445,6 +445,10 @@ func runMCP(cfg Config) error {
 			var p struct {
 				Name      string         `json:"name"`
 				Arguments map[string]any `json:"arguments"`
+				Meta      struct {       // Codex says which of its threads is calling; a subagent's session is its parent's
+					Session string `json:"sessionId"`
+					Thread  string `json:"threadId"`
+				} `json:"_meta"`
 			}
 			_ = json.Unmarshal(m.Params, &p)
 			args := map[string]string{}
@@ -459,9 +463,17 @@ func runMCP(cfg Config) error {
 			}
 			var resp opResp
 			err := error(nil)
+			var threads []string
+			if agent == "codex" {
+				for _, id := range []string{p.Meta.Session, p.Meta.Thread} {
+					if id != "" {
+						threads = append(threads, id)
+					}
+				}
+			}
 			if !isMCPTool(p.Name) {
 				resp = opResp{OK: false, Text: "agent-agent has no tool " + p.Name}
-			} else if err = post(cfg, "/op", opReq{Op: p.Name, PID: pid, Agent: agent, Cwd: cwd, Args: args}, 30*time.Second, &resp); err != nil {
+			} else if err = post(cfg, "/op", opReq{Op: p.Name, PID: pid, Agent: agent, Cwd: cwd, Threads: threads, Args: args}, 30*time.Second, &resp); err != nil {
 				resp = opResp{OK: false, Text: "agent-agent daemon unreachable: " + err.Error()}
 			}
 			reply(m.ID, map[string]any{

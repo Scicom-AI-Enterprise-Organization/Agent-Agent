@@ -18,6 +18,7 @@ type opReq struct {
 	PID     int               `json:"pid"`     // claude (or codex) pid of the calling session (MCP)
 	Agent   string            `json:"agent"`   // "codex" for a Codex session
 	Cwd     string            `json:"cwd"`     // Codex: the session's folder, when pid is unknown
+	Threads []string          `json:"threads"` // Codex: the thread that calls, by id
 	Session string            `json:"session"` // explicit session id (optional)
 	Args    map[string]string `json:"args"`
 }
@@ -42,9 +43,30 @@ func (s *Server) handleOp(w http.ResponseWriter, r *http.Request) {
 }
 
 // fromSession: the op comes from a session's MCP tools (not the dashboard or the CLI). A Codex
-// session on the shared Codex server has no pid of its own: it is known by its folder.
+// session on the shared Codex server has no pid of its own: it is known by its thread, or by its
+// folder when an older Codex does not say which thread it is.
 func (r opReq) fromSession() bool {
-	return r.PID > 0 || r.Session != "" || (r.Agent == "codex" && r.Cwd != "")
+	return r.PID > 0 || r.Session != "" || (r.Agent == "codex" && (r.Cwd != "" || len(r.Threads) > 0))
+}
+
+// closedNote warns that a message went to a session whose program has closed, and names the ones
+// running in its folder: the sender most likely means one of those.
+func (s *Server) closedNote(ctx context.Context, t *Session, from string) string {
+	if t.GoneSince == nil && t.Status != "dead" && t.Status != "ended" {
+		return ""
+	}
+	out := fmt.Sprintf("\nBut #%d %s has closed: it reads this only if it is opened again.", t.Num, t.Name)
+	live, _ := s.st.Sessions(ctx, false)
+	var near []string
+	for _, o := range live {
+		if o.ID != t.ID && o.ID != from && o.GoneSince == nil && o.Machine == t.Machine && o.Agent == t.Agent && sameDir(o.Cwd, t.Cwd) {
+			near = append(near, fmt.Sprintf("#%d %s", o.Num, o.Name))
+		}
+	}
+	if len(near) > 0 {
+		out += " Running in its folder now: " + strings.Join(near, ", ") + ". Send it there if that is who you mean."
+	}
+	return out
 }
 
 // caller finds the session making an MCP call.
@@ -52,6 +74,11 @@ func (s *Server) caller(ctx context.Context, req opReq) (*Session, error) {
 	if req.Session != "" {
 		if ss, err := s.st.Resolve(ctx, req.Session); err == nil {
 			return ss[0], nil
+		}
+	}
+	for _, id := range req.Threads {
+		if sess, err := s.st.Session(ctx, id); err == nil && sess != nil {
+			return sess, nil
 		}
 	}
 	if req.PID > 0 {
@@ -63,11 +90,12 @@ func (s *Server) caller(ctx context.Context, req opReq) (*Session, error) {
 			return sess, nil
 		}
 	}
-	if req.Agent == "codex" && req.Cwd != "" {
-		// the shared Codex server runs every session's MCP server: tell them apart by folder
+	if req.Agent == "codex" && req.Cwd != "" && len(req.Threads) == 0 {
+		// the shared Codex server runs every session's MCP server: without a thread, tell them
+		// apart by folder. Never when it named one we do not know: that would be somebody else.
 		if list, err := s.st.SessionsMine(ctx); err == nil {
 			for _, o := range list { // newest first
-				if o.Agent == "codex" && sameDir(o.Cwd, req.Cwd) {
+				if o.Agent == "codex" && o.GoneSince == nil && sameDir(o.Cwd, req.Cwd) {
 					return o, nil
 				}
 			}
@@ -149,8 +177,12 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return fmt.Sprintf("Queued for %s, for information: each reads it the next time it is at work, and no idle session is woken. Send to a name when you need somebody to act or answer.",
 				strings.Join(names, ", ")), nil
 		}
-		return fmt.Sprintf("Queued for %s. Busy sessions get it after their next tool call; idle ones are woken up.",
-			strings.Join(names, ", ")), nil
+		out := fmt.Sprintf("Queued for %s. Busy sessions get it after their next tool call; idle ones are woken up.",
+			strings.Join(names, ", "))
+		for _, t := range to {
+			out += s.closedNote(ctx, t, from)
+		}
+		return out, nil
 
 	case "inbox":
 		me, err := s.caller(ctx, req)
