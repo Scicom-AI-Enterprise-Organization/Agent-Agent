@@ -162,10 +162,10 @@
   };
 
   const pendRow = (p) => `
-      <tr class="pend" title="Codex writes nothing until its first prompt">
-        <td><div class="who"><span class="glyph idle">${icon("code")}</span><div class="grow"><span class="t">New Codex terminal</span><span class="s mono truncate" title="${esc(p.cwd)}">${esc(home(p.cwd))}</span></div></div></td>
+      <tr class="pend" title="${esc(Fleet.pendTip(p))}">
+        <td><div class="who"><span class="glyph idle">${icon("code")}</span><div class="grow"><span class="t">Codex terminal</span><span class="s mono truncate" title="${esc(p.cwd)}">${esc(home(p.cwd))}</span></div></div></td>
         <td><span class="pill no-dot">Not started</span><span class="when">${agentChip(p)}</span></td>
-        <td colspan="2"><span class="muted">Type its first prompt: it joins agent-agent then, with its name, goals and messages.</span></td>
+        <td colspan="2"><span class="muted">Type in it: it joins agent-agent then, with its name, goals and messages.</span></td>
         <td><span title="${esc(p.started)}">${rel(p.started)}</span><span class="s">opened</span></td>
         <td></td>
       </tr>`;

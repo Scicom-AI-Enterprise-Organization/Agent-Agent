@@ -1004,6 +1004,30 @@ try:
         ch(C5, cx5, rollout(C5, "first prompt", "ok"), "SessionStart", source="startup")
         ok(sql("select pid from sessions where id='%s'" % C5) == str(ppid5) and not pend5(), "…and becomes a session at its first prompt", (sql("select pid from sessions where id='%s'" % C5), pend5()))
 
+        # `codex resume <id>` of a session that was already given up: the id in its command says which it is
+        ch(C5, cx5, "", "SessionEnd", reason="other")
+        sql("update sessions set status='dead', last_seen=now() where id='%s'" % C5)
+        tm("kill-session", "-t", "cx5")
+        time.sleep(1.2)
+        tm("new-session", "-d", "-s", "cx5", "-c", cx5, "-x", "250", "-y", "50", "exec %s -c 'sleep 900; true' resume %s" % (os.path.join(srv, "codex"), C5))
+        rpid = int(tm("list-panes", "-t", "cx5", "-F", "#{pane_pid}").strip())
+        end = time.time() + 10
+        while time.time() < end and sql("select pid from sessions where id='%s'" % C5) != str(rpid):
+            time.sleep(0.5)
+        ok(sql("select pid || '|' || status || '|' || (gone_since is null) from sessions where id='%s'" % C5) == "%d|idle|true" % rpid and not [p for p in get(7796, "/api/state")["pending"] if p["pid"] == rpid], "a session that was given up is live again as soon as a terminal is opened on it by its id", (sql("select pid, status, gone_since, last_event from sessions where id='%s'" % C5), rpid, get(7796, "/api/state")["pending"]))
+
+        # Codex's server goes away and a new one has the conversation open: the terminal, there all along, connected again
+        t5 = sql("select transcript from sessions where id='%s'" % C5)
+        time.sleep(2.5)  # a terminal opened within two seconds of the end counts as opened after it
+        ch(C5, cx5, "", "SessionEnd", reason="other")
+        time.sleep(3)
+        ok(sql("select pid from sessions where id='%s'" % C5) == "0" and any(p["pid"] == rpid for p in get(7796, "/api/state")["pending"]), "a terminal whose conversation closed is not taken for a live session", (sql("select pid, last_event from sessions where id='%s'" % C5), get(7796, "/api/state")["pending"]))
+        fake_srv = subprocess.Popen([os.path.join(srv, "codex"), "-c", "exec 3< '%s'; sleep 900; true" % t5, "app-server"]); procs.append(fake_srv)
+        end = time.time() + 10
+        while time.time() < end and sql("select pid from sessions where id='%s'" % C5) != str(rpid):
+            time.sleep(0.5)
+        ok(t5 and sql("select pid from sessions where id='%s'" % C5) == str(rpid), "…until a new Codex server has it open again", (t5, sql("select pid, last_event from sessions where id='%s'" % C5)))
+
         ch(C2, cx2, t2, "SessionEnd", reason="other")
         ok(sql("select pid || '|' || (gone_since is not null) from sessions where id='%s'" % C2) == "0|true", "SessionEnd lets go of the terminal and leaves the rest to the watchdog", sql("select pid, gone_since from sessions where id='%s'" % C2))
 

@@ -105,6 +105,18 @@ func openFiles() (map[string]bool, error) {
 	return m, nil
 }
 
+// openBy: the files one process has open.
+func openBy(pid int) map[string]bool {
+	out, _ := exec.Command("lsof", "-nP", "-p", strconv.Itoa(pid), "-Fn").Output()
+	m := map[string]bool{}
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(l, "n/") {
+			m[l[1:]] = true
+		}
+	}
+	return m
+}
+
 func anyUnder(open map[string]bool, dir string) bool {
 	if r, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = r

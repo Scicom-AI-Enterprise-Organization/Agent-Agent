@@ -673,6 +673,26 @@ func (st *Store) SessionsMine(ctx context.Context) ([]*Session, error) {
 	return out, rows.Err()
 }
 
+// ClosedCodex: Codex sessions of the last month whose terminal closed or is not known, latest first.
+func (st *Store) ClosedCodex(ctx context.Context) ([]*Session, error) {
+	rows, err := st.db.Query(ctx, `SELECT `+sessionCols+` FROM sessions
+		WHERE machine=$1 AND agent='codex' AND pid=0 AND status <> 'ended' AND last_event='SessionEnd'
+		AND last_seen > now() - interval '30 days' ORDER BY last_seen DESC`, st.Machine)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Session
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // Notify records something worth telling the human. The supervisor that has Telegram
 // configured delivers it, whichever machine it happened on.
 func (st *Store) Notify(ctx context.Context, sessionID, kind, title, body string) {

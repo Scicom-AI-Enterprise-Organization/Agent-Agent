@@ -88,6 +88,9 @@ subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
 os.makedirs(os.path.join(WORK, "fakebin"))   # "claude" is a stand-in, for the button that has a model write the message
 shutil.copy(os.path.join(HERE, "fake_judge.py"), os.path.join(WORK, "fakebin", "claude"))
 shutil.copy(os.path.join(HERE, "fake_cswap.py"), os.path.join(WORK, "fakebin", "cswap"))  # claude-swap, for the accounts menu
+with open(os.path.join(WORK, "fakebin", "pgrep"), "w") as f:  # the Codex terminals open on this computer are not part of the test
+    f.write('#!/bin/sh\n[ "$*" = "-x codex" ] && exit 1\nexec /usr/bin/pgrep "$@"\n')
+os.chmod(os.path.join(WORK, "fakebin", "pgrep"), 0o755)
 env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
            AA_RESTORE="0", AA_RULE_CHECK="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
 # Codex's quota comes from its rollouts: one turn's worth, written the way Codex writes it
@@ -217,6 +220,10 @@ try:
         BACK = "new Promise((r) => { history.back(); setTimeout(() => r('back'), 400); })"
         v, log = browse("index.html", WHERE, tap('#tabs [data-v="timeline"]'), tap('#tabs [data-v="map"]'), WHERE, BACK, WHERE, tap('.topbar a[href="index.html#working"]'), WHERE, BACK, BACK, WHERE)
         ok("EXCEPTION" not in log and v == ["Swarm ", "clicked", "clicked", "Tiles ?view=tiles", "back", "Timeline ?view=timeline", "clicked", "Timeline ?view=timeline#working", "back", "back", "Swarm "], "the page opens on the swarm, a tab goes in the address, Back returns to the tab before, and the top bar filters the open tab", (v, log))
+        # a Codex terminal nobody typed in yet has its place in its folder, in every tab
+        FRESH = "(() => { const st = UI.state(); st.pending = [{ pid: 4242, cwd: '/tmp/newfolder', started: new Date().toISOString(), host: 'vscode', agent: 'codex' }, { pid: 4243, cwd: st.sessions[0].cwd, started: new Date().toISOString(), host: 'vscode', agent: 'codex' }]; document.querySelector('#q').dispatchEvent(new Event('input')); " + CLASH + " return [document.querySelectorAll('.sw-n.new, .fl-t.new, .tm-r.new, tr.pend').length, hit(box('.sw-b')) || hit(box('.sw-n text:last-child')) ? 'overlap' : 'clear', /2 Codex terminals wait for you to type/.test(document.body.textContent) || document.querySelectorAll('tr.pend').length === 2].join('/'); })()"
+        v, log = browse("index.html", FRESH, tap('#tabs [data-v="timeline"]'), FRESH, tap('#tabs [data-v="map"]'), FRESH, tap('#grp'), FRESH, tap('#view [data-v="list"]'), FRESH)
+        ok("EXCEPTION" not in log and v[::2] == ["2/clear/true"] * 5, "a Codex terminal that waits for its first prompt is drawn in its folder", (v, log))
         # a fleet: 50 tiles stay within about two screens, and none runs off the side
         sql("insert into sessions (id, name, cwd, status, named, idle_since) select 'fleet-' || i, 'fleet-worker-' || i, '/tmp/fleet', case when i %% 2 = 0 then 'busy' else 'idle' end, true, now() from generate_series(1, 45) i" .replace("%%", "%"))
         v, log = browse("index.html?view=tiles", "(() => [document.querySelectorAll('.fl-t').length, document.documentElement.scrollWidth <= innerWidth, document.documentElement.scrollHeight <= innerHeight * 2.2 ? 'short' : document.documentElement.scrollHeight + ' of ' + innerHeight].join('/'))()", size=(1475, 780))

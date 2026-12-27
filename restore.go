@@ -308,6 +308,7 @@ func (s *Server) scan(ctx context.Context) {
 //
 // Codex writes nothing (no rollout, no hook) until its first prompt, so a new Codex terminal
 // has no session to show. It is listed as pending instead, by its folder, until it reports in.
+// The same goes for a terminal whose conversation closed and that nobody typed in since.
 
 type pendingTerm struct {
 	PID     int       `json:"pid"`
@@ -327,10 +328,18 @@ func (s *Server) scanCodex(ctx context.Context) {
 	}
 	cwds := map[int]string{}
 	var list []pendingTerm
+	var servers []int
 	for _, f := range strings.Fields(string(out)) {
 		pid, _ := strconv.Atoi(f)
 		p, ok := psInfo(pid)
-		if pid <= 1 || !ok || codexKind(pid, p) != "tui" {
+		if pid <= 1 || !ok {
+			continue
+		}
+		kind := codexKind(pid, p)
+		if kind == "server" {
+			servers = append(servers, pid)
+		}
+		if kind != "tui" {
 			continue
 		}
 		if known, _ := s.st.SessionByPID(ctx, pid); known != nil && known.GoneSince == nil && known.Status != "dead" && known.Status != "ended" {
@@ -347,9 +356,90 @@ func (s *Server) scanCodex(ctx context.Context) {
 		list = append(list, pendingTerm{PID: pid, Cwd: cwd, Started: procStart(pid), Host: hostApp(pid), Agent: "codex"})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Started.After(list[j].Started) })
+	list = s.reattachCodex(ctx, list, servers)
 	s.pendMu.Lock()
 	s.pending, s.pendCwd = list, cwds
 	s.pendMu.Unlock()
+}
+
+var codexResumeRe = regexp.MustCompile(` resume (?:.* )?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?: |$)`)
+
+// reattachCodex gives terminals back to the sessions they show, and returns the rest. Codex says
+// nothing when a conversation is opened again, only at its next prompt. Two things tell all the same:
+// the terminal was started with `codex resume <id>` after the session was last heard of, or Codex's
+// server went away under the terminals (its update, a crash) and the one started since has the
+// session's log open: the terminal connected again by itself.
+func (s *Server) reattachCodex(ctx context.Context, list []pendingTerm, servers []int) []pendingTerm {
+	if len(list) == 0 {
+		return list
+	}
+	closed, err := s.st.ClosedCodex(ctx)
+	if err != nil || len(closed) == 0 {
+		return list
+	}
+	give := map[int]*Session{}
+	named := map[int]bool{} // terminals that say which session they are
+	taken := func(id string) bool {
+		for _, c := range give {
+			if c.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	for _, t := range list {
+		m := codexResumeRe.FindStringSubmatch(" " + psArgs(t.PID))
+		if m == nil {
+			continue
+		}
+		for _, c := range closed {
+			if c.ID == m[1] && t.Started.After(c.LastSeen) && !taken(c.ID) {
+				give[t.PID], named[t.PID] = c, true
+			}
+		}
+	}
+	for _, srv := range servers {
+		since := procStart(srv)
+		var open map[string]bool
+		for _, c := range closed {
+			if since.IsZero() || !since.After(c.LastSeen) || c.Transcript == "" || taken(c.ID) {
+				continue // a server from before it closed may still hold its log for a while
+			}
+			if open == nil {
+				open = openBy(srv)
+			}
+			if !open[realPath(c.Transcript)] {
+				continue
+			}
+			// only when there is no doubt which terminal and which session: one of each in the folder
+			var terms []int
+			for _, t := range list {
+				if !named[t.PID] && t.Started.Before(c.LastSeen) && sameDir(t.Cwd, c.Cwd) {
+					terms = append(terms, t.PID)
+				}
+			}
+			rivals := 0
+			for _, o := range closed {
+				if o.ID != c.ID && sameDir(o.Cwd, c.Cwd) && open[realPath(o.Transcript)] && !taken(o.ID) {
+					rivals++
+				}
+			}
+			if len(terms) == 1 && rivals == 0 && give[terms[0]] == nil {
+				give[terms[0]] = c
+			}
+		}
+	}
+	rest := []pendingTerm{}
+	for _, t := range list {
+		c := give[t.PID]
+		if c == nil || s.st.Exec(ctx, `UPDATE sessions SET pid=$2, boot=$3, gone_since=NULL, status='idle', idle_since=now(),
+			last_event='codex-reattach', host=COALESCE(NULLIF($4,''), host) WHERE id=$1`, c.ID, t.PID, bootTime(), t.Host) != nil {
+			rest = append(rest, t)
+			continue
+		}
+		s.st.Event(ctx, c.ID, "revived", fmt.Sprintf("its codex terminal has it open again (pid %d)", t.PID))
+	}
+	return rest
 }
 
 // pendingTerms: the Codex terminals still waiting for their first prompt, minus any a session

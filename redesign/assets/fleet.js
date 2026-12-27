@@ -88,6 +88,10 @@
     if (f) el.querySelector(`[data-peek="${CSS.escape(f)}"]`)?.focus({ preventScroll: true });
   }
 
+  // Codex tells nobody about a terminal until someone types in it, so these have no name or goal yet
+  const PEND = "Codex, waiting for you to type", pendTip = (p) => `${PEND} in it (${home(p.cwd)}, opened ${rel(p.started)}). It gets its name, goal and messages then.`;
+  const pendTile = (p, where) => `<div class="fl-t sm new" title="${esc(pendTip(p))}"><span class="fl-h">${mark("new")}<b>Codex</b><time>${span(Date.now() - new Date(p.started))}</time></span><span class="fl-x">Type in it to start${where === true ? " · " + esc(base(p.cwd)) : ""}</span></div>`;
+
   function map(el, rows, opt) {
     loadPulse();
     const list = rows.filter((s) => lane(s) !== "needs" || opt.byFolder);
@@ -95,21 +99,24 @@
     if (opt.byFolder) {
       const cols = Math.max(1, Math.floor((el.clientWidth + 8) / (innerWidth <= 720 ? 170 : 194))), dirs = {};
       list.forEach((s) => (dirs[s.cwd] = dirs[s.cwd] || []).push(s));
+      const fresh = {};
+      opt.pending.forEach((p) => { dirs[p.cwd] = dirs[p.cwd] || []; (fresh[p.cwd] = fresh[p.cwd] || []).push(p); });
       const order = Object.entries(dirs).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
       html = `<div class="fl-folders" style="--cols:${cols}">${order.map(([d, ss]) => {
-        const n = Math.min(cols, ss.length), w = ss.filter((s) => lane(s) === "working").length;
-        return `<section class="fl-box" style="--n:${n}"><h2 title="${esc(d)}">${icon("folder")}<span>${esc(base(d))}</span><small>${ss.length > 1 ? `${ss.length} sessions${w ? ` · ${w} working` : ""}` : ""}</small></h2><div class="fl-grid">${ss.sort(byNum).map((s) => tile(s, opt)).join("")}</div></section>`;
+        const add = fresh[d] || [], n = Math.min(cols, ss.length + add.length), w = ss.filter((s) => lane(s) === "working").length;
+        return `<section class="fl-box" style="--n:${n}"><h2 title="${esc(d)}">${icon("folder")}<span>${esc(base(d))}</span><small>${ss.length > 1 ? `${ss.length} sessions${w ? ` · ${w} working` : ""}` : ""}</small></h2><div class="fl-grid">${ss.sort(byNum).map((s) => tile(s, opt)).join("")}${add.map((p) => pendTile(p)).join("")}</div></section>`;
       }).join("")}</div>`;
     } else {
       html = LANES.slice(1).map(([key, name, hint]) => {
         const ss = list.filter((s) => lane(s) === key).sort(key === "quiet" || key === "gone" ? byStop : byNum);
         return ss.length ? `<section class="fl-lane"><h2>${mark(key)}${name}<b>${ss.length}</b><small>${hint}</small></h2><div class="fl-grid${key === "quiet" || key === "gone" ? " sm" : ""}">${ss.map((s) => tile(s, opt)).join("")}</div></section>` : "";
       }).join("");
+      if (opt.pending.length) html += `<section class="fl-lane"><h2>${mark("new")}Not started<b>${opt.pending.length}</b></h2><div class="fl-grid sm">${opt.pending.map((p) => pendTile(p, true)).join("")}</div></section>`;
     }
     html += pendLine(opt.pending);
     put(el, html || (rows.length ? "" : opt.empty));
   }
-  const pendLine = (list) => !list.length ? "" : `<p class="fl-pend" title="Codex writes nothing until its first prompt, so these have no name or goal yet">${icon("code")}<span><b>${list.length} new Codex terminal${list.length > 1 ? "s" : ""}</b> not started yet: ${list.map((p) => `<span title="${esc(home(p.cwd))}">${esc(base(p.cwd))}</span>`).join(", ")}. Type a first prompt there and ${list.length > 1 ? "they join" : "it joins"} the others.</span></p>`;
+  const pendLine = (list) => !list.length ? "" : `<p class="fl-pend">${icon("code")}<span><b>${list.length} Codex terminal${list.length > 1 ? "s wait" : " waits"} for you to type:</b> ${list.map((p) => `<span title="${esc(pendTip(p))}">${esc(base(p.cwd))}</span>`).join(", ")}. Codex says nothing about a terminal until then, so ${list.length > 1 ? "they have" : "it has"} no name, goal or messages yet.</span></p>`;
 
   // The bar over the page: how the fleet divides, and the filter.
   function bar(el, parts, on) {
@@ -171,5 +178,5 @@
   });
   let wait; addEventListener("resize", () => { clearTimeout(wait); wait = setTimeout(() => document.dispatchEvent(new CustomEvent("aa-changed")), 200); });
 
-  window.Fleet = { alive, lane, doing, map, bar, needs, peek, held, line, strip, put, base, pulseOf, pulse: () => pulse, longest, byNum, byStop, loadPulse, pendLine, hhmm };
+  window.Fleet = { alive, lane, doing, map, bar, needs, peek, held, line, strip, put, base, pulseOf, pulse: () => pulse, longest, byNum, byStop, loadPulse, pendLine, pendTip, span, hhmm };
 })();

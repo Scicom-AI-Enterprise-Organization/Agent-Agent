@@ -2,7 +2,7 @@
    They share its lanes, words, colours and side panel; only the drawing differs. */
 (function () {
   const { esc, icon, home } = UI;
-  const F = window.Fleet, { lane, held, line, strip, put, base, pulseOf, pulse, longest, byNum, byStop, loadPulse, pendLine, hhmm } = F;
+  const F = window.Fleet, { lane, held, line, strip, put, base, pulseOf, pulse, longest, byNum, byStop, loadPulse, pendLine, pendTip, span, hhmm } = F;
   const NAMES = { needs: "Needs you", working: "Working", waiting: "Waiting", quiet: "Quiet", gone: "Exited" };
   const ORDER = { needs: longest, working: byNum, waiting: byNum, quiet: byStop, gone: byStop };
   const lanes = (rows) => Object.keys(NAMES).map((k) => [k, rows.filter((s) => lane(s) === k).sort(ORDER[k])]);
@@ -17,15 +17,17 @@
   function timeline(el, rows, opt) {
     loadPulse();
     const p = pulse(), row = (s) => { const l = lane(s); return `<div class="tm-r ${l}" data-peek="${esc(s.id)}"><span class="tm-n"><i></i>${name(s)}${unread(s)}</span>${strip(pulseOf(s).bar)}<span class="tm-x" title="${esc(line(s))}">${esc(line(s))}</span><span class="tm-e">${l === "needs" ? answer(s) : ""}${time(s)}</span></div>`; };
+    const fresh = (p) => `<div class="tm-r new" title="${esc(pendTip(p))}"><span class="tm-n"><i></i>Codex</span><span></span><span class="tm-x">Type in it to start${opt.byFolder ? "" : " · " + esc(base(p.cwd))}</span><span class="tm-e"><time>${span(Date.now() - new Date(p.started))}</time></span></div>`;
     let groups;
     if (opt.byFolder) {
       const dirs = {};
       rows.forEach((s) => (dirs[s.cwd] = dirs[s.cwd] || []).push(s));
-      groups = Object.entries(dirs).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).map(([d, ss]) => `<section><h2 title="${esc(home(d))}">${icon("folder")}${esc(base(d))}</h2>${ss.sort(byNum).map(row).join("")}</section>`);
-    } else groups = lanes(rows).filter((x) => x[1].length).map(([k, ss]) => `<section aria-label="${NAMES[k]}">${ss.map(row).join("")}</section>`);
+      opt.pending.forEach((p) => (dirs[p.cwd] = dirs[p.cwd] || []));
+      groups = Object.entries(dirs).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).map(([d, ss]) => `<section><h2 title="${esc(home(d))}">${icon("folder")}${esc(base(d))}</h2>${ss.sort(byNum).map(row).join("")}${opt.pending.filter((p) => p.cwd === d).map(fresh).join("")}</section>`);
+    } else groups = lanes(rows).filter((x) => x[1].length).map(([k, ss]) => `<section aria-label="${NAMES[k]}">${ss.map(row).join("")}</section>`).concat(opt.pending.length ? `<section aria-label="Not started">${opt.pending.map(fresh).join("")}</section>` : []);
     const t0 = p.from && +new Date(p.from), t1 = p.until && +new Date(p.until);
     const ax = t0 ? [0, 1, 2].map((i) => `<span>${hhmm(t0 + (i * (t1 - t0)) / 3)}</span>`).join("") + "<span>now</span>" : "";
-    put(el, rows.length ? `<div class="tm${rows.some((s) => lane(s) === "needs" && answer(s)) ? " ask" : ""}"><div class="tm-ax"><span></span><div>${ax}</div><span>Doing now</span><span></span></div>${groups.join("")}</div>${pendLine(opt.pending)}` : opt.pending.length ? pendLine(opt.pending) : opt.empty);
+    put(el, rows.length || opt.pending.length ? `<div class="tm${rows.some((s) => lane(s) === "needs" && answer(s)) ? " ask" : ""}"><div class="tm-ax"><span></span><div>${ax}</div><span>Doing now</span><span></span></div>${groups.join("")}</div>${pendLine(opt.pending)}` : opt.empty);
   }
 
   /* ── columns: a column per lane, each scrolling by itself ── */
@@ -100,10 +102,10 @@
   }
   function swarm(el, rows, opt) {
     loadPulse();
-    if (!rows.length) return put(el, opt.pending.length ? pendLine(opt.pending) : opt.empty);
+    if (!rows.length && !opt.pending.length) return put(el, opt.empty);
     const by = Object.fromEntries(lanes(rows)), wide = innerWidth > 1100, side = by.needs.length > 0;
     const W = Math.max(260, el.clientWidth - (side && wide ? 256 : 0) - 24), H = wide ? Math.max(420, room(el) - 56) : 300;
-    const { boxes, h } = layout(rows, W, H), at = {};
+    const { boxes, h } = layout(rows.concat(opt.pending.map((p) => ({ id: "pid-" + p.pid, cwd: p.cwd, num: 1e9 + p.pid, fresh: p }))), W, H), at = {};
     boxes.forEach((b) => b.ss.forEach((s, i) => {
       const r = Math.floor(i / b.cols), bar = [...(pulseOf(s).bar || "")], share = bar.reduce((a, c) => a + (+c || 0), 0) / 324;
       at[s.id] = { x: b.x + 3 + CW * ((i % b.cols) + 0.5 + (r % 2 ? 0.25 : 0)), y: b.y + 38 + r * CH, r: 8 + 10 * Math.sqrt(share) };
@@ -113,6 +115,7 @@
     const f = (n) => n.toFixed(1);
     const lines = Object.entries(talk).map(([k, n]) => { const [i, j] = k.split("|"), a = at[i], b = at[j]; return `<path data-a="${esc(i)}" data-b="${esc(j)}" d="M${f(a.x)} ${f(a.y)}Q${f((a.x + b.x) / 2 - (b.y - a.y) * 0.14)} ${f((a.y + b.y) / 2 + (b.x - a.x) * 0.14)} ${f(b.x)} ${f(b.y)}" stroke-width="${f(Math.min(5, 0.8 + Math.sqrt(n) * 0.7))}"/>`; }).join("");
     const node = (s) => {
+      if (s.fresh) { const p = at[s.id]; return `<g class="sw-n new"><title>${esc(pendTip(s.fresh))}</title><rect class="hit" x="${f(p.x - CW / 2 + 4)}" y="${f(p.y - 20)}" width="${CW - 8}" height="${CH - 5}" rx="8"/><circle class="b" cx="${f(p.x)}" cy="${f(p.y)}" r="8"/><text x="${f(p.x)}" y="${f(p.y + 30)}"><tspan x="${f(p.x)}">Codex</tspan><tspan x="${f(p.x)}" dy="12">type to start</tspan></text></g>`; }
       const l = lane(s), p = at[s.id], nm = twoLines(s.name);
       return `<a class="sw-n ${l}" href="session.html?id=${esc(s.id)}" data-peek="${esc(s.id)}" aria-label="${esc(s.name + ", " + NAMES[l] + ": " + line(s))}"><title>${esc(`${s.name} · ${NAMES[l]}${held(s)[0] ? " · " + held(s)[1] : ""}\n${line(s)}`)}</title>
         <rect class="hit" x="${f(p.x - CW / 2 + 4)}" y="${f(p.y - 20)}" width="${CW - 8}" height="${CH - 5}" rx="8"/>${l === "working" || l === "needs" ? `<circle class="p" cx="${f(p.x)}" cy="${f(p.y)}" r="${f(p.r)}"/>` : ""}<circle class="b" cx="${f(p.x)}" cy="${f(p.y)}" r="${f(l === "needs" ? Math.max(11, p.r) : p.r)}"/>${l === "needs" ? `<text class="q" x="${f(p.x)}" y="${f(p.y + 5)}">?</text>` : ""}<text x="${f(p.x)}" y="${f(p.y + 30)}">${nm.map((t, i) => `<tspan x="${f(p.x)}" dy="${i ? 12 : 0}">${esc(t)}</tspan>`).join("")}</text></a>`;
