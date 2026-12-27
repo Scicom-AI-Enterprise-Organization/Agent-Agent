@@ -1213,6 +1213,15 @@ try:
         got = waited("three", 15)
         ok(got and "1 new message" in got.get("text", "") and 8.5 < time.time() - typed_at < 13.5, "…it is sent once the keyboard is quiet, sooner than text that has to be typed", (got, time.time() - typed_at))
         ok(screen(typane) == "half a sent", "…and the draft is left as it was", screen(typane))
+        # woken again and again without a reaction: it is left alone, and the user is told once
+        ty("PostToolUse", tool_name="Read", tool_input={}); ty("Stop", last_assistant_message="ok")
+        op(7794, "send", {"to": TY, "message": "a third export"}, session=FR)  # the wake-up before took the others along
+        sql("insert into events (session_id, kind, detail, created_at) select '%s', 'wake', 'messages', now() + interval '1 second' from generate_series(1, 3)" % TY)
+        sql("update sessions set last_wake=null where id='%s'" % TY)
+        n0 = sql("select count(*) from events where session_id='%s' and kind='wake'" % TY)
+        time.sleep(4)
+        ok(sql("select count(*) from events where session_id='%s' and kind='wake'" % TY) == n0 and sql("select count(*) from notifications where kind='deaf' and session_id='%s'" % TY) == "1", "a session that does not react to three wake-ups is left alone, and the user is told once", (n0, sql("select kind, detail, created_at from events where session_id='%s' order by id desc limit 6" % TY)))
+        sql("delete from events where session_id='%s' and kind like 'wake%%'" % TY)
         ty("PostToolUse", tool_name="Read", tool_input={}); ty("Stop", last_assistant_message="ok")
         sql("update sessions set last_wake=null where id='%s'" % TY)
         time.sleep(3.2)

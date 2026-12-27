@@ -53,11 +53,28 @@ func (s *Server) wakeable(sess *Session) bool {
 		sess.ResumeTries == 0 && sess.LimitedUntil == nil
 }
 
+// A session that is woken and does not stir is tried again after 2 and 10 minutes, then left alone:
+// what is typed there is not getting through, and would only pile up in its input box.
+var mailRetry = []time.Duration{0, 2 * time.Minute, 10 * time.Minute}
+
 // mail wakes a session for its messages; true when it has any that are due.
 func (s *Server) mail(ctx context.Context, sess *Session) bool {
 	n := s.st.ForMe(ctx, sess.ID)
 	if n == 0 || time.Since(*sess.IdleSince) < s.c().MsgWake {
 		return false
+	}
+	tries := s.st.MailWakes(ctx, sess.ID)
+	if tries >= len(mailRetry) {
+		if key, mark := "deaf:"+sess.ID, fmt.Sprint(sess.IdleSince.Unix()); s.st.KV(ctx, key) != mark {
+			s.st.SetKV(ctx, key, mark)
+			s.st.Event(ctx, sess.ID, "wake_failed", fmt.Sprintf("messages: woken %d times and it never answered", tries))
+			s.st.Notify(ctx, sess.ID, "deaf", sess.Name+" does not answer",
+				fmt.Sprintf("It has %d unread message(s) and was woken %d times without a reaction. Look at its terminal: text may be waiting there unsent.", n, tries))
+		}
+		return false // its goal, if it has one, has a limit of its own
+	}
+	if sess.LastWake != nil && tries > 0 && time.Since(*sess.LastWake) < mailRetry[tries] {
+		return true
 	}
 	if !s.inUse(ctx, sess) { // otherwise what waits here goes along with the prompt, once it is sent
 		s.wake(ctx, sess, fmt.Sprintf("%s You have %d new message(s). Read them and act on them.", fromAA, n), "messages", false)

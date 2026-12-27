@@ -142,6 +142,9 @@ func inject(s *Session, text string) error {
 	if isLinux() {
 		return errors.New("this session is not in tmux, so it cannot be typed into (run claude inside tmux)")
 	}
+	// Terminal.app and iTerm send the text and its Enter in one burst, which Claude Code and Codex
+	// take for a paste: the Enter becomes a new line and nothing is sent. So Enter is pressed again
+	// by itself; if the first one did send the text, the box is empty and this does nothing.
 	switch host {
 	case "terminal":
 		tty := ttyOf(s.PID)
@@ -153,6 +156,8 @@ func inject(s *Session, text string) error {
     repeat with t in tabs of w
       if tty of t is %s then
         do script %s in t
+        delay 0.5
+        do script "" in t
         return "ok"
       end if
     end repeat
@@ -171,6 +176,8 @@ end tell`, asQuote(tty), asQuote(text))
       repeat with ss in sessions of t
         if tty of ss is %s then
           tell ss to write text %s
+          delay 0.5
+          tell ss to write text ""
           return "ok"
         end if
       end repeat

@@ -897,6 +897,16 @@ func (st *Store) IdleWithMail(ctx context.Context) ([]*Session, error) {
 	return out, rows.Err()
 }
 
+// MailWakes: how often a session was woken for its messages since it stopped, or since the user
+// last wrote to it, without stirring.
+func (st *Store) MailWakes(ctx context.Context, id string) int {
+	var n int
+	_ = st.db.QueryRow(ctx, `SELECT count(*) FROM events e JOIN sessions s ON s.id=e.session_id
+		WHERE e.session_id=$1 AND e.kind='wake' AND e.detail='messages' AND e.created_at > GREATEST(s.idle_since,
+			(SELECT max(created_at) FROM messages WHERE to_session=$1 AND delivered_at IS NULL AND from_session='user'))`, id).Scan(&n)
+	return n
+}
+
 // FromUser: is there an unread message the user sent to this session themselves?
 func (st *Store) FromUser(ctx context.Context, sessionID string) bool {
 	var ok bool
