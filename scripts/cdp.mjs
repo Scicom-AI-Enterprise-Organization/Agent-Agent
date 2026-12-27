@@ -2,7 +2,7 @@
 // usage: node cdp.mjs <url> <js-step>...   Each step is evaluated in the page, then 1.5 s pass before the next.
 // Prints what each step returned, every POST the page made, and any exception thrown in the page.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const [url, ...steps] = process.argv.slice(2);
@@ -11,7 +11,15 @@ const W = +(process.env.W || 1100), H = +(process.env.H || 640);
 const profile = mkdtempSync(join(tmpdir(), "agent-agent-chrome-"));
 const chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=0",
   "--user-data-dir=" + profile, `--window-size=${W},${H}`, "about:blank"], { stdio: "ignore" });
-const stop = (why) => { console.log(why); chrome.kill(); process.exit(1); };
+const gone = new Promise((r) => { chrome.once("exit", r); chrome.once("error", r); });
+// Close Chrome and delete its profile (about 14 MB each): it still writes there until it has ended
+const close = async () => {
+  chrome.kill();
+  const hard = setTimeout(() => chrome.kill("SIGKILL"), 5000);
+  await gone; clearTimeout(hard);
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch (e) { console.error("profile not deleted:", e.message); }
+};
+const stop = async (why) => { console.log(why); await close(); process.exit(1); };
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop("STOPPED by " + sig));
 setTimeout(() => stop("TIMEOUT after 90 s"), 90000).unref();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,4 +53,4 @@ try {
     console.log(`step ${i + 1}:`, JSON.stringify(r.result?.value ?? r.exceptionDetails?.exception?.description ?? r));
     await sleep(1500);
   }
-} finally { chrome.kill(); }
+} finally { await close(); }
