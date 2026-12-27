@@ -78,6 +78,12 @@ func (w *waiters) drop(id string) {
 	}
 }
 
+func (w *waiters) has(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.m[id] != nil
+}
+
 // wake hands text to the session's waiter; false when it has none.
 func (w *waiters) wake(id, text string) bool {
 	w.mu.Lock()
@@ -131,13 +137,27 @@ func (s *Server) typing(sess *Session) bool {
 	return touched && time.Since(at) < s.c().TypeQuiet
 }
 
+// A waiter leaves the input box alone, so a draft is safe and a short pause is enough. Focusing a
+// terminal looks like a key press: a minute of that would hold up a message for nothing.
+const waiterQuiet = 10 * time.Second
+
+// inUse: is somebody typing where this session would be woken? Shorter than typing for one with a waiter.
+func (s *Server) inUse(ctx context.Context, sess *Session) bool {
+	quiet := s.c().TypeQuiet
+	if quiet > waiterQuiet && s.waits.has(sess.ID) && !s.st.FromUser(ctx, sess.ID) {
+		quiet = waiterQuiet
+	}
+	at, touched := touchedAt(sess)
+	return touched && time.Since(at) < quiet
+}
+
 // rouse gets an idle session going: through its waiter, or else by typing. The caller has
-// checked that nobody is typing there.
+// checked that nobody is typing there (inUse).
 func (s *Server) rouse(ctx context.Context, sess *Session, text string) error {
 	if !s.st.FromUser(ctx, sess.ID) && s.waits.wake(sess.ID, text) {
 		return nil
 	}
-	return inject(sess, asideDraft(sess, text))
+	return s.typeIn(sess, text)
 }
 
 // typeIn types into a session's prompt, unless somebody is typing there.

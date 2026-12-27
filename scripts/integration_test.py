@@ -1157,7 +1157,7 @@ try:
         ok(sql("select from_session from messages where body='by command'") == CX, "a message Codex sends with the command is not the user's", (sql("select from_session from messages where body='by command'"), open(WORK + "/cli.log").read()))
 
         print("waking without spoiling what is being typed")
-        start("quiet", 7794, {"AA_TICK": "1s", "AA_MSG_WAKE": "1s", "AA_TYPE_QUIET": "7s", "TMUX_TMPDIR": tmuxdir})
+        start("quiet", 7794, {"AA_TICK": "1s", "AA_MSG_WAKE": "1s", "AA_TYPE_QUIET": "14s", "TMUX_TMPDIR": tmuxdir})
         for _ in range(80):
             try:
                 urllib.request.urlopen("http://127.0.0.1:7794/health", timeout=5).read()
@@ -1211,7 +1211,7 @@ try:
         op(7794, "send", {"to": TY, "message": "a second export"}, session=FR)
         ok(waited("three", 4) is None, "while keys are pressed in its terminal nothing is sent", waits)
         got = waited("three", 15)
-        ok(got and "1 new message" in got.get("text", "") and time.time() - typed_at > 5.5, "…it is sent once the keyboard is quiet", (got, time.time() - typed_at))
+        ok(got and "1 new message" in got.get("text", "") and 8.5 < time.time() - typed_at < 13.5, "…it is sent once the keyboard is quiet, sooner than text that has to be typed", (got, time.time() - typed_at))
         ok(screen(typane) == "half a sent", "…and the draft is left as it was", screen(typane))
         ty("PostToolUse", tool_name="Read", tool_input={}); ty("Stop", last_assistant_message="ok")
         sql("update sessions set last_wake=null where id='%s'" % TY)
@@ -1221,7 +1221,7 @@ try:
         r = op(7794, "wake", {"to": TY, "text": "[agent-agent] look here"})
         ok(not r["ok"] and "typing" in r["text"] and "look here" not in screen(typane), "Wake says that somebody is typing there, and types nothing", (r, screen(typane)))
         op(7794, "send", {"to": TY, "message": "yes, go ahead"})
-        ok(typed(typane, "half a sentence^S[agent-agent] You have 1 new message(s)", 20), "what the user sends is typed, after the draft is put aside", screen(typane))
+        ok(typed(typane, "half a sentence^S[agent-agent] You have 1 new message(s)", 25), "what the user sends is typed, after the draft is put aside", screen(typane))
         ok("four" not in waits, "…as user input, not through the hook", waits)
         ty("SessionEnd", reason="prompt_input_exit")
         ok(waited("four", 5) == {"stop": True}, "the waiter of a closed session is sent home", waits)

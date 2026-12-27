@@ -878,6 +878,25 @@ func (st *Store) ForMe(ctx context.Context, sessionID string) int {
 	return n
 }
 
+// IdleWithMail: the sessions here that sit at their prompt with unread messages.
+func (st *Store) IdleWithMail(ctx context.Context) ([]*Session, error) {
+	rows, err := st.db.Query(ctx, `SELECT `+sessionCols+` FROM sessions WHERE machine=$1 AND status='idle' AND pid>0
+		AND EXISTS (SELECT 1 FROM messages m WHERE m.to_session=sessions.id AND m.delivered_at IS NULL AND NOT m.fyi)`, st.Machine)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Session
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // FromUser: is there an unread message the user sent to this session themselves?
 func (st *Store) FromUser(ctx context.Context, sessionID string) bool {
 	var ok bool
