@@ -79,6 +79,9 @@ func (s *Server) sweep(ctx context.Context) error {
 		idleFor := now.Sub(*sess.IdleSince)
 
 		if n := st.ForMe(ctx, sess.ID); n > 0 && idleFor >= cfg.MsgWake {
+			if s.typing(sess) {
+				continue // what waits here goes along with the prompt, once it is sent
+			}
 			s.wake(ctx, sess, fmt.Sprintf("%s You have %d new message(s). Read them and act on them.", fromAA, n), "messages", false)
 			continue
 		}
@@ -91,7 +94,7 @@ func (s *Server) sweep(ctx context.Context) error {
 		// nobody checked it when it stopped, and it is looked at once it has sat idle a while.
 		planned := g.RecheckAt != nil
 		due := (planned && now.After(*g.RecheckAt)) || (!planned && idleFor >= cfg.IdleWake)
-		if !due {
+		if !due || s.typing(sess) {
 			continue
 		}
 		if sess.Wakes >= cfg.MaxWakes {
@@ -121,8 +124,11 @@ func (s *Server) wake(ctx context.Context, sess *Session, text, why string, coun
 	if count {
 		inc = 1
 	}
+	if s.typing(sess) {
+		return // the next tick looks again
+	}
 	_ = s.st.Exec(ctx, `UPDATE sessions SET wakes=wakes+$2, last_wake=now() WHERE id=$1`, sess.ID, inc)
-	if err := inject(sess, text); err != nil {
+	if err := s.rouse(ctx, sess, text); err != nil {
 		// back off ~10 minutes so a terminal we can't type into isn't retried every tick
 		_ = s.st.Exec(ctx, `UPDATE sessions SET last_wake=now() + interval '9 minutes' WHERE id=$1`, sess.ID)
 		s.st.Event(ctx, sess.ID, "wake_failed", why+": "+err.Error())

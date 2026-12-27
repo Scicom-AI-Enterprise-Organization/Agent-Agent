@@ -76,7 +76,7 @@ func (s *Server) commands(ctx context.Context) {
 			result := "ok"
 			switch c.kind {
 			case "wake":
-				if err := inject(sess, c.text); err != nil {
+				if err := s.typeIn(sess, c.text); err != nil {
 					result = err.Error()
 					s.st.Event(ctx, sess.ID, "wake_failed", "remote: "+err.Error())
 				} else {
@@ -126,7 +126,7 @@ func (s *Server) typeInto(ctx context.Context, sess *Session, text string) (stri
 	if !s.mine(sess) {
 		return s.remote(ctx, sess, "wake", text)
 	}
-	if err := inject(sess, text); err != nil {
+	if err := s.typeIn(sess, text); err != nil {
 		return "", err
 	}
 	_ = s.st.Exec(ctx, `UPDATE sessions SET last_wake=now() WHERE id=$1`, sess.ID)

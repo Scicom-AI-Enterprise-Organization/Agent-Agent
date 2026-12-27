@@ -494,6 +494,9 @@ func (s *Server) autoResume(ctx context.Context, alive []*Session) {
 			}
 			continue
 		}
+		if s.typing(sess) {
+			continue
+		}
 		if up == 0 {
 			up = 2
 			if apiUp() {
@@ -504,7 +507,7 @@ func (s *Server) autoResume(ctx context.Context, alive []*Session) {
 			return // still offline, try next sweep
 		}
 		_ = s.st.Exec(ctx, `UPDATE sessions SET resume_tries=resume_tries+1, resume_at=now(), last_wake=now() WHERE id=$1`, sess.ID)
-		if err := inject(sess, cfg.ResumeText); err != nil {
+		if err := s.typeIn(sess, cfg.ResumeText); err != nil {
 			s.st.Event(ctx, sess.ID, "wake_failed", "resume: "+err.Error())
 			continue
 		}

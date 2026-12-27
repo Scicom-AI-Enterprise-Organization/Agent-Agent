@@ -172,7 +172,7 @@ func (s *Server) limits(ctx context.Context, alive []*Session) {
 			}
 		}
 		// you switched to a Claude account with room: try it on that one now
-		if claude && room && acct != "" && acct != s.limAcct[sess.ID] {
+		if claude && room && acct != "" && acct != s.limAcct[sess.ID] && !s.typing(sess) {
 			s.limAcct[sess.ID] = acct
 			s.resumeLimited(ctx, sess, now, cfg.ResumeText, "the Claude account in use changed to one with room")
 			continue
@@ -187,6 +187,9 @@ func (s *Server) limits(ctx context.Context, alive []*Session) {
 // resumeLimited types the resume text into a parked session and parks it again for a while,
 // longer each time, in case the limit is still on.
 func (s *Server) resumeLimited(ctx context.Context, sess *Session, now time.Time, text, why string) {
+	if s.typing(sess) {
+		return
+	}
 	s.limTries[sess.ID]++
 	wait := 20 * time.Minute << min(s.limTries[sess.ID]-1, 4)
 	if wait > 3*time.Hour {
@@ -195,7 +198,7 @@ func (s *Server) resumeLimited(ctx context.Context, sess *Session, now time.Time
 	next := now.Add(wait)
 	_ = s.st.Exec(ctx, `UPDATE sessions SET limited_until=$2, last_wake=now() WHERE id=$1`, sess.ID, next)
 	sess.LimitedUntil = &next
-	if err := inject(sess, text); err != nil {
+	if err := s.typeIn(sess, text); err != nil {
 		s.st.Event(ctx, sess.ID, "wake_failed", "after usage limit: "+err.Error())
 		return
 	}

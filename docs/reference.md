@@ -332,6 +332,7 @@ While the database is unreachable (the Mac is asleep, say), the other machines' 
 
 - **Hooks** (`SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`) report every session to the supervisor. The `Stop` hook is where a goal is enforced: its answer can block the stop. `PostToolUse` and `UserPromptSubmit` are where messages are injected. If the supervisor is down, the hooks do nothing and Claude carries on.
 - **The watchdog** runs every 15 seconds. It reopens sessions from before a reboot, marks dead ones, finds `claude` processes the hooks never reported, resumes sessions stuck on a network error or a usage limit, wakes idle sessions that have unread messages or an unfinished goal, frees expired claims, samples what every session is doing once a minute, and writes the daily digest.
+- **Waking a session** never disturbs what you are typing. Nothing is sent while keys are being pressed in its terminal: it waits until the keyboard has been quiet for a minute (`AA_TYPE_QUIET`), and what is waiting goes along if you send your prompt first. Messages from other sessions and reminders of a goal then arrive through a hook that waits in the background (`agent-agent hook --wait`, an `asyncRewake` hook started at `SessionStart` and `Stop`), so the input box is not touched. Claude Code marks such a wake-up as not being user input, so what you send yourself (dashboard, Telegram) is still typed; a draft left in the input box is put aside first (Ctrl+S) and comes back once the text is sent. Codex sessions have no such hook and no such key: they are typed into once the keyboard is quiet. `claude -p` and SDK runs get no waiting hook.
 - **Typing into a session** is only done when it is idle at its prompt. In VS Code this goes through the extension (job files in `~/.agent-agent/send` and `~/.agent-agent/pending`); Terminal.app and iTerm are driven with AppleScript, tmux with `send-keys`.
 - **Terminal tabs** are named after their sessions (`AA_TERMINAL_TITLES`, on by default): when a session starts or is reopened, when it is renamed, and for every live session with **Name terminals** on the Sessions page or `agent-agent rename --terminals all`. VS Code can only rename the active terminal, so the extension (2.1 or later: reload VS Code windows after installing) shows the terminal for a moment, names it and puts back the one that was showing (jobs in `~/.agent-agent/title`). tmux renames the window, Terminal.app sets the tab's custom title, iTerm the session name.
 - **Mac notifications** are posted by the menu bar app, so they carry Agent-Agent's name and icon, and a click opens the session's page. macOS asks once whether Agent-Agent may show notifications; until you allow it they fall back to `osascript`, which shows Script Editor's icon.
@@ -356,6 +357,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_CHECK_TIMEOUT` | `2m` | how long a goal's check command may run |
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
 | `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
+| `AA_TYPE_QUIET` | `1m` | no key pressed in a session's terminal for this long: nobody is typing there, so it may be woken |
 | `AA_IDLE_WAKE` | `15m` | idle this long with a goal and unchecked, then looked at and woken |
 | `AA_SMART_WAKE` | `1` | work out from the session when to wake it and what to say; `0` = the goal text at fixed intervals |
 | `AA_WAKE_MAX` | `2h` | longest a waiting session is left before it is looked at again |
@@ -425,6 +427,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `codexquota.go` | Codex's quota, read from its rollouts |
 | `folder.go` | sessions in the same folder: who is there, their goals, files both changed |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
+| `wakeup.go` | the hook that waits to wake its session, and keeping off a terminal somebody types in |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |
 | `rules.go` | what every session has to follow, and who has read it |

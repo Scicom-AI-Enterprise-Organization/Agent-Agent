@@ -6,7 +6,7 @@ settings or database.
 
 Needs a local Postgres; set PGHOST / PGPORT if it is not on /tmp:5432."""
 from datetime import datetime, timedelta, timezone
-import json, os, subprocess, sys, time, urllib.request, shutil
+import json, os, subprocess, sys, threading, time, urllib.request, shutil
 
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1051,6 +1051,76 @@ try:
         ok(until == day.strftime("%Y-%m-%d") + " 14:01", "a weekly limit is parked until the day and time it names, in its time zone", (until, events(WK, "limited")))
         time.sleep(3)
         ok("update" not in screen(wpane) and events(WK, "resumed") == "", "…and nothing is typed into it before then", (screen(wpane), events(WK, "resumed")))
+
+        print("waking without spoiling what is being typed")
+        start("quiet", 7794, {"AA_TICK": "1s", "AA_MSG_WAKE": "1s", "AA_TYPE_QUIET": "7s", "TMUX_TMPDIR": tmuxdir})
+        for _ in range(80):
+            try:
+                urllib.request.urlopen("http://127.0.0.1:7794/health", timeout=5).read()
+                break
+            except OSError:
+                time.sleep(0.25)
+        # a "claude" that runs in the pane itself; its input is read key by key, as Claude Code does, and shown (^S for Ctrl+S)
+        tm("new-session", "-d", "-s", "ty", "-x", "250", "-y", "50", "stty -ixon -icanon -echo; %s 900 & exec cat -v" % os.path.join(procdir, "claude"))
+        typane = tm("list-panes", "-t", "ty", "-F", "#{pane_id}").strip()
+        tytty = tm("list-panes", "-t", "ty", "-F", "#{pane_tty}").strip().replace("/dev/", "")
+        typid = 0
+        for _ in range(40):
+            rows = [l.split(None, 1) for l in subprocess.run(["ps", "-t", tytty, "-o", "pid=,comm="], capture_output=True, text=True).stdout.splitlines()]
+            typid = next((int(r[0]) for r in rows if os.path.basename(r[1].strip()) == "claude"), 0)
+            if typid:
+                break
+            time.sleep(0.25)
+        TY, FR = "77777777-0000-0000-0000-0000000000f1", "77777777-0000-0000-0000-0000000000f2"
+        def ty(ev, sid=TY, **kw):
+            inp = dict(hook_event_name=ev, session_id=sid, cwd="/tmp/" + sid[-2:], transcript_path="", **kw)
+            return post(7794, "/hook", {"input": inp, "pid": typid if sid == TY else 0, "pane": typane if sid == TY else ""})
+        waits = {}
+        def waiter(name, since):
+            def run():
+                try:
+                    waits[name] = post(7794, "/wait", {"session": TY, "since": since})
+                except Exception as e:
+                    waits[name] = repr(e)
+            threading.Thread(target=run, daemon=True).start()
+            time.sleep(0.5)
+        def waited(name, secs):
+            end = time.time() + secs
+            while time.time() < end and name not in waits:
+                time.sleep(0.2)
+            return waits.get(name)
+        ty("SessionStart", FR, source="startup"); ty("SessionStart", source="startup")
+        ty("UserPromptSubmit", prompt="hi"); ty("Stop", last_assistant_message="done")
+        waiter("one", 1); waiter("two", 2)
+        ok(waited("one", 5) == {"stop": True}, "a newer waiter takes the place of an older one", waits)
+        op(7794, "send", {"to": TY, "message": "the export is ready"}, session=FR)
+        got = waited("two", 12)
+        ok(got == {"text": "[agent-agent] You have 1 new message(s). Read them and act on them."}, "a session's message wakes it through its waiting hook", got)
+        ok("agent-agent" not in screen(typane), "…and nothing is typed into its terminal", screen(typane))
+        c = ty("UserPromptSubmit", prompt="<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command \"Stop\": [agent-agent] You have 1 new message(s).\n</system-reminder>")
+        ok("the export is ready" in json.dumps(c), "the message comes with the wake-up", c)
+        ty("Stop", last_assistant_message="read it")
+        sql("update sessions set last_wake=null where id='%s'" % TY)  # else it is left alone for a minute
+        time.sleep(3.2)
+        waiter("three", 3)
+        tm("send-keys", "-t", typane, "-l", "half a sent"); typed_at = time.time()
+        op(7794, "send", {"to": TY, "message": "a second export"}, session=FR)
+        ok(waited("three", 4) is None, "while keys are pressed in its terminal nothing is sent", waits)
+        got = waited("three", 15)
+        ok(got and "1 new message" in got.get("text", "") and time.time() - typed_at > 5.5, "…it is sent once the keyboard is quiet", (got, time.time() - typed_at))
+        ok(screen(typane) == "half a sent", "…and the draft is left as it was", screen(typane))
+        ty("PostToolUse", tool_name="Read", tool_input={}); ty("Stop", last_assistant_message="ok")
+        sql("update sessions set last_wake=null where id='%s'" % TY)
+        time.sleep(3.2)
+        waiter("four", 4)
+        tm("send-keys", "-t", typane, "-l", "ence")
+        r = op(7794, "wake", {"to": TY, "text": "[agent-agent] look here"})
+        ok(not r["ok"] and "typing" in r["text"] and "look here" not in screen(typane), "Wake says that somebody is typing there, and types nothing", (r, screen(typane)))
+        op(7794, "send", {"to": TY, "message": "yes, go ahead"})
+        ok(typed(typane, "half a sentence^S[agent-agent] You have 1 new message(s)", 20), "what the user sends is typed, after the draft is put aside", screen(typane))
+        ok("four" not in waits, "…as user input, not through the hook", waits)
+        ty("SessionEnd", reason="prompt_input_exit")
+        ok(waited("four", 5) == {"stop": True}, "the waiter of a closed session is sent home", waits)
 finally:
     if os.path.isdir(os.path.join(WORK, "tmux")):  # the panes the wake-up test typed into
         subprocess.run(["tmux", "kill-server"], env=dict(os.environ, TMUX_TMPDIR=os.path.join(WORK, "tmux")), stderr=subprocess.DEVNULL)

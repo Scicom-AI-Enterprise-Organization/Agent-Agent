@@ -50,6 +50,9 @@ type Server struct {
 	devs   []*device
 	devAt  time.Time
 	pair   *pairing
+
+	waits waiters         // hooks waiting to wake their session (wakeup.go)
+	quit  <-chan struct{} // closed when the supervisor stops
 }
 
 // c returns the current config (the dashboard can change settings while we run).
@@ -84,7 +87,7 @@ func runServe(cfg Config) error {
 		}
 	}
 	defer st.Close()
-	s := &Server{cfg: cfg, st: st, started: time.Now()}
+	s := &Server{cfg: cfg, st: st, started: time.Now(), quit: ctx.Done()}
 
 	s.loadBoxes(ctx)
 
@@ -97,6 +100,7 @@ func runServe(cfg Config) error {
 		fmt.Fprintln(w, "ok agent-agent", version)
 	})
 	mux.HandleFunc("POST /hook", s.handleHook)
+	mux.HandleFunc("POST /wait", s.handleWait)
 	mux.HandleFunc("POST /op", s.handleOp)
 	s.routes(mux)
 
@@ -221,13 +225,14 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		p := strings.TrimSpace(in.Prompt)
 		// a finished background job arrives as a prompt too: the session is working again, so a
 		// paused goal is looked at again, but nobody answered anything
-		job := strings.HasPrefix(p, "<task-notification>")
+		ours := strings.HasPrefix(p, fromAA) || isHookWake(p)
+		job := strings.HasPrefix(p, "<task-notification>") && !ours
 		if job {
 			if g, _ := st.ReopenGoal(ctx, sess.ID); g != nil {
 				st.Event(ctx, sess.ID, "goal_reopened", "a background job finished")
 			}
 		}
-		human := !job && !strings.HasPrefix(p, fromAA) && p != s.c().ResumeText &&
+		human := !job && !ours && p != s.c().ResumeText &&
 			!strings.HasPrefix(p, "The laptop restarted while you were working")
 		if job { // what it says when the job ends is part of the answer
 			_ = st.Exec(ctx, `UPDATE messages SET tg=1 WHERE to_session=$1 AND tg=2 AND created_at > now()-interval '24 hours'`, sess.ID)
@@ -259,7 +264,7 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 					fromAA, g.Text))
 			}
 		}
-		if !human && strings.HasPrefix(p, fromAA) {
+		if ours {
 			if g, _ := st.ActiveGoal(ctx, sess.ID); g != nil {
 				extra = append(extra, goalBrief(g))
 			}
@@ -319,6 +324,7 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		return map[string]any{}, nil
 
 	case "SessionEnd":
+		s.waits.drop(sess.ID)
 		// Deliberate exits are closed for good. Anything else (terminal killed, shutdown,
 		// reboot) is left for the watchdog: it restores it after a reboot, or marks it
 		// exited once the process has been gone for a while.

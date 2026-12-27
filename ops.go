@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os/exec"
@@ -218,7 +219,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		st.Event(ctx, me.ID, "goal_set", head(text, 200))
 		s.tellMates(ctx, me, "is now working on: "+head(oneLine(g.Text), 300))
 		if req.PID == 0 && me.Status == "idle" { // set by the human: start it now
-			_, _ = s.typeInto(ctx, me, fromAA+" The user gave this session a goal (attached). Pick it up and keep going until it is done.")
+			if _, err := s.typeInto(ctx, me, fromAA+" The user gave this session a goal (attached). Pick it up and keep going until it is done."); errors.Is(err, errTyping) {
+				_ = st.Exec(ctx, `UPDATE goals SET recheck_at=now() WHERE id=$1`, g.ID) // the watchdog starts it once the keyboard is quiet
+			}
 		}
 		out := fmt.Sprintf("Goal #%d set for %s (up to %d nudges): %s", g.ID, me.Name, g.MaxNudges, g.Text)
 		if g.CheckCmd != "" {

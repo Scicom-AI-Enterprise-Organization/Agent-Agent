@@ -848,6 +848,14 @@ func (st *Store) ForMe(ctx context.Context, sessionID string) int {
 	return n
 }
 
+// FromUser: is there an unread message the user sent to this session themselves?
+func (st *Store) FromUser(ctx context.Context, sessionID string) bool {
+	var ok bool
+	_ = st.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE to_session=$1 AND delivered_at IS NULL AND from_session='user')`,
+		sessionID).Scan(&ok)
+	return ok
+}
+
 // ---- events ----
 
 func (st *Store) Event(ctx context.Context, sessionID, kind, detail string) {

@@ -72,15 +72,15 @@ func TestEditHooks(t *testing.T) {
 	if !strings.Contains(s, "/usr/bin/mine") || !strings.Contains(s, `"model": "opus"`) {
 		t.Error("other hooks and settings must survive")
 	}
-	if n := strings.Count(s, "agent-agent hook"); n != len(hookEvents) {
-		t.Errorf("want one hook per event, got %d", n)
+	if n := strings.Count(s, "agent-agent hook"); n != len(hookEvents)+2 {
+		t.Errorf("want one hook per event and two waiters, got %d", n)
 	}
 	// re-running must not add a second copy
 	if _, err := editHooks(path, "/h/.agent-agent/bin/agent-agent", true); err != nil {
 		t.Fatal(err)
 	}
 	b, _ = os.ReadFile(path)
-	if n := strings.Count(string(b), "agent-agent hook"); n != len(hookEvents) {
+	if n := strings.Count(string(b), "agent-agent hook"); n != len(hookEvents)+2 {
 		t.Errorf("install twice: got %d hooks", n)
 	}
 	if _, err := editHooks(path, "/h/.agent-agent/bin/agent-agent", false); err != nil {

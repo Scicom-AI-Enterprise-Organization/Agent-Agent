@@ -289,7 +289,7 @@ func (s *Server) applyRun(ctx context.Context, id string, w runWant) {
 		if f := strings.TrimSpace(strings.ReplaceAll(w.Focus, "\n", " ")); f != "" {
 			text += " " + head(f, 400)
 		}
-		if err := inject(sess, text); err != nil {
+		if err := inject(sess, asideDraft(sess, text)); err != nil {
 			s.st.Event(ctx, id, "restart_failed", "compact: "+err.Error())
 			return
 		}

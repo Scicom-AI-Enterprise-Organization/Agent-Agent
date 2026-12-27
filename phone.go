@@ -114,7 +114,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		p := r.URL.Path
 		switch {
-		case p == "/hook" || p == "/health" || p == "/api/phone":
+		case p == "/hook" || p == "/wait" || p == "/health" || p == "/api/phone":
 			// hooks and device management belong to this machine alone
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return

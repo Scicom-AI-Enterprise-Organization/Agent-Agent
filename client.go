@@ -42,6 +42,10 @@ func runHook(cfg Config, args []string) {
 	if os.Getenv("AA_DISABLE") != "" || len(raw) == 0 {
 		return
 	}
+	if len(args) > 0 && args[0] == "--wait" {
+		runWait(cfg, raw)
+		return
+	}
 	var probe struct {
 		Event string `json:"hook_event_name"`
 	}

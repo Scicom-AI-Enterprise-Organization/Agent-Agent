@@ -24,6 +24,7 @@ type Config struct {
 	SmartWake  bool          // work out from the session itself when to check back and what to say then
 	WakeMax    time.Duration // never leave a waiting session unchecked longer than this
 	MsgWake    time.Duration // idle this long with unread messages -> watchdog wakes it
+	TypeQuiet  time.Duration // no key pressed in its terminal for this long -> nobody is typing there
 	Tick       time.Duration // watchdog period
 	Restore    bool          // reopen sessions after a reboot
 	Target     string        // where restores open: vscode | terminal
@@ -157,6 +158,7 @@ func loadConfig() Config {
 		SmartWake:  get("AA_SMART_WAKE", "1") != "0",
 		WakeMax:    dur("AA_WAKE_MAX", 2*time.Hour),
 		MsgWake:    dur("AA_MSG_WAKE", 20*time.Second),
+		TypeQuiet:  dur("AA_TYPE_QUIET", time.Minute),
 		Tick:       dur("AA_TICK", 15*time.Second),
 		Restore:    get("AA_RESTORE", "1") != "0",
 		Target:     get("AA_TARGET", defaultTarget()),

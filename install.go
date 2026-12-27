@@ -455,7 +455,11 @@ func editHooksFor(path, bin string, add bool, events []string, args string) (boo
 				h["timeout"] = 10
 			}
 			groups, _ := hooks[ev].([]any)
-			hooks[ev] = append(groups, map[string]any{"hooks": []any{h}})
+			list := []any{h}
+			if args == "" && (ev == "Stop" || ev == "SessionStart") { // what wakes the session later (wakeup.go)
+				list = append(list, map[string]any{"type": "command", "command": cmd + " --wait", "asyncRewake": true, "timeout": waitSecs})
+			}
+			hooks[ev] = append(groups, map[string]any{"hooks": list})
 		}
 		changed = !strings.Contains(string(raw), cmd) || changed
 	}
