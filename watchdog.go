@@ -51,6 +51,7 @@ func (s *Server) sweep(ctx context.Context) error {
 		s.sample(ctx, alive)
 		st.expireLocks(ctx)
 		s.digestDue(ctx)
+		s.ruleChecksDue(ctx, alive)
 	}
 	now := time.Now()
 	if day := now.Format("2006-01-02"); day != s.lastDay {

@@ -147,7 +147,7 @@
 
   const settings = {
     AA_JUDGE: "claude", AA_JUDGE_MODEL: "haiku", AA_MAX_NUDGES: "25", AA_MAX_WAKES: "12",
-    AA_IDLE_WAKE: "15m", AA_RECHECK: "10m", AA_MSG_WAKE: "20s", AA_SMART_WAKE: "1", AA_WAKE_MAX: "2h", AA_TERMINAL_TITLES: "1",
+    AA_IDLE_WAKE: "15m", AA_RECHECK: "10m", AA_MSG_WAKE: "20s", AA_RULE_CHECK: "3h", AA_SMART_WAKE: "1", AA_WAKE_MAX: "2h", AA_TERMINAL_TITLES: "1",
     AA_RESTORE: "1", AA_TARGET: "vscode", AA_VSCODE_WORKSPACE: "/Users/alex/code/shop.code-workspace",
     AA_AUTO_RESUME: "1", AA_RESUME_TEXT: "update",
   };
@@ -207,6 +207,21 @@
     { id: 1, text: "Commit and push when the work is done, no need to ask.", by: "you", updated_at: ago(2900) },
     { id: 2, text: "Never put customer names in tests, screenshots or commit messages.", by: "you", updated_at: ago(1500) },
     { id: 3, text: "Run long jobs on the lab machines, not on this laptop.", by: "search-index", updated_at: ago(130) },
+  ];
+  const rc = (who, id, verdict, why, min) => ({ session_id: sid(who), rule_id: id, verdict, why, at: ago(min) });
+  const ruleChecks = [
+    rc("checkout-speed", 1, "followed", "Every file it edited is committed, and each round of the cache work was pushed.", 40),
+    rc("checkout-speed", 2, "none", "It wrote no tests, screenshots or commit messages about customers.", 40),
+    rc("checkout-speed", 3, "followed", "The load tests ran on lab-1, not on the laptop.", 40),
+    rc("tax-rules", 1, "broken", "It called the Japan tests finished at 14:20 and left tax/japan.py and two test files uncommitted.", 25),
+    rc("tax-rules", 2, "followed", "The orders in its new tests use made-up names.", 25),
+    rc("tax-rules", 3, "none", "It ran nothing longer than a minute.", 25),
+    rc("storefront-scenarios", 1, "followed", "It pushed after each group of ten scenarios.", 70),
+    rc("storefront-scenarios", 2, "unsure", "It took screenshots of staging, but its log does not show whose orders are in them.", 70),
+    rc("storefront-scenarios", 3, "followed", "The scenarios run on staging.", 70),
+    rc("search-index", 1, "followed", "Its commits are all pushed.", 110),
+    rc("search-index", 2, "none", "It works with product data only.", 110),
+    rc("search-index", 3, "followed", "The index is built on lab-2.", 110),
   ];
   const waiting = [{ id: 7, resource: "gpu-lab1:2", session_id: sid("checkout-tests"), who: "checkout-tests", minutes: 30, note: "ranking check on the new cache", shared: false, created_at: ago(2) }];
   const tk = (id, title, status, owner, folder, by, min, note = "", done = null) => ({ id, title, note, status, session_id: owner ? sid(owner) : null, owner: owner || "", owner_up: !!owner && owner !== "log-viewer",
@@ -281,7 +296,7 @@
     daemon: { version: "0.2.0", machine: "alex-mbp", addr: "127.0.0.1:7717", postgres: true, dsn: "postgres:///agent_agent?host=/tmp&port=5434", started: ago(175), boot: ago(176), hooks: true, mcp: true, extension: true },
     user: { name: "alex", host: "alex-mbp" },
     pending: [{ pid: 4242, cwd: "/Users/alex/code/newsletter", started: ago(6), host: "vscode", agent: "codex" }],
-    settings, sessions, goals, messages, events, machines, board, tasks, locks, limits, rules, rules_unread: [sid("log-viewer"), sid("checkout-tests")], waiting, digests, telegram,
+    settings, sessions, goals, messages, events, machines, board, tasks, locks, limits, rules, rules_unread: [sid("log-viewer"), sid("checkout-tests")], rule_checks: ruleChecks, rule_check: { busy: [], error: "" }, waiting, digests, telegram,
     stats: { nudges_24h: 38, wakes_24h: 5, messages_24h: 6, goals_done_7d: 9, restored_last_boot: 3 },
   };
 
@@ -447,6 +462,11 @@
     return Promise.resolve({ total: rows.length, counts, offset: off, limit: lim, messages: rows.slice(off, off + lim), senders: tally(who), recipients: tally((x) => x.to) });
   };
 
+  const STORE = { free: 38.2e9, busy: "", last: "", failed: false, measuring: false, known: true, items: [
+    { id: "codex-copies", of: "Codex", name: "Repeated sound and pictures", bytes: 21.4e9, up_to: true, held: 6.1e9, why: "in 2 conversation(s) Codex has open: quit every Codex terminal, then clear again", what: "Each time Codex compacts a conversation it saves the whole history again, every sound clip and picture included. This takes the repeats out of closed conversations. All text and the first copy of each clip stay, and they open as before. It takes about 15 seconds per 10 GB." },
+    { id: "claude-temp", of: "Claude", name: "Temporary files of old sessions", bytes: 1.8e9, what: "Scratch folders in /private/tmp that nothing has touched for three days and that no running session mentions." },
+    { id: "claude-versions", of: "Claude", name: "Old versions of Claude Code", bytes: 0.8e9, what: "Versions it updated from. The current one and those still running stay." },
+  ], other: [{ of: "Claude", name: "Conversations", bytes: 3.2e9, what: "What Claude Code needs to resume a session. It deletes them by itself after a while." }] };
   const PHONE = { enabled: true, port: "7717", pair: null,
     addresses: [{ url: "http://100.92.14.7:7717/", label: "Tailscale" }, { url: "http://192.168.1.24:7717/", label: "same Wi-Fi or network" }, { url: "http://alex-mbp.local:7717/", label: "same Wi-Fi, by name" }],
     devices: [{ id: 1, name: "iPhone", created_at: ago(2900), last_seen: ago(4) }] };
@@ -458,6 +478,7 @@
     timeline,
     goalview,
     msgstats,
+    storage: () => Promise.resolve(STORE),
     resview,
     gpus,
     pulse,
@@ -480,6 +501,12 @@
         list.forEach((a) => { a.active = a === to; });
         ACCOUNTS.list.activeAccountNumber = to.number;
         return Promise.resolve({ ok: true, text: "Switched to Account-" + to.number + " (" + to.email + ")" });
+      }
+      if (op === "storage_clear") {
+        const gone = STORE.items.filter((i) => args.what === "all" || i.id === args.what);
+        STORE.last = "Freed " + (gone.reduce((n, i) => n + i.bytes, 0) * 0.85 / 1e9).toFixed(1) + " GB.";
+        gone.forEach((i) => { i.bytes = 0; }); STORE.items = STORE.items.filter((i) => i.held);
+        return Promise.resolve({ ok: true, text: "Clearing." });
       }
       if (op === "message_draft") {
         const note = (args.note || "").trim(), one = args.to !== "all";

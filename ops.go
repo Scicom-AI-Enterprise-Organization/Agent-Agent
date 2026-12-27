@@ -95,10 +95,20 @@ func (s *Server) caller(ctx context.Context, req opReq) (*Session, error) {
 		// the shared Codex server runs every session's MCP server: without a thread, tell them
 		// apart by folder. Never when it named one we do not know: that would be somebody else.
 		if list, err := s.st.SessionsMine(ctx); err == nil {
+			var below []*Session
 			for _, o := range list { // newest first
-				if o.Agent == "codex" && o.GoneSince == nil && sameDir(o.Cwd, req.Cwd) {
+				if o.Agent != "codex" || o.GoneSince != nil {
+					continue
+				}
+				if sameDir(o.Cwd, req.Cwd) {
 					return o, nil
 				}
+				if inDir(o.Cwd, req.Cwd) {
+					below = append(below, o)
+				}
+			}
+			if len(below) == 1 { // with more than one it would be a guess
+				return below[0], nil
 			}
 		}
 	}
@@ -238,6 +248,22 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			}
 		}
 		return s.boardOp(ctx, req.Op, me, a)
+
+	case "storage_clear": // clear what Claude Code and Codex no longer need on disk
+		return s.storageClear(ctx, a["what"])
+
+	case "rules_check": // read what sessions did against the rules
+		list, err := st.SessionsMine(ctx)
+		if err != nil {
+			return "", err
+		}
+		if to := a["session"]; to != "" && to != "all" {
+			if list, err = st.Resolve(ctx, to); err != nil {
+				return "", err
+			}
+		}
+		s.checkRulesNow(ctx, list)
+		return fmt.Sprintf("Checking %d session(s) against the rules.", len(list)), nil
 
 	case "rules", "rule_add", "rule_set", "rule_remove":
 		var me *Session

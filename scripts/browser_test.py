@@ -12,7 +12,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUPS = [["session page", "rules page"], ["send dialog", "messages page"],  # the page lists what the dialog sent
-          ["claude accounts", "activity page", "folders"], ["sessions page", "goals page"], ["task board", "resources page", "rename"], ["sessions map"]]
+          ["claude accounts", "activity page", "folders"], ["sessions page", "goals page"], ["task board", "storage", "resources page", "rename"], ["sessions map"]]
 if len(sys.argv) < 3:
     runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
     outs = [r.communicate()[0] for r in runs]
@@ -88,8 +88,8 @@ subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
 os.makedirs(os.path.join(WORK, "fakebin"))   # "claude" is a stand-in, for the button that has a model write the message
 shutil.copy(os.path.join(HERE, "fake_judge.py"), os.path.join(WORK, "fakebin", "claude"))
 shutil.copy(os.path.join(HERE, "fake_cswap.py"), os.path.join(WORK, "fakebin", "cswap"))  # claude-swap, for the accounts menu
-env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
-           AA_RESTORE="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
+env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
+           AA_RESTORE="0", AA_RULE_CHECK="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
 # Codex's quota comes from its rollouts: one turn's worth, written the way Codex writes it
 cxday = os.path.join(WORK, "home", ".codex", "sessions", time.strftime("%Y/%m/%d"))
 os.makedirs(cxday)
@@ -339,6 +339,31 @@ try:
         ok(v[2:3] and v[2].startswith("Push when it is <b>done</b> / 1 rule") and "read by 0 of" in v[2], "a rule added on the page shows, with who has read it", (v, log[-400:]))
         ok(v[4:5] and v[4].startswith("Push at the end / 1 rule"), "Change changes it", v)
         ok(v[6:7] and v[6].startswith(" / 0 rules") and sql("select count(*) from rules") == "0", "Remove takes it away", v)
+        post("/op", {"op": "rule_add", "args": {"text": "Always push"}}); post("/op", {"op": "rule_add", "args": {"text": "No names"}})
+        ids = sql("select id from rules order by id").split()
+        sql("insert into rule_checks values ('%s', %s, 'broken', 'It left <b>a.py</b> uncommitted.'), ('%s', %s, 'none', 'No occasion.')" % (SID, ids[0], SID, ids[1]))
+        TABLE = "(() => [...document.querySelectorAll('.rl-tbl tr')].map((r) => [...r.children].map((c) => (c.textContent || (c.querySelector('[aria-label]') || { getAttribute: () => '' }).getAttribute('aria-label')).trim()).filter(Boolean).join(',')).join(' | '))()"
+        v, log = browse("rules.html", TABLE, "document.querySelector('.rl-c').textContent", "(() => { document.querySelector('[data-who]').click(); return document.querySelector('.rl-why').textContent; })()",
+                        "(() => { document.querySelector('[data-tell]').click(); return document.querySelector('#sd-body').value; })()")
+        ok("EXCEPTION" not in log and v[:1] and "broken,no occasion" in v[0] and "%sAlways push,%sNo names" % tuple(ids) in v[0], "the table says who follows which rule", (v, log[-300:]))
+        ok(v[1:2] == ["broken by 1"], "…and each rule by how many", v)
+        ok(v[2:3] and "It left <b>a.py</b> uncommitted." in v[2], "a click on an agent shows the reasons", v)
+        ok(v[3:4] and "did not follow my rule %s" % ids[0] in v[3], "Tell it writes the message, and leaves sending to you", v)
+        for x in ids:
+            post("/op", {"op": "rule_remove", "args": {"id": x}})
+
+    if section("storage"):
+        d = os.path.join(env["AA_CLAUDE_TMP"], "111111111111"); os.makedirs(d, exist_ok=True)
+        with open(d + "/clip", "wb") as f:
+            f.write(os.urandom(5 << 20))
+        os.utime(d + "/clip", (time.time() - 9 * 86400,) * 2)
+        CARD = "(async () => { for (let i = 0; i < 40 && !document.querySelector('[data-clear=claude-temp]'); i++) await new Promise((r) => setTimeout(r, 250)); return document.querySelector('#storage').textContent.replace(/\\s+/g, ' '); })()"
+        ASK = "(() => { document.querySelector('[data-clear=claude-temp]').click(); return document.querySelector('.scrim:not([hidden])').textContent; })()"
+        GO = "(async () => { document.querySelector('.scrim:not([hidden]) [data-go]').click(); for (let i = 0; i < 40 && !/Freed/.test(document.querySelector('#st-now')?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 250)); return document.querySelector('#st-now').textContent; })()"
+        v, log = browse("settings.html", CARD, ASK, "document.body.isConnected", GO)
+        ok("EXCEPTION" not in log and v[:1] and "Temporary files of old sessions" in v[0], "Settings shows what can be cleared", (v, log[-400:]))
+        ok(v[1:2] and "cannot be undone" in v[1] and "5 MB" in v[1], "Clear asks first, with the size", v)
+        ok(v[3:4] == ["Freed 5 MB."] and not os.path.exists(d), "…then clears it and says how much that freed", v)
 
     if section("resources page"):
         post("/op", {"op": "claim", "session": SID, "args": {"resource": "lab-net", "shared": "true", "rate": "6 MB/s up"}})

@@ -21,8 +21,8 @@ subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], check
 subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
 
 TOKEN = "123456789:" + "A" * 35
-base = dict(os.environ, HOME=os.path.join(WORK, "home"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT),
-            AA_JUDGE="none", AA_RESTORE="0", AA_AUTO_RESUME="0", AA_TICK="2s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h",
+base = dict(os.environ, HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT),
+            AA_JUDGE="none", AA_RESTORE="0", AA_AUTO_RESUME="0", AA_RULE_CHECK="0", AA_TICK="2s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h",
             AA_DIGEST_AT="", AA_TELEGRAM_API="http://127.0.0.1:7791")
 procs = []
 os.makedirs(os.path.join(WORK, "sshbin"), exist_ok=True)
@@ -945,6 +945,7 @@ try:
         srv = os.path.join(procdir, "codex-srv"); os.makedirs(srv)
         os.symlink("/bin/bash", os.path.join(srv, "codex"))
         req = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}'
+        ch(C2, cx2, t2, "UserPromptSubmit", prompt="who am I")  # it has no process, so the watchdog may just have called it gone
         mout = subprocess.run([os.path.join(srv, "codex"), "-c", "cd %s && printf '%%s\\n' '%s' | %s mcp; true" % (cx2, req, BIN), "app-server"],
                               capture_output=True, text=True, env=dict(base, AA_ADDR="127.0.0.1:7796"), timeout=30).stdout
         name2 = sql("select name from sessions where id='%s'" % C2)
@@ -1051,6 +1052,85 @@ try:
         ok(until == day.strftime("%Y-%m-%d") + " 14:01", "a weekly limit is parked until the day and time it names, in its time zone", (until, events(WK, "limited")))
         time.sleep(3)
         ok("update" not in screen(wpane) and events(WK, "resumed") == "", "…and nothing is typed into it before then", (screen(wpane), events(WK, "resumed")))
+
+        print("who follows the rules")
+        op(7796, "rule_add", {"text": "Always push."})
+        rid = sql("select max(id) from rules")
+        FOLLOW, BREAK, LAZY = ("77777777-0000-0000-0000-0000000000%s" % x for x in ("d1", "d2", "d3"))
+        def did(sid, *lines):
+            now = datetime.now(timezone.utc) + timedelta(seconds=1)
+            tr = os.path.join(WORK, sid[-2:] + ".jsonl")
+            with open(tr, "a") as f:
+                f.write(json.dumps({"type": "assistant", "timestamp": "2020-01-01T00:00:00.000Z", "message": {"content": [{"type": "text", "text": "OLD WORK, before the rule"}]}}, separators=(",", ":")) + "\n")
+                for c in lines:
+                    f.write(json.dumps({"type": "assistant", "timestamp": now.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": c}}]}}, separators=(",", ":")) + "\n")
+            post(7796, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=sid, cwd="/tmp/" + sid[-2:], transcript_path=tr, source="startup"), "pid": 0, "pane": ""})
+        did(FOLLOW, "git commit -m x && git push"); did(BREAK, "echo left it uncommitted"); did(LAZY)
+        asked = open(JLOG).read().count("THE RULES:")
+        for sid in (FOLLOW, BREAK, LAZY):
+            r = op(7796, "rules_check", {"session": sid})
+        def verdicts():
+            return {c["session_id"]: c["verdict"] for c in get(7796, "/api/state")["rule_checks"] if str(c["rule_id"]) == rid}
+        end = time.time() + 15
+        while time.time() < end and not {FOLLOW, BREAK, LAZY} <= set(verdicts()):
+            time.sleep(0.3)
+        v = verdicts()
+        ok(r["ok"] and (v.get(FOLLOW), v.get(BREAK), v.get(LAZY)) == ("followed", "broken", "none"), "what a session did is read against the rules", v)
+        log = open(JLOG).read()
+        ok(log.count("THE RULES:") - asked == 2, "a session that did nothing since needs no model", log.count("THE RULES:") - asked)
+        ok("OLD WORK" not in log, "what it did before the rule was made is not held against it")
+        ok("rule %s: read in its log" % rid in events(BREAK, "rule_broken") and events(FOLLOW, "rule_broken") == "", "a broken rule is in the activity log", events(BREAK, "rule_broken"))
+        op(7796, "rule_set", {"id": rid, "text": "Never push."})
+        ok(verdicts() == {}, "a rule that changed has to be checked again", verdicts())
+        op(7796, "rule_remove", {"id": rid})
+
+        print("clearing storage")
+        home, tmproot = base["HOME"], base["AA_CLAUDE_TMP"]
+        vers = os.path.join(home, ".local/share/claude/versions"); os.makedirs(vers); os.makedirs(os.path.join(home, ".local/bin"), exist_ok=True)
+        def blob(path, days=9):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(os.urandom(3 << 20))
+            os.utime(path, (time.time() - days * 86400,) * 2)
+        blob(vers + "/1.0.1"); blob(vers + "/1.0.2"); blob(vers + "/1.0.3")
+        os.symlink(vers + "/1.0.3", os.path.join(home, ".local/bin/claude"))
+        blob(tmproot + "/111111111111/scratchpad/old"); blob(tmproot + "/222222222222/scratchpad/new", 0); blob(tmproot + "/333333333333/scratchpad/used")
+        with open(sql("select transcript from sessions where id='%s'" % FOLLOW), "a") as f:
+            f.write('{"type":"user","message":{"role":"user","content":"look in %s/s/333333333333/scratchpad"}}\n' % tmproot)
+        held = open(vers + "/1.0.2", "rb")  # a version that still runs
+        def stored(q="", want=lambda x: x["known"] and not x["measuring"] and not x["busy"]):
+            for _ in range(60):
+                x = get(7796, "/api/storage" + q); q = ""
+                if want(x):
+                    return x
+                time.sleep(0.25)
+            return x
+        x = stored(); ids = {i["id"]: i["bytes"] for i in x["items"]}
+        ok(set(ids) == {"claude-versions", "claude-temp"} and all(3e6 < b < 4e6 for b in ids.values()), "what nobody needs is found and measured", x)
+        ok(not op(7796, "storage_clear", {"what": "everything"})["ok"] and len(os.listdir(vers)) == 3, "an unknown name clears nothing")
+        r = op(7796, "storage_clear", {"what": "claude-versions"}); x = stored()
+        ok(r["ok"] and sorted(os.listdir(vers)) == ["1.0.2", "1.0.3"] and len(os.listdir(tmproot)) == 3, "one kind is cleared; the current version and the running one stay", (r, x, os.listdir(vers)))
+        r = op(7796, "storage_clear", {"what": "all"}); x = stored()
+        ok(sorted(os.listdir(tmproot)) == ["222222222222", "333333333333"], "folders used lately or by a running session stay", os.listdir(tmproot))
+        ok(x["items"] == [] and x["last"].startswith("Freed 3 MB") and not x["failed"], "it says what that freed", x)
+        held.close()
+
+        print("a message from Codex is signed by Codex")
+        CX = "77777777-0000-0000-0000-0000000000c9"
+        post(7796, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=CX, cwd="/tmp/cx", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
+        post(7796, "/hook", {"input": dict(hook_event_name="PostToolUse", session_id=CX, cwd="/tmp/cx/results/round1", transcript_path="", tool_name="Bash", tool_input={}), "pid": 0, "pane": "", "agent": "codex"})
+        r = post(7796, "/op", {"op": "send", "agent": "codex", "cwd": "/tmp/cx", "args": {"to": FOLLOW, "message": "from a subfolder"}})
+        ok(r["ok"] and sql("select from_session from messages where body='from a subfolder'") == CX, "it is known while its commands run in a subfolder", r)
+        r = post(7796, "/op", {"op": "send", "agent": "codex", "cwd": "/tmp/cxother", "args": {"to": FOLLOW, "message": "x"}})
+        ok(not r["ok"], "…but not from a folder that only starts the same", r)
+        CY = "77777777-0000-0000-0000-0000000000ca"
+        post(7796, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=CY, cwd="/tmp/cx/other", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
+        r = post(7796, "/op", {"op": "send", "agent": "codex", "cwd": "/tmp/cx", "args": {"to": FOLLOW, "message": "x"}})
+        ok(not r["ok"], "…nor when two sessions work below it: that would be a guess", r)
+        cenv = dict(base, AA_ADDR="127.0.0.1:7796", CODEX_THREAD_ID=CX)
+        # its own parent, so that the program running these tests is not taken for the sender
+        subprocess.run(["/bin/sh", "-c", '(%s send %s "by command" > %s/cli.log 2>&1 &) ; sleep 2' % (BIN, FOLLOW, WORK)], env=cenv)
+        ok(sql("select from_session from messages where body='by command'") == CX, "a message Codex sends with the command is not the user's", (sql("select from_session from messages where body='by command'"), open(WORK + "/cli.log").read()))
 
         print("waking without spoiling what is being typed")
         start("quiet", 7794, {"AA_TICK": "1s", "AA_MSG_WAKE": "1s", "AA_TYPE_QUIET": "7s", "TMUX_TMPDIR": tmuxdir})

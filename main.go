@@ -43,7 +43,7 @@ Everyday:
   agent-agent restart <session> [--model <model>] [--effort <level>]  restart it on another model or effort, same conversation
   agent-agent compact <session> [what to keep]  type /compact into it (when it stops, if it is working)
   agent-agent board                    shared facts and claimed resources
-  agent-agent rules                    what every agent follows: rules add <text> | change <number> <text> | rm <number>
+  agent-agent rules                    what every agent follows: rules add <text> | change <number> <text> | rm <number> | check [session]
   agent-agent resources                who uses which GPU, node or service, and who waits
   agent-agent resources release <resource> [session]
   agent-agent resources limit <resource> "<number> <unit>" [note] | unlimit <resource>

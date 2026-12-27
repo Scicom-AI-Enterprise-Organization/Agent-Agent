@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -50,6 +51,13 @@ type Server struct {
 	devs   []*device
 	devAt  time.Time
 	pair   *pairing
+
+	ruleBusy sync.Map     // sessions being read against the rules (rulecheck.go)
+	ruleWait sync.Map     // …and the ones in line for it
+	ruleOne  sync.Mutex   // checks nobody asked for run one at a time
+	ruleNext time.Time    // …and not before this, after one failed
+	ruleErr  atomic.Value // why the last one failed
+	store    storage      // what Claude and Codex keep on disk (storage.go)
 
 	waits waiters         // hooks waiting to wake their session (wakeup.go)
 	quit  <-chan struct{} // closed when the supervisor stops

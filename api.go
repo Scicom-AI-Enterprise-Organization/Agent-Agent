@@ -37,6 +37,7 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
     timeline: (session, days) => fetch("/api/timeline?session=" + encodeURIComponent(session) + "&days=" + days, { cache: "no-store" }).then(json),
     goalview: (range) => fetch("/api/goalview?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),
     msgstats: (days) => fetch("/api/msgstats?days=" + days, { cache: "no-store" }).then(json),
+    storage: (again) => fetch("/api/storage" + (again ? "?again=1" : ""), { cache: "no-store" }).then(json),
     resview: () => fetch("/api/resview", { cache: "no-store" }).then(json),
     gpus: () => fetch("/api/gpus", { cache: "no-store" }).then(json),
     pulse: () => fetch("/api/pulse", { cache: "no-store" }).then(json),
@@ -53,6 +54,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/phone", s.handlePhone)
 	mux.HandleFunc("POST /api/phone", s.handlePhone)
+	mux.HandleFunc("GET /api/storage", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, s.storageView(r.Context(), r.URL.Query().Get("again") != ""))
+	})
 	mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 		// the page asks who it is: this machine, or a paired device
 		out := map[string]any{"local": fromThisMachine(r)}
@@ -334,6 +338,10 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	ruleChecks, err := st.RuleChecks(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	behind := []string{} // live sessions that have not read the rules as they are now
 	if rows, err := st.db.Query(ctx, `SELECT id FROM sessions WHERE rules<>$1`, rulesMark(rules)); err == nil {
 		for rows.Next() {
@@ -404,7 +412,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	settings := map[string]string{
 		"AA_JUDGE": cfg.Judge, "AA_JUDGE_MODEL": cfg.JudgeModel,
 		"AA_MAX_NUDGES": itoa(cfg.MaxNudges), "AA_MAX_WAKES": itoa(cfg.MaxWakes),
-		"AA_IDLE_WAKE": shortDur(cfg.IdleWake), "AA_RECHECK": shortDur(cfg.Recheck), "AA_MSG_WAKE": shortDur(cfg.MsgWake),
+		"AA_IDLE_WAKE": shortDur(cfg.IdleWake), "AA_RECHECK": shortDur(cfg.Recheck), "AA_MSG_WAKE": shortDur(cfg.MsgWake), "AA_RULE_CHECK": shortDur(cfg.RuleCheck),
 		"AA_SMART_WAKE": bool01(cfg.SmartWake), "AA_WAKE_MAX": shortDur(cfg.WakeMax),
 		"AA_RESTORE": bool01(cfg.Restore), "AA_TARGET": cfg.Target, "AA_VSCODE_WORKSPACE": cfg.Workspace,
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
@@ -414,7 +422,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	return map[string]any{
 		"daemon": map[string]any{"version": version, "addr": cfg.Addr, "postgres": true, "dsn": maskDSN(cfg.DSN),
 			"started": s.started, "hooks": hooks, "mcp": mcp, "extension": ext, "machine": st.Machine},
-		"machines": machines, "board": facts, "tasks": tasks, "locks": locks, "limits": shareOut(limits, locks), "rules": rules, "rules_unread": behind, "waiting": waiting, "digests": digests, "telegram": s.tgStatus(),
+		"machines": machines, "board": facts, "tasks": tasks, "locks": locks, "limits": shareOut(limits, locks), "rules": rules, "rules_unread": behind, "rule_checks": ruleChecks, "rule_check": s.ruleState(), "waiting": waiting, "digests": digests, "telegram": s.tgStatus(),
 		"user":     map[string]string{"name": name, "host": strings.TrimSuffix(host, ".local")},
 		"settings": settings,
 		"sessions": sessions, "pending": s.pendingTerms(held), "goals": goals, "messages": messages, "events": events,
@@ -439,6 +447,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		case "AA_IDLE_WAKE", "AA_RECHECK", "AA_MSG_WAKE":
 			if d, err := time.ParseDuration(v); err != nil || d < 5*time.Second {
 				writeJSON(w, opResp{OK: false, Text: k + ": use a duration like 15m or 1h"})
+				return
+			}
+		case "AA_RULE_CHECK":
+			if d, err := time.ParseDuration(v); err != nil || (d != 0 && d < 10*time.Minute) {
+				writeJSON(w, opResp{OK: false, Text: k + ": use 0 (only when asked) or 10m and up, like 3h"})
 				return
 			}
 		case "AA_WAKE_MAX":

@@ -24,6 +24,7 @@ type Config struct {
 	SmartWake  bool          // work out from the session itself when to check back and what to say then
 	WakeMax    time.Duration // never leave a waiting session unchecked longer than this
 	MsgWake    time.Duration // idle this long with unread messages -> watchdog wakes it
+	RuleCheck  time.Duration // read a session against the rules at most this often; 0: only when asked
 	TypeQuiet  time.Duration // no key pressed in its terminal for this long -> nobody is typing there
 	Tick       time.Duration // watchdog period
 	Restore    bool          // reopen sessions after a reboot
@@ -63,7 +64,7 @@ func hostName() string {
 // settingKeys are the keys the dashboard may write to ~/.agent-agent/env.
 var settingKeys = []string{"AA_JUDGE", "AA_JUDGE_MODEL", "AA_INFER_MODEL", "AA_MAX_NUDGES", "AA_MAX_WAKES", "AA_IDLE_WAKE",
 	"AA_RECHECK", "AA_SMART_WAKE", "AA_WAKE_MAX", "AA_MSG_WAKE", "AA_RESTORE", "AA_TARGET", "AA_VSCODE_WORKSPACE", "AA_AUTO_RESUME", "AA_RESUME_TEXT",
-	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY", "AA_TERMINAL_TITLES"}
+	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY", "AA_TERMINAL_TITLES", "AA_RULE_CHECK"}
 
 // saveSettings rewrites the given keys in ~/.agent-agent/env and keeps every other line.
 func saveSettings(dir string, kv map[string]string) error {
@@ -158,6 +159,7 @@ func loadConfig() Config {
 		SmartWake:  get("AA_SMART_WAKE", "1") != "0",
 		WakeMax:    dur("AA_WAKE_MAX", 2*time.Hour),
 		MsgWake:    dur("AA_MSG_WAKE", 20*time.Second),
+		RuleCheck:  dur("AA_RULE_CHECK", 3*time.Hour),
 		TypeQuiet:  dur("AA_TYPE_QUIET", time.Minute),
 		Tick:       dur("AA_TICK", 15*time.Second),
 		Restore:    get("AA_RESTORE", "1") != "0",

@@ -229,6 +229,16 @@ CREATE TABLE IF NOT EXISTS rules (
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rules text NOT NULL DEFAULT '';
+-- whether it followed them, and how far its work has been read for that
+CREATE TABLE IF NOT EXISTS rule_checks (
+  session_id  text NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  rule_id     bigint NOT NULL REFERENCES rules(id) ON DELETE CASCADE,
+  verdict     text NOT NULL,
+  why         text NOT NULL DEFAULT '',
+  at          timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (session_id, rule_id)
+);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rules_checked timestamptz;
 -- the kanban on the board: pieces of work, which column they are in and who is on them
 CREATE TABLE IF NOT EXISTS tasks (
   id          bigserial PRIMARY KEY,

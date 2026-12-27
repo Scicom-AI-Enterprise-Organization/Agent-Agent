@@ -83,7 +83,18 @@ func callOp(cfg Config, op string, args map[string]string) (string, error) {
 func callAs(cfg Config, op string, args map[string]string) (string, error) {
 	var resp opResp
 	pid, agent := agentAncestor(os.Getppid())
-	if err := post(cfg, "/op", opReq{Op: op, PID: pid, Agent: agent, Args: args}, 30*time.Second, &resp); err != nil {
+	req := opReq{Op: op, PID: pid, Agent: agent, Args: args}
+	if agent != "claude" { // Codex names its thread in the commands it runs, whichever process runs them
+		for _, k := range []string{"CODEX_SESSION_ID", "CODEX_THREAD_ID"} {
+			if id := os.Getenv(k); id != "" {
+				req.Agent, req.Threads = "codex", append(req.Threads, id)
+			}
+		}
+		if req.Agent == "codex" {
+			req.Cwd, _ = os.Getwd()
+		}
+	}
+	if err := post(cfg, "/op", req, 30*time.Second, &resp); err != nil {
 		return "", fmt.Errorf("daemon not reachable at %s (%v). Is it running? `agent-agent status`", cfg.Addr, err)
 	}
 	if !resp.OK {
@@ -212,6 +223,8 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		switch {
 		case len(args) == 0:
 			out, err = callOp(cfg, "rules", nil)
+		case len(args) >= 1 && len(args) <= 2 && args[0] == "check":
+			out, err = callOp(cfg, "rules_check", map[string]string{"session": strings.Join(args[1:], "")})
 		case len(args) >= 2 && args[0] == "add":
 			out, err = callAs(cfg, "rule_add", map[string]string{"text": strings.Join(args[1:], " ")})
 		case len(args) >= 3 && args[0] == "change":
@@ -219,7 +232,7 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		case len(args) == 2 && args[0] == "rm":
 			out, err = callAs(cfg, "rule_remove", map[string]string{"id": args[1]})
 		default:
-			return errors.New("usage: agent-agent rules | rules add <text> | rules change <number> <text> | rules rm <number>")
+			return errors.New("usage: agent-agent rules | rules add <text> | rules change <number> <text> | rules rm <number> | rules check [session]")
 		}
 	case "tasks":
 		switch {
@@ -246,7 +259,7 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		if len(args) < 2 {
 			return errors.New("usage: agent-agent send <session|all> <text>")
 		}
-		out, err = callOp(cfg, "send", map[string]string{"to": args[0], "message": strings.Join(args[1:], " ")})
+		out, err = callAs(cfg, "send", map[string]string{"to": args[0], "message": strings.Join(args[1:], " ")})
 	case "model":
 		if len(args) < 2 {
 			return errors.New("usage: agent-agent model <session|all> <haiku|sonnet|opus|fable|model id|default>")

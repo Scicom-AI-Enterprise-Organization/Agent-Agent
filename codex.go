@@ -113,6 +113,15 @@ func agentAlive(s *Session) bool {
 	return claudeAlive(s.PID)
 }
 
+// inDir: dir is top or below it. A Codex session's folder moves along with its commands.
+func inDir(dir, top string) bool {
+	if sameDir(dir, top) {
+		return true
+	}
+	rel, err := filepath.Rel(top, dir)
+	return err == nil && top != "" && dir != "" && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
 func sameDir(a, b string) bool {
 	if a == "" || b == "" {
 		return false

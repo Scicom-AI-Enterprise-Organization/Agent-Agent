@@ -146,6 +146,10 @@ These notes reach a session at its next step. They never wake an idle one; a `se
 
 **Rules.** What you want of every session, whatever it works on (*commit and push when the work is done, no need to ask*), goes on the **Rules** page. Each Claude Code and Codex session gets the list when it starts and after its context is compacted, and the whole list again at its next step when it changes; nobody is woken for it. The page shows how many running sessions have read the current version. What you tell a session directly comes first, and so do a project's own instructions (CLAUDE.md, AGENTS.md, its notes) about that project. A session can write a rule down with `rule_add` when you ask it to, which you are notified of and which carries its name; changing and removing rules is yours alone. Rules are told, not enforced. Up to 40, of up to 600 characters.
 
+**Who follows the rules** is the table on the same page. After a session stops, Claude reads what it did since each rule was made (its commands, edits and replies), what git says about the folders it worked in, and the text of the papers it worked on, and answers per rule: followed, broken, no occasion, or can't tell, with the reason. It runs at most every `AA_RULE_CHECK` per session, only when the session did something new, and needs `AA_JUDGE=claude`; **Check now** does it at once. It only reports: **Tell it** writes a message for you to send. It can be wrong.
+
+**Storage** (Settings) shows what Claude Code and Codex left on this computer that nothing needs, and clears it when you press the button: old versions, temporary folders of old sessions, the desktop app's cache, and the repeats in Codex's conversation logs. Codex saves the whole history again each time it compacts, every sound clip and picture included, so a session that listens to audio can fill 10 GB. Clearing takes those repeats out of closed conversations; all text, the first copy of each clip and the newest saved history stay, so `codex resume` works as before. A conversation that is open is skipped: quit every Codex terminal first. Conversations, logins and settings are never deleted.
+
 **Resources.** Every session claims what it uses, so all of them (and you) can see who has what: GPUs as `gpu-<box>:<ids>` (`gpu-1024:4-6`), a whole node (`node-3`), ports, staging boxes, and outside services with limits such as `youtube`. A session is told so when it starts.
 
 - **Limits.** `limit_set` records a cap over all sessions together, such as `25 MB/s`, `10 MB/s up`, `20 requests/s` or `2 at a time`. Each session says its own share with its claim (`shared=true`, `rate="4 MB/s up"`) and is told what is left. The Resources page shows each cap with the agents that share it. A speed written only in a claim's note is read from there. Those holding a claim when a limit changes are told without being woken. Nothing slows a session down that takes more; it is told, and the page shows it in red. Only you can change a limit you set.
@@ -225,11 +229,11 @@ or **Open dashboard** in the menu bar.
 | the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
 | **Board** | the task kanban and shared facts |
 | **Resources** | who uses which GPU, node or service, grouped by box, who is waiting in line, and recent use |
-| **Rules** | what every agent has to follow, and how many have read it |
+| **Rules** | what every agent has to follow, how many have read it, and who follows it |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
 | **Digest** | the daily summary, and the last 24 hours on demand |
 | **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram |
-| **Settings** | everything below, plus Telegram and the list of machines |
+| **Settings** | everything below, storage to clear, plus Telegram and the list of machines |
 
 Goals, Messages and Resources stay within about a screen and a half: long lists scroll inside their own card. On a small window or a phone the cards stack.
 
@@ -256,6 +260,7 @@ agent-agent board                     # facts and claimed resources
 agent-agent resources                 # who uses what, and who waits
 agent-agent rules                     # what every session follows
 agent-agent rules add <text> | change <number> <text> | rm <number>
+agent-agent rules check [session]     # read what it did against the rules now
 agent-agent rename <session> <name>   # rename a session and its terminal tab
 agent-agent rename --terminals all    # name every terminal tab after its session
 agent-agent restart <session> [--model <m>] [--effort low|medium|high|xhigh|max]  # same conversation, new model or effort
@@ -357,6 +362,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_CHECK_TIMEOUT` | `2m` | how long a goal's check command may run |
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
 | `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
+| `AA_RULE_CHECK` | `3h` | read what a session did against the rules at most this often, after it stops; `0`: only when asked |
 | `AA_TYPE_QUIET` | `1m` | no key pressed in a session's terminal for this long: nobody is typing there, so it may be woken |
 | `AA_IDLE_WAKE` | `15m` | idle this long with a goal and unchecked, then looked at and woken |
 | `AA_SMART_WAKE` | `1` | work out from the session when to wake it and what to say; `0` = the goal text at fixed intervals |
@@ -427,6 +433,8 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `codexquota.go` | Codex's quota, read from its rollouts |
 | `folder.go` | sessions in the same folder: who is there, their goals, files both changed |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
+| `storage.go` | what Claude and Codex leave on disk, and clearing it |
+| `rulecheck.go` | who follows the rules, from what each session did |
 | `wakeup.go` | the hook that waits to wake its session, and keeping off a terminal somebody types in |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |

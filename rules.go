@@ -160,6 +160,7 @@ func (s *Server) ruleOp(ctx context.Context, op string, me *Session, a map[strin
 		if err := st.Exec(ctx, `UPDATE rules SET text=$2, by_name=$3, updated_at=now() WHERE id=$1`, old.ID, text, who); err != nil {
 			return "", err
 		}
+		_ = st.Exec(ctx, `DELETE FROM rule_checks WHERE rule_id=$1`, old.ID) // it says something else now
 		st.Event(ctx, "", "rule", "changed: "+text)
 		return fmt.Sprintf("Changed rule %d.", old.ID) + when, nil
 	}

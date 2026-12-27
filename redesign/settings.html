@@ -27,6 +27,7 @@
           <div class="facts"><span>Stored in <span class="mono">~/.agent-agent/env</span> on this machine</span><span>applied within 15 seconds, no restart</span></div>
         </div>
       </div>
+      <div id="s-storage" style="margin-top:20px"></div>
       <div class="sgrid" style="margin-top:20px">
         <div class="stack"><div id="s-goal"></div><div id="s-restore"></div><div id="s-daemon"></div></div>
         <div class="stack"><div id="s-phone"></div><div id="s-tg"></div><div id="s-digest"></div><div id="s-machines"></div></div>
@@ -139,9 +140,44 @@
     if (!editing($("#s-phone"))) { $("#s-phone").innerHTML = phoneCard(); UI.hydrate($("#s-phone")); }
   }
 
+  // what Claude and Codex keep on disk: measured behind the page, so it asks again while that runs
+  let ST = null, stTimer = 0;
+  const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
+  function storageCard() {
+    const x = ST, can = x.items.filter((i) => i.bytes > 0), sum = can.reduce((n, i) => n + i.bytes, 0), upTo = can.some((i) => i.up_to);
+    const row = (i, own) => `<div class="setting"><div><h3>${esc(i.name)} <span class="muted" style="font-weight:450">${esc(i.of)}</span></h3><div class="desc">${esc(i.what)}</div>
+        ${i.held ? `<div class="desc">${icon("lock")} ${gb(i.held)} ${esc(i.why)}.</div>` : ""}</div>
+      <div class="ctl"><b class="tnum">${i.bytes ? (i.up_to ? "up to " : "") + gb(i.bytes) : own ? "in use" : ""}</b>${own ? `<button class="btn sm" data-clear="${esc(i.id)}" ${x.busy || !i.bytes ? "disabled" : ""}>Clear</button>` : ""}</div></div>`;
+    const now = x.busy ? `Clearing ${esc(x.busy)}…` : !x.known ? "Measuring…" : x.last ? esc(x.last) : "";
+    return `<div class="card" id="storage"><div class="card-head"><div><h2>${icon("hard-drive")}Storage</h2><p>What Claude and Codex left on this computer that they no longer need.${x.free ? ` <b>${gb(x.free)}</b> free on the disk.` : ""} Conversations, logins and settings are kept.</p></div>
+        <div class="row" style="flex-wrap:wrap">${sum ? `<button class="btn primary" data-clear="all" ${x.busy ? "disabled" : ""}>${icon("trash-2")}Clear all, ${upTo ? "up to " : ""}${gb(sum)}</button>` : ""}<button class="btn" id="st-again" ${x.busy || x.measuring ? "disabled" : ""}>${icon("refresh-cw")}Measure again</button></div></div>
+      ${now ? `<div class="setting"><div class="full desc" id="st-now" style="max-width:none${x.failed ? ";color:var(--red-text)" : ""}">${now}</div></div>` : ""}
+      ${x.items.map((i) => row(i, true)).join("")}${x.known && !x.items.length ? `<div class="setting"><div class="full desc">Nothing to clear.</div></div>` : ""}
+      ${x.other.map((i) => row(i, false)).join("")}</div>`;
+  }
+  async function loadStorage(again) {
+    clearTimeout(stTimer);
+    try { ST = await AA.storage(again); } catch (e) { return; }
+    $("#s-storage").innerHTML = storageCard(); UI.hydrate($("#s-storage"));
+    if (ST.busy || ST.measuring) stTimer = setTimeout(loadStorage, 2000);
+  }
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#st-again")) return void loadStorage(true);
+    const b = e.target.closest("[data-clear]"); if (!b || !ST) return;
+    const list = ST.items.filter((i) => i.bytes > 0 && (b.dataset.clear === "all" || i.id === b.dataset.clear));
+    confirm({ title: list.length > 1 ? "Clear all of these?" : `Clear ${list[0].name.charAt(0).toLowerCase() + list[0].name.slice(1)}?`, action: "Clear", danger: true,
+      body: list.map((i) => `<b>${esc(i.name)}</b> (${esc(i.of)}), ${i.up_to ? "up to " : ""}${gb(i.bytes)}`).join("<br>") + "<br><br>This cannot be undone. What is in use is skipped.",
+      onConfirm: async () => {
+        let r; try { r = await AA.op("storage_clear", { what: b.dataset.clear }); } catch (err) { r = { ok: false, text: err.message }; }
+        if (!r.ok) toast("Not cleared: " + r.text, "triangle-alert");
+        loadStorage();
+      } });
+  });
+
   UI.page((st) => {
     const s = st.settings;
     loadPhone();
+    if (!ST) loadStorage();
     // the parts that change by themselves redraw; a part you are typing in does not
     if (!editing($("#s-tg"))) $("#s-tg").innerHTML = telegram(st);
     $("#s-machines").innerHTML = machines(st);
@@ -151,6 +187,7 @@
         <div class="card-head"><div><h2>${icon("target")}Keeping sessions on their goal</h2><p>When a session with a goal stops, the supervisor decides whether it is really done.</p></div></div>
         <div class="setting"><div><h3>Ask a model whether the goal is done</h3><div class="desc">A small model reads the goal and the session's last message, and answers done, keep going, waiting on a job, or needs you. It runs through your own <code>claude</code> login. Off: a session is pushed until it calls <code>goal_done</code> itself, or its check command passes.</div></div><div class="ctl">${sw("AA_JUDGE", s.AA_JUDGE !== "none")}</div></div>
         <div class="setting"><div><h3>Judge model</h3><div class="desc">The model that checks a goal, decides when to wake a session and writes what it is told. A small one keeps each check to a few seconds. This is the default: a session can have its own, chosen on its page, and the Sessions page sets one for all of them.</div></div><div class="ctl">${UI.dropdown({ attrs: 'data-k="AA_JUDGE_MODEL"', value: s.AA_JUDGE_MODEL, label: "Judge model", width: "120px", options: ["haiku", "sonnet", "opus", "fable"].concat(["haiku", "sonnet", "opus", "fable"].includes(s.AA_JUDGE_MODEL) ? [] : [s.AA_JUDGE_MODEL]).map((m) => [m, m]) })}</div></div>
+        <div class="setting"><div><h3>Check who follows the rules, at most every</h3><div class="desc">After a session stops, the model that suggests goals reads what it did against the rules on the <a href="rules.html">Rules page</a>. <code>0</code>: only when you press <b>Check now</b> there.</div></div><div class="ctl">${num("AA_RULE_CHECK", s.AA_RULE_CHECK, "per session")}</div></div>
         <div class="setting"><div><h3>Check command time limit</h3><div class="desc">A goal can carry a command that must exit 0 (<code>goal: … | check: pytest -q</code>). It runs every time the session stops, and the session waits for it. Up to 4 minutes.</div></div><div class="ctl">${num("AA_CHECK_TIMEOUT", s.AA_CHECK_TIMEOUT, "per run")}</div></div>
         <div class="setting"><div><h3>Stop pushing after</h3><div class="desc">Nudges per goal before it is marked <b>stalled</b> and you are told. A session that stops five times in the same place is stalled sooner. A prompt you type yourself resets the count.</div></div><div class="ctl">${num("AA_MAX_NUDGES", s.AA_MAX_NUDGES, "nudges")}</div></div>
         <div class="setting"><div><h3>Work out when to wake a session, and what to say</h3><div class="desc">A session that stops to wait on training, CI or a deploy is woken when that job should be done, going by what it said itself (<i>about 2 hours</i>, <i>done by 14:30</i>), and is told what it was waiting for and what to do with the result. A session found idle is read first, then told its next step. One that is waiting on you is never woken. Off: every wake-up is the goal text, at the fixed intervals below.</div></div><div class="ctl">${sw("AA_SMART_WAKE", s.AA_SMART_WAKE !== "0")}</div></div>

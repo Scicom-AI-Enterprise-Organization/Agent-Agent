@@ -625,7 +625,15 @@ func installMenubar(cfg Config, home string) error {
 	iconPNG, _ := extraFS.ReadFile("menubar/AppIcon.png")
 	apps := filepath.Join(home, "Applications")
 	dst := filepath.Join(apps, appName)
+	build := filepath.Join(cfg.Home, "build")
+	app := filepath.Join(build, appName)
 	run := func() error {
+		// Only one copy may exist: with a second one under the same id in a hidden folder, macOS
+		// refuses the app's notifications without ever asking.
+		if _, err := os.Stat(app); err == nil {
+			_ = exec.Command(lsregister, "-u", app).Run()
+			_ = os.RemoveAll(app)
+		}
 		_ = exec.Command("pkill", "-x", "AgentAgentMenu").Run()
 		return loadAgent(menuLabel, []string{filepath.Join(dst, "Contents", "MacOS", "AgentAgentMenu")}, nil, "", false)
 	}
@@ -636,8 +644,6 @@ func installMenubar(cfg Config, home string) error {
 	if have, _ := os.ReadFile(filepath.Join(dst, "Contents", "Resources", "build.stamp")); string(have) == stamp {
 		return run()
 	}
-	build := filepath.Join(cfg.Home, "build")
-	app := filepath.Join(build, appName)
 	_ = os.RemoveAll(app)
 	if err := os.MkdirAll(filepath.Join(app, "Contents", "MacOS"), 0o755); err != nil {
 		return err
@@ -687,10 +693,12 @@ func installMenubar(cfg Config, home string) error {
 		return fmt.Errorf("copy: %s", out)
 	}
 	// have macOS read the bundle again, so notifications show the icon straight away
-	_ = exec.Command("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-f", dst).Run()
+	_ = exec.Command(lsregister, "-f", dst).Run()
 	_ = os.RemoveAll(filepath.Join(apps, "Claude Sessions.app")) // the csr menu bar app this replaces
 	return run()
 }
+
+const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 // makeIcns turns the 1024 px app icon into the .icns a Mac bundle wants.
 func makeIcns(png []byte, tmp, out string) error {

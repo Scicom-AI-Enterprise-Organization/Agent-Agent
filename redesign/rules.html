@@ -28,13 +28,14 @@
         </div>
       </div>
 
-      <div class="card rl-new">
-        <label for="rt"><b>Add a rule</b></label>
-        <div class="rl-add"><textarea class="input" id="rt" rows="2" maxlength="600" placeholder="Commit and push when the work is done, no need to ask."></textarea><button class="btn primary" id="add"><i data-icon="plus"></i>Add</button></div>
-        <p class="hint">Every Claude Code and Codex session gets it: running ones at their next step, new ones when they start. Nobody is woken for it. What you tell a session directly, and a project's own CLAUDE.md, AGENTS.md or notes, come first.</p>
+      <div class="card" style="margin-top:18px"><div id="rules"></div>
+        <div class="rl-new">
+          <div class="rl-add"><textarea class="input" id="rt" rows="1" maxlength="600" aria-label="Add a rule" placeholder="Add a rule: commit and push when the work is done, no need to ask."></textarea><button class="btn primary" id="add"><i data-icon="plus"></i>Add</button></div>
+          <p class="hint">Every Claude Code and Codex session gets it at its next step, new ones when they start. Nobody is woken for it. What you tell a session directly, and a project's own CLAUDE.md, AGENTS.md or notes, come first.</p>
+        </div>
       </div>
 
-      <div class="card" style="margin-top:16px"><div id="rules"></div></div>
+      <div id="who"></div>
     </main>
   </div>
 </div>
@@ -47,17 +48,62 @@
   const { $, esc, icon, rel, clock, modal, confirm, run } = UI;
   let R = [];
 
+  // what the check found, worst first: icon, tone, the word in the table, the word in a count
+  const V = { broken: ["x", "bad", "broken", "broken by"], unsure: ["circle-help", "warn", "can't tell", "can't tell for"], followed: ["check", "good", "followed", "followed by"], none: ["minus", "", "no occasion", ""] };
+  const open = new Set();
+  const cell = (v, short) => short && v === "none" ? `<span class="rv" role="img" aria-label="no occasion">${icon("minus", "sm")}</span>` : v ? `<span class="rv ${V[v][1]}">${icon(V[v][0], "sm")}<span>${V[v][2]}</span></span>` : `<span class="rv"><span>not checked</span></span>`;
+
+  function who(st, L, behind) {
+    if (!R.length || !L.length) return "";
+    const C = new Map((st.rule_checks || []).map((c) => [c.session_id + " " + c.rule_id, c])), of = (s, r) => C.get(s.id + " " + r.id);
+    const job = st.rule_check || {}, busy = new Set(job.busy || []), every = (st.settings || {}).AA_RULE_CHECK || "";
+    const worst = (s) => ["broken", "unsure", "followed", "none"].findIndex((v) => R.some((r) => (of(s, r) || {}).verdict === v));
+    const rank = (s) => { const w = worst(s); return w < 0 ? 9 : w; };
+    const rows = L.slice().sort((a, b) => rank(a) - rank(b) || (a.num || 0) - (b.num || 0)).map((s) => {
+      const seen = R.map((r) => of(s, r)).filter(Boolean), at = seen.map((c) => c.at).sort().pop();
+      const main = `<tr data-click data-who="${s.id}" class="${open.has(s.id) ? "open" : ""}"><td class="exp">${icon("chevron-right", "sm")}</td>
+        <td><button class="linkish t" aria-expanded="${open.has(s.id)}">${s.num ? `<span class="rl-num">#${s.num}</span> ` : ""}${esc(s.name)}</button><span class="s">${busy.has(s.id) ? "being checked…" : behind.has(s.id) ? "has not read them yet" : at ? `checked ${rel(at)}` : "not checked yet"}</span></td>
+        ${R.map((r) => { const c = of(s, r); return `<td data-label="${r.id}. ${esc(r.text)}" title="${esc(c ? c.why : "")}">${cell(c && c.verdict, true)}</td>`; }).join("")}</tr>`;
+      return main + (open.has(s.id) ? `<tr class="detail"><td></td><td colspan="${R.length + 1}"><ul class="rl-why">${R.map((r) => { const c = of(s, r); return `<li><span class="rl-n">${r.id}</span>${cell(c && c.verdict)}<span>${c ? esc(c.why) : "Not checked yet."}</span></li>`; }).join("")}</ul></td></tr>` : "");
+    }).join("");
+    const bad = L.flatMap((s) => R.map((r) => ({ s, r, c: of(s, r) })).filter((x) => x.c && x.c.verdict === "broken"));
+    return `<div class="sec-head rl-head"><div><h2>Who follows them</h2><p>Claude reads what each agent did since a rule was made: its commands, edits and replies, what git says, and the papers it worked on.${every && every !== "0s" ? ` It does so after the agent stops, at most every ${esc(every)}.` : ""} A dash: it never came up. It can be wrong, so click an agent for the reasons.</p></div>
+        <button class="btn" id="check" ${busy.size ? "disabled" : ""}>${icon("rotate-cw")}${busy.size ? `Checking ${busy.size}…` : "Check now"}</button></div>
+      ${job.error ? `<p class="hint rl-err">${icon("triangle-alert", "sm")}The last check failed. ${esc(job.error)}</p>` : ""}
+      ${bad.map(({ s, r, c }) => `<div class="rl-bad">${icon("triangle-alert")}<div><b>${esc(s.name)}</b> broke rule ${r.id}, <i>${esc(r.text)}</i><div class="hint">${esc(c.why)}</div></div><button class="btn sm" data-tell="${s.id}" data-r="${r.id}">${icon("send", "sm")}Tell it</button></div>`).join("")}
+      <div class="tbl-card rl-tbl"><table class="tbl"><thead><tr><th></th><th>Agent</th>${R.map((r) => `<th title="${esc(r.text)}"><span class="rl-n">${r.id}</span><span class="rl-h">${esc(r.text)}</span></th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+
   UI.page((st) => {
     R = st.rules || [];
-    const behind = new Set(st.rules_unread || []), L = UI.live(st), late = L.filter((s) => behind.has(s.id));
+    const behind = new Set(st.rules_unread || []), L = UI.live(st), late = L.filter((s) => behind.has(s.id)), up = new Set(L.map((s) => s.id));
+    const n = (id, v) => (st.rule_checks || []).filter((c) => c.rule_id === id && c.verdict === v && up.has(c.session_id)).length;
     $("#facts").innerHTML = `<span><b>${R.length}</b> rule${R.length === 1 ? "" : "s"}</span>` + (!L.length || (!R.length && !late.length) ? ""
       : late.length ? `<span title="${esc(late.map((s) => s.name).join(", "))}"><span>read by <b>${L.length - late.length}</b> of ${L.length} running agents, the others read ${R.length === 1 ? "it" : "them"} at their next step</span></span>`
         : `<span><span>read by all <b>${L.length}</b> running agents</span></span>`);
     const html = R.map((r) => `<div class="rl" data-rule="${r.id}"><span class="rl-n">${r.id}</span><div><div class="rl-t">${esc(r.text)}</div>
       <div class="hint">${r.by === "you" ? "by you" : `written down by <b>${esc(r.by)}</b>`}, <time title="${esc(clock(r.updated_at))}">${rel(r.updated_at)}</time></div></div>
+      <div class="rl-c">${["broken", "unsure", "followed"].map((v) => { const k = n(r.id, v); return k ? `<span class="rv ${V[v][1]}">${icon(V[v][0], "sm")}<span>${V[v][3]} ${k}</span></span>` : ""; }).join("")}</div>
       <div class="rl-b"><button class="btn sm ghost" data-edit="${r.id}">${icon("pencil", "sm")}Change</button><button class="btn sm ghost" data-rm="${r.id}">${icon("trash-2", "sm")}Remove</button></div></div>`).join("")
       || `<div class="empty" style="border:0"><div class="ic">${icon("scale")}</div><h3>No rules yet</h3><p>Write down what you keep telling every agent, one rule at a time. A rule for one project belongs in that project's CLAUDE.md or AGENTS.md.</p></div>`;
     if ($("#rules").innerHTML !== html) $("#rules").innerHTML = html;
+    const w = who(st, L, behind);
+    if ($("#who").dataset.was !== w) { $("#who").innerHTML = w; $("#who").dataset.was = w; }
+  });
+
+  $("#who").addEventListener("click", (e) => {
+    const st = UI.state(), tell = e.target.closest("[data-tell]"), row = e.target.closest("[data-who]");
+    if (e.target.closest("#check")) return run(null, "rules_check", { session: "all" }, "Reading what they did. The table fills in as it goes", "scale");
+    if (tell) {
+      const s = st.sessions.find((x) => x.id === tell.dataset.tell), r = R.find((x) => String(x.id) === tell.dataset.r), c = (st.rule_checks || []).find((x) => x.session_id === s.id && x.rule_id === r.id);
+      $("#sd-body", UI.sendDialog(s.name)).value = `You did not follow my rule ${r.id}, "${r.text}". What was found: ${c.why} Put it right, or tell me why it is right as it is.`;
+      return;
+    }
+    if (!row) return;
+    open.has(row.dataset.who) ? open.delete(row.dataset.who) : open.add(row.dataset.who);
+    const had = document.activeElement && document.activeElement.closest("[data-who]"), id = row.dataset.who, late = new Set(st.rules_unread || []);
+    $("#who").innerHTML = $("#who").dataset.was = who(st, UI.live(st), late);
+    if (had) $(`[data-who="${id}"] button`).focus();
   });
 
   async function add() {
