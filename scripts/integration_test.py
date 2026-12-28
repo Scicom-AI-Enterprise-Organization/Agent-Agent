@@ -249,6 +249,19 @@ try:
     g = get(7799, "/api/gpus")
     ok([b["box"] for b in g["boxes"]] == ["b300-node4", "b300-node3"] and [x["busy"] for x in g["boxes"][0]["gpus"]] == [True, False, True] + [False] * 5 and "refused" in g["boxes"][1]["err"], "the dashboard gets every GPU's state, and why a box did not answer", g)
     ok("secret" not in json.dumps(g) + r["text"], "nothing else of a command line gets out", g)
+    for _ in range(160):  # the GPUs of a box with a claim on it are written down at the watchdog's next round
+        if sql("select count(*) from gpu_samples") != "0":
+            break
+        time.sleep(0.25)
+    time.sleep(1)
+    nameA_ = sql("select name from sessions where id='%s'" % A)
+    rows = sql("select distinct gpu, gpu || ':' || util || ':' || holder from gpu_samples where box='b300-node4' order by gpu").split("\n")
+    rows = [x.split("|")[1] for x in rows if "|" in x]
+    ok(len(rows) == 8 and rows[2] == "2:90:" + nameA_ and rows[0] == "0:0:" and sql("select count(*) from gpu_samples where box='b300-node3'") == "0", "the GPUs of a claimed box are written down, with who holds which", rows)
+    h = get(7799, "/api/history?range=24h")
+    ok(sorted(h) == ["cards", "context", "gpus", "range", "rules", "step", "tokens"] and h["step"] == "hour" and len(h["tokens"]["buckets"]) == 24 and h["tokens"]["sessions"] == [] and h["context"]["sessions"] == [], "the history has every part, and empty lists where nothing was recorded", {k: h[k] for k in h if k not in ("tokens", "gpus")})
+    hg = h["gpus"]
+    ok([b["box"] for b in hg["boxes"]] == ["b300-node4"] and len(hg["boxes"][0]["gpus"]) == 8 and hg["boxes"][0]["gpus"][2]["cells"][0]["util"] == 90 and [(c["holder"], c["box"], c["idle_hours"], c["claimed_hours"] > 0) for c in hg["claims"]] == [(nameA_, "b300-node4", 0, True)], "…and the history says how hard they worked and what a claim left idle", hg["claims"])
     os.remove(boxfile)
     for _ in range(120):  # the watchdog's next round, late on a busy computer
         if not get(7799, "/api/gpus")["boxes"]:
@@ -284,6 +297,13 @@ try:
     ok(op(7799, "task_update", {"id": "2", "status": "blocked", "assign": "nobody"})["ok"] and sql("select status, session_id is null from tasks where id=2") == "blocked|t", "the human moves and unassigns a card")
     ok(op(7799, "task_delete", {"id": "2"})["ok"] and sql("select count(*) from tasks") == "1", "the human removes one")
     ok("task_add" in hook(7799, "SessionStart", B, "/tmp/projB", source="resume")["hookSpecificOutput"]["additionalContext"], "a starting session is told about the task board")
+    mv = sql("select task_id || ':' || from_status || '>' || to_status || ':' || by_name from task_moves order by id").split("\n")
+    ok(mv == ["1:>todo:" + nameA, "2:>doing:" + nameA, "1:todo>doing:" + nameB, "1:doing>done:" + nameB, "2:doing>blocked:you", "2:blocked>removed:you"], "every move of a card is kept, also of one that was removed", mv)
+    t1 = [t for t in get(7799, "/api/state")["tasks"] if t["id"] == 1][0]
+    ok(t1["since"] > t1["created_at"] and t1["since"][:19] == t1["done_at"][:19], "a card says since when it is in its column", t1)
+    hc = get(7799, "/api/history?range=7d")["cards"]
+    ok([c["status"] for c in hc["columns"]] == ["todo", "doing", "blocked"] and [c["n"] for c in hc["columns"]] == [1, 2, 1] and hc["buckets"][-1] == dict(hc["buckets"][-1], todo=0, doing=0, blocked=0, done=1) and len(hc["buckets"]) == 7 and {c["id"] for c in hc["longest"]} == {1, 2},
+       "the history counts the stays that ended, the longest ones, and the cards in each column", hc)
 
     print("agent numbers and names")
     N = "dddddddd-0000-0000-0000-00000000000%d"
@@ -1088,6 +1108,29 @@ try:
         r = op(7796, "send", {"to": "#" + sql("select num from sessions where id='%s'" % CE), "message": "are you there"})
         ok(r["ok"] and "has closed" in r["text"] and name2 in r["text"], "writing to it says that it has closed, and who runs there now", r)
         sql("delete from messages where body='are you there'")
+
+        print("history: tokens read from a transcript")
+        TK, tkp, tkh = session()
+        ttr = os.path.join(WORK, "w%d.jsonl" % made[0])
+        use = lambda mid, i, o: json.dumps({"type": "assistant", "isSidechain": False, "message": {"id": mid, "model": "claude-test", "usage": {"input_tokens": i, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 50, "output_tokens": o}, "content": []}}) + "\n"
+        with open(ttr, "a") as f:
+            f.write(use("m1", 10, 5) + use("m1", 10, 5) + use("m2", 20, 7))  # one message is written as several lines
+        seen = lambda: sql("select input || '|' || cached || '|' || cache_write || '|' || output || '|' || ctx from token_samples where session_id='%s' order by at desc limit 1" % TK)
+        for _ in range(100):
+            if seen():
+                break
+            time.sleep(0.25)
+        ok(seen() == "30|2000|100|12|1070", "what a session used is read from its transcript, each message once, with the size of its context", seen())
+        with open(ttr, "a") as f:
+            f.write(use("m3", 5, 3))
+        for _ in range(100):
+            if seen().startswith("35|"):
+                break
+            time.sleep(0.25)
+        hs = get(7796, "/api/history?range=24h")
+        mine = [x for x in hs["tokens"]["sessions"] if x["id"] == TK]
+        ok(seen() == "35|3000|150|15|1055" and mine and (mine[0]["input"], mine[0]["output"], mine[0]["agent"]) == (35, 15, "claude") and sum(b["claude"]["output"] for b in hs["tokens"]["buckets"]) >= 15
+           and [c["peak_tokens"] for c in hs["context"]["sessions"] if c["id"] == TK] == [1070], "only the new lines are read the next time, and the history adds it up by session and by hour", (seen(), mine))
 
         print("the direct line: waking for a question, and a partner without a terminal")
         # the base setting wakes for messages after ten hours: a question does not wait for that

@@ -380,13 +380,21 @@ try:
         WHERE = "(() => [...document.querySelectorAll('#where .hb-name')].map((x) => x.textContent).join(','))()"
         AGENT = "(() => { document.querySelector('#by [data-by=\"agent\"]').click(); return 'clicked'; })()"
         USE = "(() => [...document.querySelectorAll('#use-claude .legend span')].map((x) => x.textContent).join('|'))()"
-        FLOW = "(() => [...document.querySelectorAll('#flow .endl')].map((x) => x.textContent).join('|'))()"
+        FLOW = "(() => [...document.querySelectorAll('#flow .legend span')].map((x) => x.textContent).join('|'))()"
         v, log = browse("metrics.html", DRAWN, CELLS, SNAGS, PICK, SNAGS, WHERE, AGENT, WHERE, USE, FLOW, size=(1400, 900))
         ok("EXCEPTION" not in log and v[0] == "act:1 heat:1 push:1 snag-t:1 flow:1 use-claude:1 took:1 pushed:1 snags:1 asks:1 where:1", "the Metrics page draws every chart", (v[:1], log[-600:]))
         ok(re.match(r"[3-5] cells, 2 days", v[1] or ""), "a cell for every hour that was sampled, a row a day", v[1])
         ok(v[2].startswith("Stopped by an error=2 Usage limit=1 / Everything on the left") and v[3] == "clicked" and "/ Usage limit: a session hit" in v[4], "what got in the way is ranked, and picking one shows when it happened", v[2:5])
         ok(v[5].split(",")[0] == "clickproj" and v[7].split(",")[0] == "Claude Code", "the work is added up by folder, and by agent, the most first", v[5:8])
-        ok(v[8] == "5 hours|7 days|Low at 90%" and v[9] == "Open 1|Finished 0", "the limits of the account in use and the cards on the board are drawn as lines", v[8:])
+        ok(v[8] == "5 hours|7 days|Low at 90%" and v[9] == "To do|In progress|Blocked|Finished", "the limits of the account in use and the cards on the board are drawn as lines", v[8:])
+        sql("insert into token_samples (at, session_id, machine, agent, model, input, cached, cache_write, output, ctx, ctx_max) select date_trunc('minute', now()) - (i * 20 || ' minutes')::interval, '%s', '%s', 'claude', 'claude-test', 9000 - i * 1000, 500000 - i * 50000, 3000, 6000 - i * 500, 150000 - i * 12000, 0 from generate_series(0, 5) i" % (SID, mach))
+        sql("insert into task_moves (task_id, at, from_status, to_status, by_name, title, folder) select id, now() - interval '3 hours', '', 'blocked', 'you', title, folder from tasks where title='draw the charts'")
+        sql("insert into task_moves (task_id, at, from_status, to_status, by_name, title, folder) select id, now() - interval '1 hours', 'blocked', 'todo', 'you', title, folder from tasks where title='draw the charts'")
+        HIST = "(() => ['tok', 'ctx', 'rule'].map((k) => k + ':' + document.querySelectorAll('#' + k + ' svg.chart, #' + k + ' .chart-none').length).join(' ') + ' ' + ['tok-by', 'gpu-idle', 'stay', 'direct'].map((k) => k + ':' + document.querySelectorAll('#' + k + ' .hbars, #' + k + ' .chart-none').length).join(' '))()"
+        TOKBY = "(() => [...document.querySelectorAll('#tok-by .hb')].map((b) => b.querySelector('.hb-name').textContent + '=' + b.querySelector('b').textContent).join(',') + ' / ' + [...document.querySelectorAll('#stay .hb')].map((b) => b.querySelector('.hb-name').textContent + '=' + b.querySelector('b').textContent).join(',') + ' / ' + document.querySelectorAll('#stays tr').length + ' / ' + [...document.querySelectorAll('#flow .legend span')].map((x) => x.textContent).join('|'))()"
+        v, log = browse("metrics.html", HIST, TOKBY, size=(1400, 900))
+        ok("EXCEPTION" not in log and v[0] == "tok:1 ctx:1 rule:1 tok-by:1 gpu-idle:1 stay:1 direct:1", "the Metrics page draws the histories", (v[:1], log[-600:]))
+        ok(v[1] == sql("select name from sessions where id='%s'" % SID) + "=18 k / Blocked=2 h / 1 / To do|In progress|Blocked|Finished", "tokens are added up by session, and a card's stays by column", v[1:])
         v, log = browse("metrics.html?range=30d", "(() => document.querySelector('#range [aria-pressed=true]').textContent + ' / ' + document.querySelectorAll('#heat .tview tbody tr').length + ' / ' + [...document.querySelectorAll('#use-claude .legend span')].map((x) => x.textContent)[0])()")
         ok(v == ["30 days / 7 / 5 hours, highest of the day"] and "EXCEPTION" not in log, "the range is in the address; a month is seven weekdays", (v, log[-300:]))
 
@@ -410,10 +418,12 @@ try:
         COLS = "(() => [...document.querySelectorAll('#kanban .kcol')].map((c) => c.dataset.col + ':' + [...c.querySelectorAll('.kc[data-task] .kc-t')].map((t) => t.textContent).join(',')).join(' | '))()"
         MOVE = "(() => { const b = document.querySelector('#kanban [data-mv][data-to=\"doing\"]'); if (!b) return 'no move button'; b.click(); return 'clicked'; })()"
         ADD = "(() => { document.querySelector('#add-task').click(); const s = document.querySelector('.scrim:not([hidden])'); s.querySelector('#tt').value = 'write it up'; s.querySelector('[data-go]').click(); return 'clicked'; })()"
-        v, log = browse("board.html", COLS, MOVE, COLS, ADD, COLS)
+        CARD = "(() => { const c = document.querySelector('#kanban .kc[data-task]'); return [...document.querySelectorAll('#kb-proj .kb-p')].map((b) => b.firstChild.textContent).join('|') + ' / ' + c.querySelector('.kc-meta').textContent.replace(/\\s+/g, ' ').trim() + ' / ' + document.querySelectorAll('#kanban [data-add]').length; })()"
+        v, log = browse("board.html", COLS, MOVE, COLS, ADD, COLS, CARD)
         ok("EXCEPTION" not in log and v[:1] == ["todo:label the new speakers | doing: | blocked: | done:"], "the card is in To do", (v, log))
         ok(v[2:3] == ["todo: | doing:label the new speakers | blocked: | done:"] and sql("select status from tasks where title='label the new speakers'") == "doing", "Move to in progress moves it", v)
         ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
+        ok(re.match(r"All projects(\|.+)? / Nobody yet .*#\d+ / 3$", v[5] or ""), "projects are chips, a card says who is on it and since when, and a lane can be added to", v[5:])
 
     if section("rules page"):
         LIST = "(() => [...document.querySelectorAll('#rules .rl[data-rule]')].map((r) => r.querySelector('.rl-t').textContent).join(' | ') + ' / ' + document.querySelector('#facts').textContent)()"

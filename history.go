@@ -329,13 +329,13 @@ func (s *Server) sampleGPUs(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		g.sampled = at
 		byBox := claimedBoxes(locks, now)
 		for _, box := range boxes {
 			claims := byBox[box.Name]
 			if len(claims) == 0 || len(box.SSH) == 0 {
 				continue
 			}
+			g.sampled = at // only once something was claimed: a claim made later in these five minutes is still read
 			for _, b := range s.gpuStates(30*time.Second, box.Name) {
 				if b.Err != "" || b.At.Before(now.Add(-gpuFresh)) {
 					continue
