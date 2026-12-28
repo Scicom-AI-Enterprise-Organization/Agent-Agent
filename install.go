@@ -299,7 +299,10 @@ func signFixed(path string) {
 		return
 	}
 	const id = "com.scicom.agent-agent"
-	_ = exec.Command("codesign", "-s", "-", "--force", "--identifier", id, "--requirements", `=designated => identifier "`+id+`"`, path).Run()
+	out, err := exec.Command("codesign", "-s", "-", "--force", "--identifier", id, "--requirements", `=designated => identifier "`+id+`"`, path).CombinedOutput()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "  ! could not sign the program (%v: %s): macOS may ask for your folders again after this update\n", err, strings.TrimSpace(string(out)))
+	}
 }
 
 func readKV(path string) map[string]string {
