@@ -67,7 +67,7 @@
     const l = lane(s), [t, why] = held(s), text = line(s), p = pulseOf(s), small = l === "quiet" || l === "gone";
     const unread = s.unread ? `<span class="fl-un" title="${s.unread} unread message${s.unread > 1 ? "s" : ""}">${s.unread}</span>` : "";
     return `<a class="fl-t ${l}${small ? " sm" : ""}" href="session.html?id=${esc(s.id)}" data-peek="${esc(s.id)}" title="${esc(s.name + " · " + home(s.cwd) + "\n" + text)}">
-      <span class="fl-h">${opt.byFolder || small ? mark(l) : ""}<b>${esc(s.name)}</b>${unread}<time title="${esc(why)}">${t}</time></span>
+      <span class="fl-h">${opt.byFolder || small ? mark(l) : ""}<b>${esc(s.name)}</b>${s.lead ? `<span class="fl-lead" title="Leads its folder: gives out the work">${icon("flag")}</span>` : ""}${unread}<time title="${esc(why)}">${t}</time></span>
       <span class="fl-x">${esc(text)}</span>
       ${small ? "" : `<span class="fl-f">${strip(p.bar)}<span class="fl-d">${opt.byFolder ? STATE_WORD[l] : esc(base(s.cwd))}</span></span>`}
     </a>`;
@@ -116,7 +116,7 @@
     html += pendLine(opt.pending);
     put(el, html || (rows.length ? "" : opt.empty));
   }
-  const pendLine = (list) => !list.length ? "" : `<p class="fl-pend">${icon("code")}<span><b>${list.length} Codex terminal${list.length > 1 ? "s wait" : " waits"} for you to type:</b> ${list.map((p) => `<span title="${esc(pendTip(p))}">${esc(base(p.cwd))}</span>`).join(", ")}. Codex says nothing about a terminal until then, so ${list.length > 1 ? "they have" : "it has"} no name, goal or messages yet.</span></p>`;
+  const pendLine = (list) => !list.length ? "" : `<p class="fl-pend">${icon("code")}<span><b>${list.length} Codex terminal${list.length > 1 ? "s wait" : " waits"} for you to type:</b> ${list.map((p) => `<span title="${esc(pendTip(p))}">${esc(base(p.cwd))} ${UI.startBtn(p)}</span>`).join(", ")}. Codex says nothing about a terminal until then, so ${list.length > 1 ? "they have" : "it has"} no name, goal or messages yet.</span></p>`;
 
   // The bar over the page: how the fleet divides, and the filter.
   function bar(el, parts, on) {
@@ -158,7 +158,7 @@
       ${p.bar ? `<h3>Last three hours</h3>${strip(p.bar, "lg")}<div class="pk-ax"><span>${hhmm(pulse.from)}</span><span>${hhmm(pulse.until)}</span></div>` : ""}
       ${g ? `<h3>Goal</h3><p class="pk-g">${esc(g.text)}</p><div class="pk-m">${goalPill(g)}${s.goal ? `<span class="muted num">${g.nudges}/${g.max_nudges} nudges</span>` : ""}${paused(s) ? `<button class="gbtn go" data-act="unpause" data-id="${esc(s.id)}">${icon("play")}Resume</button>` : canPause(s) ? `<button class="gbtn" data-act="pause" data-id="${esc(s.id)}">${icon("pause")}Pause</button>` : ""}</div>${last ? `<p class="pk-l">${last.lead ? `<b>${esc(last.lead)}</b> ` : ""}${esc(last.text)} <time>${rel(last.at)}</time></p>` : ""}` : ""}
       ${talk.length ? `<h3>Messages</h3><ul class="pk-t">${talk.map((m) => `<li><span><b>${esc(m.from_id === s.id ? "to " + m.to : "from " + (m.from === "user" ? "you" : m.from))}</b><time>${rel(m.created_at)}</time></span><p title="${esc(m.body)}">${esc(m.body)}</p></li>`).join("")}</ul>` : ""}
-      <dl>${kv("Model", esc([UI.modelName(s.model), s.effort].filter(Boolean).join(" · ")))}${kv("Context", p.ctx ? Math.round(p.ctx / 1000) + "k tokens" : "")}${kv("Agent", s.agent === "codex" ? "Codex" : "Claude Code")}${kv("Machine", (st.machines || []).length > 1 ? esc(s.machine) : "")}${kv("Same folder", mates.map((x) => `<a href="session.html?id=${esc(x.id)}" data-peek="${esc(x.id)}">${esc(x.name)}</a>`).join(", "))}</dl>`;
+      <dl>${kv("Model", esc([UI.modelName(s.model), s.effort].filter(Boolean).join(" · ")))}${kv("Context", p.ctx ? Math.round(p.ctx / 1000) + "k tokens" : "")}${kv("Agent", (s.agent === "codex" ? "Codex" : "Claude Code") + (s.lead ? ", leads this folder" : ""))}${kv("Machine", (st.machines || []).length > 1 ? esc(s.machine) : "")}${kv("Same folder", mates.map((x) => `<a href="session.html?id=${esc(x.id)}" data-peek="${esc(x.id)}">${esc(x.name)}</a>`).join(", "))}</dl>`;
     put(el, html);
     el.hidden = false;
     el.scrollTop = fresh || id !== undefined ? 0 : top;

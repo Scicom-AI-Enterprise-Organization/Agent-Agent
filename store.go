@@ -241,6 +241,8 @@ CREATE TABLE IF NOT EXISTS rule_checks (
   PRIMARY KEY (session_id, rule_id)
 );
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rules_checked timestamptz;
+-- the user made it the lead of its folder (team.go)
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS lead boolean NOT NULL DEFAULT false;
 -- a button under it on Telegram: its text, a line break, what a tap sends back
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS button text NOT NULL DEFAULT '';
 -- the kanban on the board: pieces of work, which column they are in and who is on them
@@ -369,6 +371,7 @@ type Session struct {
 	Num                       int      // its short number: #17
 	Named                     bool     // false while the name only says which folder it started in
 	Aliases                   []string // names it had before, still reachable by them
+	Lead                      bool     // the user made it the lead of its folder
 }
 
 // Tag is how an agent is shown and addressed: "#17 search-index".
@@ -410,14 +413,14 @@ type Message struct {
 
 const sessionCols = `id, name, cwd, transcript, pid, tmux_pane, status, last_event, last_seen,
   idle_since, tools_since_stop, empty_stops, wakes, last_wake, mode, host, boot, gone_since,
-  resume_tries, resume_at, created_at, machine, limited_until, judge_model, agent, coalesce(num, 0), named, aliases`
+  resume_tries, resume_at, created_at, machine, limited_until, judge_model, agent, coalesce(num, 0), named, aliases, lead`
 
 func scanSession(r pgx.Row) (*Session, error) {
 	var s Session
 	err := r.Scan(&s.ID, &s.Name, &s.Cwd, &s.Transcript, &s.PID, &s.Pane, &s.Status, &s.LastEvent,
 		&s.LastSeen, &s.IdleSince, &s.ToolsSinceStop, &s.EmptyStops, &s.Wakes, &s.LastWake,
 		&s.Mode, &s.Host, &s.Boot, &s.GoneSince, &s.ResumeTries, &s.ResumeAt, &s.CreatedAt,
-		&s.Machine, &s.LimitedUntil, &s.JudgeModel, &s.Agent, &s.Num, &s.Named, &s.Aliases)
+		&s.Machine, &s.LimitedUntil, &s.JudgeModel, &s.Agent, &s.Num, &s.Named, &s.Aliases, &s.Lead)
 	if err != nil {
 		return nil, err
 	}
@@ -632,16 +635,21 @@ func (st *Store) inherit(ctx context.Context, s, prev *Session) *Session {
 	if _, err := tx.Exec(ctx, `UPDATE sessions SET num=-num WHERE id=$1`, prev.ID); err != nil {
 		return s
 	}
-	if _, err := tx.Exec(ctx, `UPDATE sessions SET num=$2, named=$3, aliases=$4 WHERE id=$1`, s.ID, prev.Num, prev.Named, prev.Aliases); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET num=$2, named=$3, aliases=$4, lead=$5 WHERE id=$1`, s.ID, prev.Num, prev.Named, prev.Aliases, prev.Lead); err != nil {
 		return s
 	}
-	if _, err := tx.Exec(ctx, `UPDATE sessions SET num=$2 WHERE id=$1`, prev.ID, s.Num); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET num=$2, lead=false WHERE id=$1`, prev.ID, s.Num); err != nil {
+		return s
+	}
+	// its cards too, and the news about the ones it gave out
+	if _, err := tx.Exec(ctx, `UPDATE tasks SET session_id=CASE WHEN session_id=$2 THEN $1 ELSE session_id END,
+		by_session=CASE WHEN by_session=$2 THEN $1 ELSE by_session END WHERE status <> 'done' AND $2 IN (session_id, by_session)`, s.ID, prev.ID); err != nil {
 		return s
 	}
 	if tx.Commit(ctx) != nil {
 		return s
 	}
-	s.Num, s.Named, s.Aliases = prev.Num, prev.Named, prev.Aliases
+	s.Num, s.Named, s.Aliases, s.Lead = prev.Num, prev.Named, prev.Aliases, prev.Lead
 	st.Event(ctx, s.ID, "renamed", fmt.Sprintf("carries on as #%d %s after a new conversation in the same terminal", s.Num, s.Name))
 	return s
 }

@@ -64,7 +64,7 @@ def open_dd(which):
     return "(() => { const dd = document.querySelector('input[data-jm=\"%s\"]')?.closest('.dd'); if (!dd) return 'no dropdown'; dd.querySelector('.dd-btn').click(); const m = dd.querySelector('.dd-menu'); return m.hidden ? 'menu did not open' : [...m.querySelectorAll('[data-dd]')].map((o) => o.textContent.trim()).join('|'); })()" % which
 def choose(which, model):
     return "(() => { const o = document.querySelector('input[data-jm=\"%s\"]')?.closest('.dd').querySelector('.dd-menu:not([hidden]) [data-dd=\"%s\"]'); if (!o) return 'no such option showing'; o.click(); return 'clicked'; })()" % (which, model)
-TOAST = "(() => (document.querySelector('.toast') || {}).textContent || 'no toast')()"
+TOAST = "(async () => { for (let i = 0; i < 20 && !document.querySelector('.toast'); i++) await new Promise((r) => setTimeout(r, 200)); return (document.querySelector('.toast') || {}).textContent || 'no toast'; })()"
 
 def browse(page, *steps, size=None):
     """Run the steps in the page; returns (what each step returned, the rest of the output)."""
@@ -92,7 +92,7 @@ shutil.copy(os.path.join(HERE, "fake_codex.py"), os.path.join(WORK, "fakebin", "
 from isolate import isolate, touched
 isolate(WORK)
 env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
-           AA_RESTORE="0", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
+           AA_RESTORE="0", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_BACKUP_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
 # Codex's quota comes from its rollouts: one turn's worth, written the way Codex writes it
 cxday = os.path.join(WORK, "home", ".codex", "sessions", time.strftime("%Y/%m/%d"))
 os.makedirs(cxday)
@@ -281,7 +281,7 @@ try:
         ok(v[:1] == ["30 of 31 messages / 1\u201325 of 30Page 1 of 2NewerOlder / 25"], "a from and to in the address filter the list", (v, log))
 
     if section("claude accounts"):
-        CHIPT = "(() => { const b = document.querySelector('#tb-acct [data-menu-toggle]'); return b ? b.getAttribute('title') : 'no account chip'; })()"
+        CHIPT = "(async () => { for (let i = 0; i < 30 && !document.querySelector('#tb-acct [data-menu-toggle]'); i++) await new Promise((r) => setTimeout(r, 200)); const b = document.querySelector('#tb-acct [data-menu-toggle]'); return b ? b.getAttribute('title') : 'no account chip'; })()"
         OPEN = "(() => { document.querySelector('#tb-acct [data-menu-toggle]').click(); return 'clicked'; })()"
         MENU = "(() => { const m = document.querySelector('#tb-acct .menu:not([hidden])'); if (!m) return 'menu closed'; return [...m.querySelectorAll('.arow')].map((r) => r.querySelector('strong').textContent + (r.classList.contains('on') ? '*' : '') + ':' + r.querySelectorAll('.aw').length + ':' + !!r.querySelector('[data-acct-switch]')).join(' | '); })()"
         SWITCH = "(() => { const b = document.querySelector('#tb-acct [data-acct-switch]'); if (!b) return 'no Switch'; b.click(); return (document.querySelector('.scrim:not([hidden]) h2') || {}).textContent || 'no dialog'; })()"
@@ -395,6 +395,11 @@ try:
         v, log = browse("metrics.html", HIST, TOKBY, size=(1400, 900))
         ok("EXCEPTION" not in log and v[0] == "tok:1 ctx:1 rule:1 tok-by:1 gpu-idle:1 stay:1 direct:1", "the Metrics page draws the histories", (v[:1], log[-600:]))
         ok(v[1] == sql("select name from sessions where id='%s'" % SID) + "=18 k / Blocked=2 h / 1 / To do|In progress|Blocked|Finished", "tokens are added up by session, and a card's stays by column", v[1:])
+        sql("insert into sessions (id, name, cwd, status) values ('eeeeeeee-0000-0000-0000-0000000000d1', 'only-worked', '/tmp/quiet', 'ended')")
+        sql("insert into samples (at, session_id, status) select now() - (i || ' minutes')::interval, 'eeeeeeee-0000-0000-0000-0000000000d1', 'busy' from generate_series(1, 5) i")
+        IN = "(() => [...document.querySelectorAll('#rows a.t')].some((x) => x.textContent === 'only-worked') + ' / ' + (document.querySelector('#rows-quiet').textContent.match(/^(Left out|Showing)/) || [''])[0])()"
+        v, log = browse("metrics.html", IN, "(() => { document.querySelector('#quiet-btn').click(); return 'clicked'; })()", IN)
+        ok(v == ["false / Left out", "clicked", "true / Showing"] and "EXCEPTION" not in log, "a session with no nudges, wake-ups or finished goals is left out of By session until asked for", (v, log[-300:]))
         v, log = browse("metrics.html?range=30d", "(() => document.querySelector('#range [aria-pressed=true]').textContent + ' / ' + document.querySelectorAll('#heat .tview tbody tr').length + ' / ' + [...document.querySelectorAll('#use-claude .legend span')].map((x) => x.textContent)[0])()")
         ok(v == ["30 days / 7 / 5 hours, highest of the day"] and "EXCEPTION" not in log, "the range is in the address; a month is seven weekdays", (v, log[-300:]))
 
@@ -412,6 +417,23 @@ try:
         v, log = browse("index.html?view=list", SHUT, FOLD, SHUT, FOLD, SHUT)
         a, b = (v[0] if v else "0").split(" / ")[0], (v[2] if len(v) > 2 else "0").split(" / ")[0]
         ok("EXCEPTION" not in log and len(v) == 5 and int(a) - int(b) == 2 and " / true / " in v[2] and "idle" in v[2] and v[4] == v[0], "a click on a folder folds its sessions into one line and back", (v, log))
+        # a third session: the folder has a lead, marked in every view, and the menu changes it. None of
+        # them has a process, so the watchdog would take them for gone: a trigger keeps them here
+        sql("create function test_here() returns trigger language plpgsql as 'begin new.gone_since := null; return new; end'")
+        sql("create trigger test_here before update on sessions for each row when (new.cwd like '%/clickproj') execute function test_here()")
+        sql("update sessions set last_seen=now() where cwd like '%/clickproj'")
+        post("/hook", {"input": dict(hook_event_name="SessionStart", session_id="eeeeeeee-0000-0000-0000-0000000000c6", cwd="/tmp/clickproj", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
+        sql("update sessions set name='third-one', named=true where id='eeeeeeee-0000-0000-0000-0000000000c6'")
+        LED = "(() => [...document.querySelectorAll('#rows tr[data-href]')].filter((r) => r.innerHTML.includes('clickproj') && [...r.querySelectorAll('.chip')].some((c) => c.textContent === 'Lead')).map((r) => r.querySelector('a.t').textContent).join())()"
+        PUT = "(() => { const b = document.querySelector('[data-act=lead][data-id$=c6]'); if (!b) return 'no button'; b.click(); return 'clicked'; })()"
+        v, log = browse("index.html?view=list", LED, PUT, TOAST, LED)
+        lead_was = sql("select name from sessions where id='%s'" % SID)
+        ok("EXCEPTION" not in log and v[:2] == [lead_was, "clicked"] and sql("select lead from sessions where name='third-one'") == "t", "with three sessions in a folder the Claude Code one leads, and the menu gives it to another", (v, log))
+        v, log = browse("index.html?view=list", LED)
+        ok(v == ["third-one"], "…which is then marked as the lead", (v, log))
+        v, log = browse("index.html?view=swarm", "(() => document.querySelectorAll('.sw-n .ld').length + ' / ' + document.querySelector('.sw-k').textContent.includes('leads its folder'))()")
+        ok("EXCEPTION" not in log and v and re.match(r"[1-9]\d* / true$", v[0]), "the swarm marks it too", (v, log))
+        sql("drop trigger test_here on sessions"); sql("update sessions set status='ended', lead=false where name='third-one'")
 
     if section("task board"):
         post("/op", {"op": "task_add", "args": {"title": "label the new speakers", "note": "212 to 214"}})
@@ -475,6 +497,20 @@ try:
         v, log = browse("settings.html", CARD.replace("claude-temp", "claude-vm"), VM, "document.body.isConnected", GO.replace("/Freed/", "/Freed 7/"))
         ok("EXCEPTION" not in log and v[1:2] and v[1].startswith("no Clear all / Delete the virtual machine") and "Cowork" in v[1], "the Claude app's virtual machine has its own Delete, which says what goes with it", (v, log[-400:]))
         ok(v[3:4] == ["Freed 7 MB."] and not os.path.exists(vm), "…and deletes it", v)
+        os.makedirs(os.path.join(env["HOME"], "Library/Mobile Documents/com~apple~CloudDocs"), exist_ok=True)
+        WAIT = "(async () => { for (let i = 0; i < 80 && !(%s); i++) await new Promise((r) => setTimeout(r, 250)); return %s; })()"
+        STATE = "(document.querySelector('#bk-state')?.textContent || '')"
+        ROWS = "document.querySelectorAll('[data-restore]').length"
+        PICK = "(() => { const o = [...document.querySelectorAll('#backup [data-dd]')].find((x) => x.textContent === 'iCloud Drive'); if (!o) return 'not offered'; o.click(); return 'picked'; })()"
+        v, log = browse("settings.html", WAIT % (STATE, STATE), PICK, TOAST)
+        ok("EXCEPTION" not in log and v[:2] and v[0].startswith("No backup yet") and v[1] == "picked", "Settings offers iCloud Drive for the second copy", (v, log[-300:]))
+        time.sleep(1)
+        v, log = browse("settings.html", WAIT % (STATE, "(document.querySelector('#bk-now').click(), 'clicked')"), WAIT % ("/^Last backup/.test(%s) && %s > 1" % (STATE, ROWS), STATE + " + ' / ' + " + ROWS))
+        ok("EXCEPTION" not in log and v[1:2] and "second copy in iCloud Drive" in v[1] and v[1].endswith("/ 2"), "Back up now makes both copies and lists them", (v, log[-300:]))
+        sql("insert into board (key, value) values ('after-backup', 'x')")
+        v, log = browse("settings.html", WAIT % (ROWS, "(document.querySelector('[data-restore]').click(), document.querySelector('.scrim:not([hidden])').textContent)"),
+                        "(() => { document.querySelector('.scrim:not([hidden]) [data-go]').click(); return 'go'; })()", WAIT % (ROWS + " > 2", ROWS))
+        ok("EXCEPTION" not in log and v[:1] and "backed up first" in v[0] and v[2:3] == [4] and sql("select count(*) from board where key='after-backup'") == "0", "Restore asks first, keeps how things are now, and puts the backup back", (v, log[-300:]))
 
     if section("resources page"):
         post("/op", {"op": "claim", "session": SID, "args": {"resource": "lab-net", "shared": "true", "rate": "6 MB/s up"}})

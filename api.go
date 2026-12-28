@@ -14,6 +14,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -33,6 +34,7 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
     events: (q) => fetch("/api/events?" + new URLSearchParams(q), { cache: "no-store" }).then(json),
     eventhist: (q) => fetch("/api/eventhist?" + new URLSearchParams(q), { cache: "no-store" }).then(json),
     usage: (range) => fetch("/api/usage?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),
+    backup: () => fetch("/api/backup", { cache: "no-store" }).then(json),
     history: (range) => fetch("/api/history?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),
     me: () => fetch("/api/me", { cache: "no-store" }).then(json),
     phone: (action, id) => fetch("/api/phone", action ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id: id || 0 }) } : { cache: "no-store" }).then(json),
@@ -60,6 +62,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/eventhist", s.handleEventHist)
 	mux.HandleFunc("GET /api/usage", s.handleUsage)
 	mux.HandleFunc("GET /api/history", s.handleHistory)
+	mux.HandleFunc("GET /api/backup", s.handleBackup)
 	mux.HandleFunc("GET /api/phone", s.handlePhone)
 	mux.HandleFunc("POST /api/phone", s.handlePhone)
 	mux.HandleFunc("GET /api/storage", func(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +161,7 @@ type sessionJSON struct {
 	Latest    *latestJSON `json:"latest"`
 	Goal      *goalJSON   `json:"goal"`
 	LastGoal  *goalJSON   `json:"last_goal,omitempty"`
+	Lead      string      `json:"lead,omitempty"` // leads its folder: "you" chose it, or "auto"
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +236,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	rows.Close()
 
 	// live sessions, plus exited ones from the last 7 days
-	sessions := []sessionJSON{}
+	sessions, listed := []sessionJSON{}, []*Session{}
 	srows, err := db.Query(ctx, `SELECT `+sessionCols+` FROM sessions
 		WHERE status NOT IN ('ended','dead') OR last_seen > now() - interval '7 days'
 		ORDER BY (status IN ('ended','dead')), name LIMIT 300`)
@@ -261,8 +265,13 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 			}
 		}
 		sessions = append(sessions, j)
+		listed = append(listed, x)
 	}
 	srows.Close()
+	leads := s.leads(ctx, listed)
+	for i := range sessions {
+		sessions[i].Lead = leads[sessions[i].ID]
+	}
 	held := map[int]bool{}
 	for _, j := range sessions {
 		if j.PID > 0 {
@@ -428,6 +437,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		"AA_RESTORE": bool01(cfg.Restore), "AA_TARGET": cfg.Target, "AA_VSCODE_WORKSPACE": cfg.Workspace,
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
 		"AA_CHECK_TIMEOUT": shortDur(cfg.CheckTime), "AA_DIGEST_AT": cfg.DigestAt,
+		"AA_BACKUP_AT": cfg.BackupAt, "AA_BACKUP_DIR": cfg.BackupDir, "AA_BACKUP_KEEP": itoa(cfg.BackupKeep),
 		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_TERMINAL_TITLES": bool01(cfg.TermTitles), "AA_INFER_MODEL": cfg.InferModel, "AA_SWAP_AT": itoa(cfg.SwapAt),
 	}
 	return map[string]any{
@@ -507,6 +517,25 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+		case "AA_BACKUP_AT":
+			if v != "" {
+				if _, err := time.Parse("15:04", v); err != nil {
+					writeJSON(w, opResp{OK: false, Text: "backup time: use 24-hour HH:MM, like 12:00"})
+					return
+				}
+			}
+		case "AA_BACKUP_KEEP":
+			if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 365 {
+				writeJSON(w, opResp{OK: false, Text: "keep between 1 and 365 backups"})
+				return
+			}
+		case "AA_BACKUP_DIR":
+			dir, err := backupDirOK(v)
+			if err != nil {
+				writeJSON(w, opResp{OK: false, Text: err.Error()})
+				return
+			}
+			v = dir
 		case "AA_TELEGRAM_TOKEN":
 			if v != "" && !tgTokenRe.MatchString(v) {
 				writeJSON(w, opResp{OK: false, Text: "that does not look like a bot token (123456789:AA…). Copy it from @BotFather."})
@@ -550,7 +579,10 @@ func installState() (hooks, mcp, ext bool) {
 	return
 }
 
+var dsnPassword = regexp.MustCompile(`(?i)(\bpassword\s*=\s*)('(?:[^'\\]|\\.)*'|[^\s&]+)`)
+
 func maskDSN(dsn string) string {
+	dsn = dsnPassword.ReplaceAllString(dsn, "${1}••••")
 	if i := strings.Index(dsn, "://"); i >= 0 {
 		rest := dsn[i+3:]
 		if at := strings.Index(rest, "@"); at >= 0 {

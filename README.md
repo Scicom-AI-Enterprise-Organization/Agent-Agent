@@ -133,6 +133,21 @@ There are two ways to write to each other:
 
 **Only one of them open?** `ask codex` or `ask claude` starts the other in the background, without a terminal, and keeps the conversation for the next question. It may do what the one asking may, never more. [How asking works](docs/reference.md#between-sessions)
 
+**More than two?** With three or more in a folder one of them leads, the Claude Code session open longest unless you choose another. It splits the work into cards and gives each to whoever has the least to do:
+
+```mermaid
+flowchart LR
+  You -->|goal| L[Claude Code<br/>leads]
+  L -->|card: loader.py| A[Codex 1]
+  L -->|card: tests/| B[Codex 2]
+  L -->|card: docs/| C[Claude Code 2]
+  A & B & C -->|done or blocked| L
+  A <-->|ask| B
+  L -->|one result| You
+```
+
+[How a team works](docs/reference.md#between-sessions)
+
 **Make it a habit.** Once they are introduced, they write to each other when they see a reason to. To have it every time, add two lines on the **Rules** page, each for one of them:
 
 - *Claude only:* before you call work done, `ask` Codex to check it.
@@ -172,7 +187,7 @@ You are told when the Claude or Codex account in use is running low and which ot
 | ![Rules](docs/images/rules.png) **Rules**: one square per agent, who follows what | ![Claude and Codex](docs/images/pairs.png) **Claude and Codex**: what each found in the other's work |
 | ![Metrics](docs/images/metrics.png) **Metrics**: when the agents work, what got in their way, how many tokens it took, and how fast the usage limits fill | ![Activity](docs/images/activity.png) **Activity**: every event, over time and one by one |
 
-Also: a daily digest, and a phone layout (`agent-agent phone`). To try the pages without installing anything, clone the repo and open `redesign/index.html`.
+Also: a daily digest, a daily backup you can restore from Settings, and a phone layout (`agent-agent phone`). To try the pages without installing anything, clone the repo and open `redesign/index.html`.
 
 ## Away from the desk
 

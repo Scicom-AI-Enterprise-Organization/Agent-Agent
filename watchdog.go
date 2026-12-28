@@ -102,6 +102,7 @@ func (s *Server) sweep(ctx context.Context) error {
 		return err
 	}
 	alive := s.lifecycle(ctx, list)
+	s.watchTeams(ctx, list)
 	if s.ticks%2 == 0 {
 		s.limits(ctx, alive)
 		s.autoResume(ctx, alive)
@@ -112,6 +113,7 @@ func (s *Server) sweep(ctx context.Context) error {
 		s.sampleTokens(ctx, alive)
 		s.sampleGPUs(ctx)
 		s.digestDue(ctx)
+		s.backupDue(ctx)
 		s.ruleChecksDue(ctx, alive)
 		s.pairsDue(ctx)
 		s.watchAccounts(ctx)

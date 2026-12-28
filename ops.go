@@ -96,18 +96,27 @@ func (s *Server) caller(ctx context.Context, req opReq) (*Session, error) {
 		// apart by folder. Never when it named one we do not know: that would be somebody else.
 		if list, err := s.st.SessionsMine(ctx); err == nil {
 			var below []*Session
-			for _, o := range list { // newest first
+			var here []*Session
+			for _, o := range list {
 				if o.Agent != "codex" || o.GoneSince != nil {
 					continue
 				}
 				if sameDir(o.Cwd, req.Cwd) {
-					return o, nil
+					here = append(here, o)
+					continue
 				}
 				if inDir(o.Cwd, req.Cwd) {
 					below = append(below, o)
 				}
 			}
-			if len(below) == 1 { // with more than one it would be a guess
+			switch { // with more than one it would be a guess, and one would speak in the other's name
+			case len(here) == 1:
+				return here[0], nil
+			case len(here) > 1:
+				return nil, fmt.Errorf("%d Codex sessions are open in this folder and Codex did not say which one you are: "+
+					"run `agent-agent` in your shell instead of the tool, or have the user update Codex", len(here))
+			}
+			if len(below) == 1 {
 				return below[0], nil
 			}
 		}
@@ -463,6 +472,42 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return fmt.Sprintf("Resumed %s's goal: %s\nIt is idle, so it is woken in a moment.", me.Name, head(g.Text, 200)), nil
 		}
 		return fmt.Sprintf("Resumed %s's goal: %s\nIt is checked again the next time it stops.", me.Name, head(g.Text, 200)), nil
+
+	case "backup", "backup_restore": // the user's: a restore replaces everything every session wrote
+		if req.fromSession() {
+			return "", errors.New("backups are the user's: in Settings, or with `agent-agent backup` in their own terminal")
+		}
+		if req.Op == "backup_restore" {
+			return s.restoreBackup(ctx, a["file"])
+		}
+		l, err := s.backup(ctx)
+		if err != nil {
+			return "", err
+		}
+		out := fmt.Sprintf("Backed up: %s (%.1f MB).", l.File, float64(l.Bytes)/1e6)
+		if l.CopyErr != "" {
+			return "", fmt.Errorf("%s The second copy failed: %s", out, l.CopyErr)
+		} else if l.CopyTo != "" {
+			out += " A second copy is in " + l.CopyTo + "."
+		}
+		return out, nil
+
+	case "codex_start": // a Codex terminal nobody has typed in yet
+		if req.fromSession() {
+			return "", errors.New("the user starts it: from the dashboard, or by typing in it")
+		}
+		pid, _ := strconv.Atoi(a["pid"])
+		return s.startCodex(ctx, pid)
+
+	case "lead": // who splits the work in a folder with several sessions: the user's choice
+		if req.fromSession() {
+			return "", errors.New("the user chooses who leads in a folder, on the dashboard: tell them why you think it should change")
+		}
+		sess, err := s.target(ctx, req, a)
+		if err != nil {
+			return "", err
+		}
+		return s.setLead(ctx, sess, a["on"] != "false")
 
 	case "rename": // a session renames itself; the dashboard and the CLI name the session
 		var me *Session

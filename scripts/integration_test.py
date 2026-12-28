@@ -25,7 +25,7 @@ subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
 TOKEN = "123456789:" + "A" * 35
 base = dict(os.environ, HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT),
             AA_JUDGE="none", AA_RESTORE="0", AA_AUTO_RESUME="0", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_TICK="2s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h",
-            AA_DIGEST_AT="", AA_TELEGRAM_API="http://127.0.0.1:7791")
+            AA_DIGEST_AT="", AA_BACKUP_AT="", AA_TELEGRAM_API="http://127.0.0.1:7791")
 procs = []
 os.makedirs(os.path.join(WORK, "sshbin"), exist_ok=True)
 shutil.copy(os.path.join(HERE, "fake_ssh.py"), os.path.join(WORK, "sshbin", "ssh"))  # GPU boxes are read over ssh: never a real one here
@@ -781,6 +781,89 @@ try:
     ok('"name":"ask"' in tools, "ask is one of the tools a session has", tools[:300])
     sql("update sessions set status='ended' where id in ('%s','%s')" % (F1, F2))
 
+    print("a team in one folder: one Claude Code and two Codex sessions, then one more")
+    yard = os.path.join(WORK, "yard"); os.makedirs(yard)
+    TM = ["f1000000-0000-0000-0000-00000000000%d" % i for i in range(4)]
+    names = ["yard-boss", "yard-left", "yard-right", "yard-late"]
+    sql("create trigger test_team before update on sessions for each row when (new.id like 'f1000000-%') execute function test_here()")
+    def begin(i):
+        c = ctx_(post(7799, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=TM[i], cwd=yard, transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex" if i in (1, 2) else "claude"}))
+        sql("update sessions set name='%s', named=true, status='idle', created_at=now() - interval '%d minutes' where id='%s'" % (names[i], 50 - i, TM[i]))
+        return c
+    def step(i):  # what this session is told at its next step
+        return ctx_(post(7799, "/hook", {"input": dict(hook_event_name="PostToolUse", session_id=TM[i], cwd=yard, transcript_path="", tool_name="Read", tool_input={}), "pid": 0, "pane": "", "agent": "codex" if i in (1, 2) else "claude"}))
+    def rest(*free):  # idle, with nothing on their plate
+        sql("update messages set delivered_at=now(), wait_until=null where to_session like 'f1000000-%'")
+        sql("update sessions set status=case when id in (%s) then 'idle' else 'busy' end where id like 'f1000000-%%'" % ",".join("'%s'" % TM[i] for i in free))
+    top = lambda name, i, **args: op(7799, name, args, session=TM[i])
+    begin(0)
+    c = begin(1)
+    ok("Work as a pair" in c and "leads" not in c, "two sessions are a pair: nobody leads", c[-300:])
+    c = begin(2)
+    ok("You are 3 sessions in this same folder" in c and "`yard-boss` leads" in c and "Work as a pair" not in c, "from the third on the Claude Code session there longest leads, and the new one is told", c[-900:])
+    c = step(0)
+    ok("You lead" in c and "assign=codex" in c, "the lead is told it leads, and how to give out work", c)
+    ok("`yard-boss` leads" in step(1), "…and the others who does")
+    lead = lambda: {x["name"]: x.get("lead", "") for x in get(7799, "/api/state")["sessions"] if x["name"] in names and x.get("lead")}
+    ok(lead() == {"yard-boss": "auto"}, "the dashboard knows who leads", lead())
+    rest(2)
+    r = top("task_add", 0, title="write the loader", assign="codex")
+    ok(r["ok"] and "for yard-right" in r["text"], "a card for codex goes to the free one, not to the one at work", r)
+    rest(1, 2)
+    r = top("task_add", 0, title="write the tests", assign="codex")
+    ok(r["ok"] and "for yard-left" in r["text"], "…and the next to the one without a card", r)
+    r = top("task_add", 1, title="tidy the docs", assign="claude")
+    ok(r["ok"] and "for yard-boss" in r["text"], "claude works the same way", r)
+    card = sql("select id from tasks where title='write the tests'")
+    top("task_update", 1, id=card, status="blocked", note="no test data")
+    ok("yard-left cannot go on with task #%s" % card in step(0), "the one who gave the card is told when it is blocked, with the reason")
+    top("task_update", 1, id=card, status="done", note="12 tests, all pass")
+    ok("yard-left finished task #%s" % card in step(0), "…and when it is done")
+    rest(1, 2)
+    box = {}
+    th = threading.Thread(target=lambda: box.update(r=top("ask", 0, to="codex", message="Is the loader right?", wait="20")))
+    th.start(); time.sleep(1)
+    ok(sql("select to_session from messages where body='Is the loader right?'") == TM[1], "a question to codex goes to the one with no open card")
+    r = op(7799, "ask", {"to": "codex", "message": "And the cache?", "wait": "5"}, session=TM[0])
+    ok(sql("select to_session from messages where body='And the cache?'") == TM[2], "a second one meanwhile goes to the other Codex, not into a refusal", r)
+    top("send", 1, to="yard-boss", message="It is.")
+    th.join(15)
+    ok("yard-left answers" in box.get("r", {}).get("text", "") and "It is." in box["r"]["text"], "the answer names who gave it", box)
+    r = post(7799, "/op", {"op": "whoami", "pid": 0, "agent": "codex", "cwd": yard})
+    ok(not r["ok"] and "did not say which one" in r["text"], "a Codex tool call that does not say which of two it is gets no name, rather than the wrong one", r)
+    r = post(7799, "/op", {"op": "whoami", "pid": 0, "agent": "codex", "cwd": yard, "threads": [TM[2]]})
+    ok(r["ok"] and "yard-right" in r["text"], "…and with its thread it is known", r)
+    r = top("lead", 1, session="yard-left")
+    ok(not r["ok"] and "the user chooses" in r["text"], "a session cannot make itself the lead", r)
+    step(1), step(2)
+    r = op(7799, "lead", {"session": "yard-right"})
+    ok(r["ok"] and lead() == {"yard-right": "you"}, "the user can", (r, lead()))
+    ok("You lead" in step(2) and "`yard-right` leads" in step(0), "…and everybody in the folder is told")
+    begin(3)
+    ok(lead() == {"yard-right": "you"}, "the choice stays when another session starts", lead())
+    for i in (0, 1, 3): step(i)
+    sql("drop trigger test_team on sessions")  # from here on without the one that closes
+    sql("create trigger test_team before update on sessions for each row when (new.id like 'f1000000-%%' and new.id <> '%s') execute function test_here()" % TM[2])
+    post(7799, "/hook", {"input": dict(hook_event_name="SessionEnd", session_id=TM[2], cwd=yard, transcript_path="", reason="other"), "pid": 0, "pane": "", "agent": "codex"})
+    def hears(i, what, secs=20):
+        got = ""
+        for _ in range(secs * 2):
+            got += step(i)
+            if what in got: break
+            time.sleep(0.5)
+        return what in got, got
+    good, c = hears(1, "`yard-boss` leads in this folder now")
+    ok(good, "when the lead closes the others hear who leads now", c)
+    ok("You lead" in step(0), "…and the new lead that it is the lead")
+    post(7799, "/hook", {"input": dict(hook_event_name="SessionEnd", session_id=TM[3], cwd=yard, transcript_path="", reason="prompt_input_exit"), "pid": 0, "pane": "", "agent": "claude"})
+    good, c = hears(1, "nobody leads: work together directly")
+    ok(good, "with two left they are a pair again, and are told", c)
+    ok(not op(7799, "lead", {"session": "yard-right"})["ok"], "a closed session cannot be made the lead")
+    r = op(7799, "task_add", {"title": "x", "assign": "partner"})
+    ok(not r["ok"] and "partner" in r["text"], "from outside a session a kind of agent is not a recipient", r)
+    ok("may have joined already" in op(7799, "codex_start", {"pid": "1"})["text"], "only a Codex terminal that waits for its first message is started")
+    sql("drop trigger test_team on sessions"); sql("update sessions set status='ended' where id like 'f1000000-%'")
+
     print("goals and messages pages")
     V = "99999999-0000-0000-0000-000000000009"
     hook(7799, "SessionStart", V, cwd="/tmp/viewproj", source="startup")
@@ -1229,6 +1312,14 @@ try:
             time.sleep(0.5)
         pd = pend5()
         ok(pd and os.path.realpath(pd[0]["cwd"]) == os.path.realpath(cx5) and pd[0]["agent"] == "codex", "a Codex terminal before its first prompt is listed as pending, by its folder", get(7796, "/api/state").get("pending"))
+        r = {}
+        for _ in range(20):  # opening its terminal looks like typing for a moment
+            r = op(7796, "codex_start", {"pid": str(ppid5)})
+            if r["ok"]: break
+            time.sleep(1)
+        time.sleep(0.5)
+        ok(r["ok"] and "You are connected to the other sessions now" in tm("capture-pane", "-p", "-J", "-t", "cx5"), "Start it types a first message into that terminal", (r, tm("capture-pane", "-p", "-t", "cx5")[:300]))
+        ok(not op(7796, "codex_start", {"pid": "1"})["ok"], "…and into no other")
         C5 = "01a28896-0000-7000-8000-000000000005"
         ch(C5, cx5, rollout(C5, "first prompt", "ok"), "SessionStart", source="startup")
         ok(sql("select pid from sessions where id='%s'" % C5) == str(ppid5) and not pend5(), "…and becomes a session at its first prompt", (sql("select pid from sessions where id='%s'" % C5), pend5()))
@@ -1527,7 +1618,52 @@ try:
         ok("four" not in waits, "…as user input, not through the hook", waits)
         ty("SessionEnd", reason="prompt_input_exit")
         ok(waited("four", 5) == {"stop": True}, "the waiter of a closed session is sent home", waits)
-    ok(touched(WORK, sql) == [], "the sessions open on this computer were left alone", touched(WORK, sql))
+    print("backup and restore")
+    left = touched(WORK, sql)  # read before the restore puts older rows back
+    bdir, cloud = os.path.join(WORK, "home", ".agent-agent", "backups"), os.path.join(WORK, "drive", "copies")
+    os.makedirs(os.path.join(WORK, "drive"))
+    dumps = lambda d: sorted(f for f in os.listdir(d) if f.endswith(".dump")) if os.path.isdir(d) else []
+    ok(not post(7799, "/api/settings", {"AA_BACKUP_DIR": "/no/such/place/at/all"})["ok"], "a folder that is not there is refused")
+    ok(post(7799, "/api/settings", {"AA_BACKUP_DIR": cloud, "AA_BACKUP_KEEP": "2"})["ok"], "a second place is chosen")
+    time.sleep(2.5)
+    sql("insert into board (key, value) values ('kept', 'yes')")
+    sql("insert into sessions (id, name, cwd, status, pid, boot) values ('ba000000-0000-0000-0000-000000000001', 'open-then', '/tmp/bk', 'busy', 4242, 1)")
+    sql("insert into sessions (id, name, cwd, status, machine) values ('ba000000-0000-0000-0000-000000000003', 'open-now', '/tmp/bk', 'busy', 'elsewhere')")
+    sql("insert into devices (machine, name, token_hash) values ('x', 'signed out since', 'h1'), ('x', 'still paired', 'h2')")
+    sql("insert into messages (from_session, from_name, to_session, body, delivered_at, asked, wait_until, tg) values ('', 'old', 'ba000000-0000-0000-0000-000000000001', 'an old question', now(), true, now() + interval '20 minutes', 1)")
+    sql("insert into tg_links (message_id, text) values (990001, 'who is that for')")
+    r = op(7799, "backup")
+    ok(r["ok"] and len(dumps(bdir)) == 1 and dumps(cloud) == dumps(bdir), "Back up now makes a file, and a second copy in the chosen place", (r, dumps(bdir), dumps(cloud)))
+    ok(os.stat(os.path.join(bdir, dumps(bdir)[0])).st_mode & 0o077 == 0, "nobody else on the computer can read it")
+    b = get(7799, "/api/backup")
+    ok(len(b["files"]) == 2 and b["last"]["bytes"] > 1000 and not b["last"].get("err") and not b["last"].get("copy_err"), "Settings lists both", b)
+    first = os.path.join(bdir, dumps(bdir)[0])
+    sql("delete from board where key='kept'"); sql("insert into board (key, value) values ('later', 'yes')")
+    sql("update sessions set status='ended' where name='open-then'")
+    sql("delete from devices where token_hash='h1'"); sql("insert into devices (machine, name, token_hash) values ('x', 'paired since', 'h3')")
+    sql("insert into locks (resource, session_id, holder, expires_at) values ('claimed-now', 'ba000000-0000-0000-0000-000000000003', 'open-now', now() + interval '1 hour')")
+    sql("update sessions set status='idle' where name='open-now'")
+    sql("insert into sessions (id, name, cwd, status) values ('ba000000-0000-0000-0000-000000000002', 'new-since', '/tmp/bk', 'ended')")
+    ok(not op(7799, "backup_restore", {"file": first}, session=A)["ok"], "a session cannot restore")
+    junk = os.path.join(WORK, "junk.dump"); open(junk, "w").write("not a backup")
+    r = op(7799, "backup_restore", {"file": junk})
+    ok(not r["ok"] and "not a backup" in r["text"] and sql("select count(*) from board where key='later'") == "1" and len(dumps(bdir)) == 1, "a file that is no backup is refused, and nothing changes", r)
+    r = op(7799, "backup_restore", {"file": first})
+    ok(r["ok"] and sql("select string_agg(key, ',') from board where key in ('kept','later')") == "kept", "Restore puts everything back as it was", (r, sql("select key from board")))
+    ok(sql("select status || pid from sessions where name='open-then'") == "ended0", "a session that was open then is not taken for one to reopen", sql("select status, pid from sessions where name='open-then'"))
+    ok(sql("select count(*) from messages where delivered_at is null") == "0" and sql("select count(*) from notifications where tg_sent_at is null") == "0", "messages and notices from then are not sent again")
+    ok(sql("select count(*) from messages where asked and wait_until > now()") == "0" and sql("select count(*) from messages where tg in (1,2)") == "0" and sql("select count(*) from tg_links where not done") == "0", "nor is an answer to an old question still waited for")
+    ok(sql("select string_agg(token_hash, ',' order by token_hash) from devices where machine='x'") == "h2,h3", "a phone that was signed out stays signed out, one paired since stays paired", sql("select name from devices"))
+    ok(sql("insert into devices (machine, token_hash) values ('x', 'h4') returning 1").startswith("1"), "…and another can be paired")
+    ok(sql("select count(*) from locks where resource='claimed-now'") == "1", "what is claimed now stays claimed", sql("select resource, holder from locks"))
+    ok(sql("select status from sessions where name='open-now'") == "idle", "a session that is open now stays as it is now", sql("select name, status from sessions where cwd='/tmp/bk'"))
+    ok(get(7799, "/api/state")["daemon"]["postgres"] and op(7799, "task_add", {"title": "after the restore"})["ok"], "the supervisor goes on with the restored database")
+    r = op(7799, "backup_restore", {"file": os.path.join(bdir, dumps(bdir)[-1])})
+    ok(r["ok"] and sql("select string_agg(key, ',') from board where key in ('kept','later')") == "later", "…and the state before the restore can be put back too", r)
+    ok(first in [os.path.join(bdir, d) for d in dumps(bdir)] and len(dumps(bdir)) == 3, "a restore removes no backup", dumps(bdir))
+    r = op(7799, "backup")
+    ok(r["ok"] and len(dumps(bdir)) == 2 and len(dumps(cloud)) == 2, "the next backup keeps as many as asked for, in both places", (r, dumps(bdir), dumps(cloud)))
+    ok(left == [], "the sessions open on this computer were left alone", left)
 finally:
     if os.path.isdir(os.path.join(WORK, "tmux")):  # the panes the wake-up test typed into
         subprocess.run(["tmux", "kill-server"], env=dict(os.environ, TMUX_TMPDIR=os.path.join(WORK, "tmux")), stderr=subprocess.DEVNULL)

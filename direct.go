@@ -209,14 +209,13 @@ func (s *Server) askOp(ctx context.Context, req opReq) (string, error) {
 			kind, t = t.Agent, nil // its questions go through the supervisor, one at a time
 		}
 	}
+	chosen := func() {}
 	if kind != "" {
-		for _, o := range s.mates(ctx, me) {
-			if o.Agent == kind && live(o) && !st.isPartner(ctx, o.ID) {
-				t = o // the one seen last
-				break
-			}
-		}
-		if t == nil {
+		s.teams.mu.Lock() // until the question is on record: two at once must not both go to the same one
+		chosen = sync.OnceFunc(s.teams.mu.Unlock)
+		defer chosen()
+		if t = s.pick(ctx, me, kind); t == nil {
+			chosen()
 			return s.partnerAsk(ctx, me, kind, body, wait)
 		}
 	}
@@ -266,6 +265,7 @@ func (s *Server) askOp(ctx context.Context, req opReq) (string, error) {
 	if err := tx.Commit(ctx); err != nil {
 		return "", err
 	}
+	chosen()
 	// however this ends, nobody waits any more: an answer after that is an ordinary message
 	defer func() {
 		_ = st.Exec(context.WithoutCancel(ctx), `UPDATE messages SET wait_until=now() WHERE id=$1 AND wait_until > now()`, q)

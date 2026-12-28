@@ -144,7 +144,7 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 - One question is open between two sessions at a time; a second is refused until the first is answered or its wait is over.
 - `wait` is how many seconds to wait (300 unless given, 30 minutes at most). With no answer in that time the asker is told to carry on, and the answer reaches it later as a normal message.
 - Two sessions that ask each other do not wait for each other: the second question goes to the first asker as its answer.
-- `to=codex` and `to=claude` mean the session of that kind in the asker's folder (`to=partner`: the other kind than the asker). When none is open there, the supervisor starts one without a terminal, `codex exec` or `claude -p`, in that folder, and hands back its last message. It is kept: the next `ask` carries on in the same conversation (`codex exec resume`, `claude --resume`). It shows as a session named `<folder>-codex-partner` or `<folder>-claude-partner`, over between questions.
+- `to=codex` and `to=claude` mean the session of that kind in the asker's folder, with several the one with the least to do (`to=partner`: the other kind than the asker). When none is open there, the supervisor starts one without a terminal, `codex exec` or `claude -p`, in that folder, and hands back its last message. It is kept: the next `ask` carries on in the same conversation (`codex exec resume`, `claude --resume`). It shows as a session named `<folder>-codex-partner` or `<folder>-claude-partner`, over between questions.
 - A partner may do what its asker may, never more: everything when the asker runs without permission prompts, change files in the folder when the asker accepts edits, and only read otherwise. For a Codex asker that is: everything when it runs with `--yolo` right now, only read otherwise.
 - A partner starts no partner of its own: its `ask` is refused. A Codex partner that may not do everything cannot use the agent-agent tools at all, because Codex wants each call approved and nobody is there to approve it. Its answer comes back all the same.
 - Codex ends a tool call after 60 seconds, so `install` sets `tool_timeout_sec = 900` for our tools in `~/.codex/config.toml`. Without it a Codex session waits 45 seconds at most.
@@ -159,7 +159,17 @@ The Metrics page shows how fast questions got their answers.
 - when one sets a goal or finishes it, the others in the folder hear about it;
 - when one changes a file (Edit, Write, Codex's apply_patch) that another one changed in the last 30 minutes, it is told to check with the other before going on, and the other is told the file changed under it.
 
-They are also told to work as a pair: to split the work, and to `ask` (not `send`) when one needs a check, a review or a piece built before it can go on.
+Two sessions are told to work as a pair: to split the work, and to `ask` (not `send`) when one needs a check, a review or a piece built before it can go on.
+
+**Three or more in one folder** (two Codex and a Claude Code, or any mix) are a team, and one of them leads:
+
+- *Who leads.* The Claude Code session that is open longest, or the longest-open one when all are Codex. Choose another in a session's menu on the dashboard, **Make it the lead of its folder**; a session cannot choose itself. A flag marks the lead. When it closes, the next one takes over, and everybody is told.
+- *What it does.* It splits the work into cards on the board, one per piece that can be done without waiting for another, each saying what done looks like and which files it may change, and gives them out. The others work on their card and move it. Whoever gave a card is told when it is done or blocked, so nobody has to ask how it is going.
+- *Who gets it.* `task_add` with `assign=codex` or `assign=claude`, and `ask` with `to=codex` or `to=claude`, go to the session of that kind in the folder with the least to do: fewest open cards and unread messages, idle before working, never first one that is at a permission prompt or its usage limit. Between equals it is the one the asker wrote to last. A name or a number still reaches exactly that session.
+- *Files.* No two open cards may change the same file; a piece that has to gets its own git worktree. The warning about a file changed by two of them stays.
+- Questions go straight to the one who knows, not through the lead, and what you tell a session directly comes first.
+
+They are told this, not forced to it. A Codex terminal joins with its first message, because Codex says nothing before: type one, or press **Start it** next to it on the Sessions page.
 
 These notes reach a session at its next step. They never wake an idle one; a `send` or an `ask` between them still does. `whoami` lists the folder's other sessions. On the dashboard, sessions sharing a folder are grouped under it.
 
@@ -189,7 +199,7 @@ These notes reach a session at its next step. They never wake an idle one; a `se
 
 The **Resources** page draws who held each GPU and service over the last 24 hours or 7 days and until when it is booked, which GPUs of each box are free right now (and, on listed boxes, which are busy without a claim or claimed but idle), and GPU-hours by session; pick a session to follow it through all three. With them are the claims, who waits for what, and recent use; you can release a claim or take a session out of a line. `agent-agent resources` prints the same.
 
-**The task board.** The Board page opens on a kanban: **To do**, **In progress**, **Blocked**, **Done**. Sessions add a card per piece of work (`task_add`) and move it as they go (`task_update`): a card a session starts becomes its own. A card added for another session (`assign`) is sent to it as a message, and the session that asked is told when it is done. Every session's goal is on the board too, as a dashed card in the column where it stands (working, waiting for you, at a usage limit, done); switch **Session goals** off to see only the tasks. Drag a card to move it, filter by project folder, or use `agent-agent tasks`. Done cards stay for two weeks.
+**The task board.** The Board page opens on a kanban: **To do**, **In progress**, **Blocked**, **Done**. Sessions add a card per piece of work (`task_add`) and move it as they go (`task_update`): a card a session starts becomes its own. A card added for another session (`assign`) is sent to it as a message, and the session that asked is told when it is done or blocked. Every session's goal is on the board too, as a dashed card in the column where it stands (working, waiting for you, at a usage limit, done); switch **Session goals** off to see only the tasks. Drag a card to move it, filter by project folder, or use `agent-agent tasks`. Done cards stay for two weeks.
 
 ## On your phone
 
@@ -298,6 +308,8 @@ agent-agent resources limit <resource> "25 MB/s" [note] | unlimit <resource>   #
 agent-agent board set <key> <value> | rm <key> | release <resource>
 agent-agent tasks                     # the task board, by column
 agent-agent tasks add <title> | mv <id> <todo|doing|blocked|done> | done <id> | give <id> <session> | rm <id>
+agent-agent backup                            # copy the database to a file now (daily by itself)
+agent-agent backup restore <file>             # put one back
 agent-agent digest                    # the last 24 hours
 agent-agent notify                    # send a test message to Telegram
 agent-agent log [session] [-n N]      # recent events
@@ -412,6 +424,9 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_JUDGE` | `claude` | `none` = no model check; a session is pushed until it calls `goal_done` or its check passes |
 | `AA_JUDGE_MODEL` | `haiku` | the model that checks goals and writes wake-ups: `haiku`, `sonnet`, `opus`, `fable` or a full model id. A session can have its own |
 | `AA_INFER_MODEL` | `sonnet` | model alias for proposing a goal from a session's history, and for **Write it with Claude** in the Send dialog |
+| `AA_BACKUP_AT` | `12:00` | when the database is backed up; empty = never. See *Backup* |
+| `AA_BACKUP_DIR` | | a folder for a second copy of each backup |
+| `AA_BACKUP_KEEP` | `14` | how many backups are kept in each place |
 | `AA_CHECK_TIMEOUT` | `2m` | how long a goal's check command may run |
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
 | `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
@@ -432,6 +447,16 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_TELEGRAM_TOKEN` | | bot token; empty = Telegram off |
 | `AA_TELEGRAM_CHAT` | | the paired chat, set by pairing |
 | `AA_TELEGRAM_NOTIFY` | all | which of `blocked,stalled,done,permission,limited,swap,dead,digest` are sent |
+
+### Backup
+
+Once a day the supervisor beside the database writes all of it to one file in `~/.agent-agent/backups` (`pg_dump`, a few MB), reads the file back to see that it is whole, and removes the oldest beyond `AA_BACKUP_KEEP`. A computer that slept through the hour makes up for it when it wakes. **Settings → Backup** shows the last one, makes one now, and sets a folder for a second copy: iCloud Drive, Google Drive, Dropbox and OneDrive are offered when their Mac app is installed, and any other folder can be typed in. macOS may ask once whether `agent-agent` may use it.
+
+The file holds the text of messages and goals and is not encrypted, so the second copy is off until you choose a place. Not in it: `~/.agent-agent/env` with your settings and tokens, and the conversations of Claude Code and Codex.
+
+**Restore**, in the same place or `agent-agent backup restore <file>`, puts everything back as it was: all of it, or on an error nothing. How things are now is backed up first; what is written in the few seconds between that copy and the restore is in neither. Paired phones and current claims stay as they are now. Running sessions stay as they are; one that started after the backup gets a new number at its next step. Sessions that were open at the time of the backup are not reopened, and messages from then are not delivered again. Only you can restore, not a session.
+
+**On a new computer:** install Agent-Agent, let the cloud app sync, and choose the backup under Restore.
 
 ### GPU boxes
 

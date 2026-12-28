@@ -161,6 +161,7 @@
             <tbody id="rows"></tbody>
           </table>
         </div>
+        <p class="muted" id="rows-quiet" style="margin:8px 0 0"></p>
       </div>
     </main>
   </div>
@@ -264,14 +265,23 @@
     drawUse();
     drawHistory();
 
-    const max = Math.max(1, ...M.sessions.map((s) => s.working_min));
-    $("#rows").innerHTML = M.sessions.map((s) => `<tr data-href="session.html?id=${s.session_id}">
+    drawSessions();
+    UI.hydrate();
+  }
+
+  // one that was never pushed or woken and finished no goal says little here: left out unless asked for
+  let quietToo = false;
+  function drawSessions() {
+    const quiet = M.sessions.filter((s) => !s.nudges && !s.wakes && !s.done).length;
+    const list = quietToo ? M.sessions : M.sessions.filter((s) => s.nudges || s.wakes || s.done);
+    const max = Math.max(1, ...list.map((s) => s.working_min));
+    $("#rows-quiet").innerHTML = quiet ? `${quietToo ? "Showing" : "Left out:"} ${quiet} session${quiet > 1 ? "s" : ""} with no nudges, wake-ups or finished goals. <button class="btn sm ghost" id="quiet-btn" aria-pressed="${quietToo}">${quietToo ? "Hide" : "Show"} ${quiet > 1 ? "them" : "it"}</button>` : "";
+    $("#rows").innerHTML = list.map((s) => `<tr data-href="session.html?id=${s.session_id}">
         <td><a class="t link-plain" href="session.html?id=${s.session_id}">${esc(s.name)}</a>${s.machine && UI.state() && UI.state().machines.length > 1 ? `<span class="s">${esc(s.machine)}</span>` : ""}</td>
         <td><div class="cellbar"><span class="meter"><i style="width:${(s.working_min / max) * 100}%;background:var(--s-work)"></i></span><span>${s.working_min ? hm(s.working_min) : "—"}</span></div></td>
         <td class="r num">${s.idle_goal_min ? hm(s.idle_goal_min) : '<span class="muted">—</span>'}</td>
         <td class="r num">${s.nudges}</td><td class="r num">${s.wakes}</td><td class="r num">${s.done}</td>
-      </tr>`).join("") || `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("activity")}</div><h3>Nothing to show yet</h3><p>Sessions appear here once they have worked, been pushed, or finished a goal in this window.</p></div></td></tr>`;
-    UI.hydrate();
+      </tr>`).join("") || (quiet ? "" : `<tr><td colspan="6" style="padding:0;border:0"><div class="empty" style="border:0"><div class="ic">${icon("activity")}</div><h3>Nothing to show yet</h3><p>Sessions appear here once they have worked, been pushed, or finished a goal in this window.</p></div></td></tr>`);
   }
 
   /* A cell per hour. Up to a week, a row per day; over a month the days fold into the seven
@@ -511,6 +521,7 @@
     $("#body").style.opacity = "1";
     draw();
   }
+  $("#rows-quiet").addEventListener("click", (e) => { if (e.target.closest("#quiet-btn")) { quietToo = !quietToo; drawSessions(); } });
   UI.page(() => { if (M) drawFlow(); });
   $("#range").addEventListener("click", (e) => {
     const b = e.target.closest("[data-r]"); if (!b) return;

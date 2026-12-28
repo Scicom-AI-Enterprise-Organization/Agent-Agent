@@ -117,6 +117,9 @@ func (s *Server) matesIntro(ctx context.Context, sess *Session) string {
 	if len(ms) == 0 {
 		return ""
 	}
+	if t := s.teamIntro(ctx, sess); t != "" {
+		return "\n" + t
+	}
 	var lines []string
 	for _, o := range ms {
 		lines = append(lines, mateLine(ctx, s.st, o))
@@ -138,12 +141,15 @@ func (s *Server) mateStarted(ctx context.Context, sess *Session, source string) 
 	if source == "compact" || s.partnerStart(ctx, sess) { // a partner without a terminal is no news to who asked it
 		return
 	}
+	s.saidLead(sess, leadOf(s.team(ctx, sess))) // here, and to sess in its start-up text
 	for _, o := range s.mates(ctx, sess) {
 		s.folder.mu.Lock()
 		s.folder.init()
 		fresh := s.folder.once("start|"+o.ID+"|"+sess.ID, time.Hour)
 		s.folder.mu.Unlock()
-		if fresh {
+		if t := s.teamIntro(ctx, o); fresh && t != "" {
+			s.note(o.ID, fmt.Sprintf("%s `%s` (%s) started in your folder %s. %s", fromAA, sess.Name, agentKind(sess), home(sess.Cwd), t))
+		} else if fresh {
 			s.note(o.ID, fmt.Sprintf("%s `%s` (%s) started in your folder %s. You share its files: tell it what you "+
 				"are working on and which files you are changing (send to=%s), and don't undo its changes.",
 				fromAA, sess.Name, agentKind(sess), home(sess.Cwd), sess.Name))

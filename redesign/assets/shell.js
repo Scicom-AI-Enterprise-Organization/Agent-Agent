@@ -88,7 +88,10 @@
   const HOST = { vscode: ["square-terminal", "VS Code"], terminal: ["terminal", "Terminal"], iterm: ["terminal", "iTerm"], tmux: ["layers", "tmux"] };
   const hostChip = (h) => (HOST[h] ? `<span class="chip">${icon(HOST[h][0])}${HOST[h][1]}</span>` : "");
   // Codex CLI sessions are marked; Claude Code is the default and carries no chip
-  const agentChip = (s) => (s && s.agent === "codex" ? `<span class="chip" title="A Codex CLI session">${icon("code")}Codex</span>` : "");
+  // a Codex terminal says nothing before its first message: this types one
+  const startBtn = (p) => `<button class="gbtn go" data-start-codex="${p.pid}" title="Types a first message into that terminal, so it joins and the others can give it work">${icon("play")}Start it</button>`;
+  const leadChip = (s) => (s && s.lead ? `<span class="chip" title="Leads its folder: splits the work into cards and gives them out. ${s.lead === "you" ? "You chose it" : "Chosen because it is the Claude Code session open longest; choose another in a session's menu"}">${icon("flag")}Lead</span>` : "");
+  const agentChip = (s) => (s && s.agent === "codex" ? `<span class="chip" title="A Codex CLI session">${icon("code")}Codex</span>` : "") + leadChip(s);
   // A dropdown in the theme, in place of the browser's own <select>: a button that shows the choice and a
   // menu of options. The value lives in a hidden input, which fires "change" like a select does.
   // options: [[value, label], …]; attrs go on the input (id="…", data-k="…").
@@ -735,10 +738,13 @@
   // you type in the session (waiting on you, stalled).
   const canPause = (s) => !!s.goal || (!!s.last_goal && ["blocked", "stalled"].includes(s.last_goal.status));
   // The ⋯ menu of one session (list row and detail page share it).
+  const mates = (s) => (STATE.sessions || []).some((x) => x.id !== s.id && x.cwd === s.cwd && x.machine === s.machine && x.status !== "dead" && x.status !== "ended");
   function sessionMenu(s) {
     const alive = s.status !== "dead" && s.status !== "ended";
     return `<div class="menu" hidden style="right:0;top:calc(100% + 4px)">
       <button data-act="send" data-id="${s.id}">${icon("send")}Send a message</button>
+      ${alive && s.lead !== "you" && mates(s) ? `<button data-act="lead" data-id="${s.id}" title="It splits the work in this folder into cards and gives them to the other sessions there">${icon("flag")}Make it the lead of its folder</button>` : ""}
+      ${alive && s.lead === "you" ? `<button data-act="unlead" data-id="${s.id}" title="With three or more sessions in a folder, the Claude Code session open longest leads">${icon("flag")}Stop choosing it as the lead</button>` : ""}
       <button data-act="rename" data-id="${s.id}">${icon("pencil")}Rename${alive ? " it and its terminal" : ""}</button>
       <button data-act="goal" data-id="${s.id}">${icon("target")}${s.goal ? "Change the goal" : paused(s) ? "Set a new goal" : "Set a goal"}</button>
       ${paused(s) ? `<button data-act="unpause" data-id="${s.id}" title="Check, push and wake it for this goal again">${icon("play")}Resume the goal</button>` : ""}
@@ -757,6 +763,8 @@
     if (name === "send") return sendDialog(s.name);
     if (name === "goal") return goalDialog(s, s.goal);
     if (name === "rename") return renameDialog(s);
+    if (name === "lead") return run(null, "lead", { session: s.id }, `${s.name} leads its folder`, "flag");
+    if (name === "unlead") return run(null, "lead", { session: s.id, on: "false" }, `${s.name} is no longer your choice of lead`, "flag");
     if (name === "run") return runDialog(s);
     if (name === "compact") return runDialog(s, true);
     if (name === "wake") return run(null, "wake", { to: s.id }, `Typed a nudge into ${s.name}`, "zap");
@@ -863,6 +871,8 @@
   document.addEventListener("click", (e) => {
     const opt = e.target.closest("[data-dd]");
     if (opt) { e.preventDefault(); e.stopPropagation(); return void chooseDropdown(opt); }
+    const sc = e.target.closest("[data-start-codex]");
+    if (sc) { e.preventDefault(); sc.disabled = true; return void run(null, "codex_start", { pid: sc.dataset.startCodex }, "Typed a first message into it; it joins in a few seconds", "play").finally(() => { sc.disabled = false; }); }
     const a = e.target.closest("[data-act]");
     if (a) { e.preventDefault(); e.stopPropagation(); closeMenus(); return void act(a.dataset.act, a.dataset.id); }
     const t = e.target.closest("[data-copy], [data-menu-toggle], #theme-toggle, #menu-btn, [data-close]");
@@ -923,7 +933,7 @@
 
   // is the page laid out by the window's height (the same rule as .page.fit in agent.css)?
   const fits = () => matchMedia("(min-width: 1101px) and (min-height: 700px)").matches && !!document.querySelector(".page.fit");
-  window.UI = { errRow, fits, runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { startBtn, errRow, fits, runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

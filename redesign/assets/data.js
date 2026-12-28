@@ -72,6 +72,9 @@
     if (state === "quiet") s.last_goal = { ...g, status: "done", note: "Done and checked." };
     sessions.push(s);
   });
+  const team = (s) => sessions.filter((x) => x.cwd === s.cwd && x.status !== "dead");
+  const chooseLead = (s) => { const t = team(s); if (t.length > 2 && !t.some((x) => x.lead)) (t.find((x) => x.agent !== "codex") || t[0]).lead = "auto"; };
+  sessions.forEach(chooseLead);
   const byName = Object.fromEntries(sessions.map((s) => [s.name, s]));
   const sid = (n) => (byName[n] ? byName[n].id : n);
 
@@ -272,7 +275,7 @@
   };
   const digests = [{ day: digestBody.day, created_at: ago(175), body: digestBody }];
   const telegram = { configured: true, paired: true, bot: "agent_agent_demo_bot", error: "" };
-  Object.assign(settings, { AA_CHECK_TIMEOUT: "2m", AA_DIGEST_AT: "08:00", AA_TELEGRAM_NOTIFY: "blocked,stalled,done,permission,limited,swap,dead,digest", AA_SWAP_AT: "90", AA_INFER_MODEL: "sonnet" });
+  Object.assign(settings, { AA_CHECK_TIMEOUT: "2m", AA_DIGEST_AT: "08:00", AA_BACKUP_AT: "12:00", AA_BACKUP_DIR: "/Users/alex/GoogleDrive/Agent-Agent backups", AA_BACKUP_KEEP: "14", AA_TELEGRAM_NOTIFY: "blocked,stalled,done,permission,limited,swap,dead,digest", AA_SWAP_AT: "90", AA_INFER_MODEL: "sonnet" });
 
   // Illustrative metrics: a seeded day/week/month of plausible activity, with an overnight gap
   // where the laptop was shut. Mock only; the live page reads /api/metrics.
@@ -327,7 +330,9 @@
       activity_step_min: step, push_step_hours: pstep / 60, activity, pushes,
       verdicts: { continue: nudges, done: Math.round(2 * scale), waiting: Math.round(7 * scale), needs_user: Math.round(1.4 * scale) },
       outcomes: { done: Math.round(2 * scale), blocked: 1, stalled: Math.max(1, Math.round(0.4 * scale)), cancelled: Math.round(0.3 * scale), active: 4 },
-      sessions: share.map(([name, f], i) => ({ session_id: sid(name), name, machine: byName[name].machine, cwd: byName[name].cwd, agent: byName[name].agent || "claude", working_min: Math.round(working_min * f), idle_goal_min: Math.round(idle_goal_min * f), nudges: Math.round(nudges * f), wakes: Math.round(wakes * f), done: i < 2 ? Math.round(scale) : i === 5 ? 1 : 0 })),
+      sessions: share.map(([name, f], i) => ({ session_id: sid(name), name, machine: byName[name].machine, cwd: byName[name].cwd, agent: byName[name].agent || "claude", working_min: Math.round(working_min * f), idle_goal_min: Math.round(idle_goal_min * f), nudges: Math.round(nudges * f), wakes: Math.round(wakes * f), done: i < 2 ? Math.round(scale) : i === 5 ? 1 : 0 }))
+        // two that worked a little and were never pushed: the page leaves such rows out
+        .concat(["roles", "wishlist"].map((name, i) => ({ session_id: sid(name), name, machine: byName[name].machine, cwd: byName[name].cwd, agent: "claude", working_min: 34 - i * 15, idle_goal_min: 0, nudges: 0, wakes: 0, done: 0 }))),
       totals: { working_min, idle_goal_min, nudges, wakes, goals_done: Math.round(2 * scale), median_done_min: 147, checks_pass: Math.round(3 * scale), checks: Math.round(19 * scale) },
     });
   }
@@ -605,6 +610,10 @@
     return Promise.resolve({ total: rows.length, counts, offset: off, limit: lim, messages: rows.slice(off, off + lim), senders: tally(who), recipients: tally((x) => x.to) });
   };
 
+  const BACKUP = { local: true, dir: "/Users/alex/.agent-agent/backups", busy: false,
+    last: { at: ago(190), bytes: 3.05e6, copy_at: ago(190), file: "" },
+    places: [{ name: "iCloud Drive", dir: "/Users/alex/iCloud/Agent-Agent backups" }, { name: "Google Drive", dir: "/Users/alex/GoogleDrive/Agent-Agent backups" }],
+    files: [0, 1, 2, 3].flatMap((d) => [["This computer", "/Users/alex/.agent-agent/backups"], ["Google Drive", "/Users/alex/GoogleDrive/Agent-Agent backups"]].map(([where, dir]) => ({ path: `${dir}/agent-agent-${d}.dump`, where, at: ago(190 + d * 1440), bytes: 3.05e6 - d * 4e4 }))) };
   const STORE = { free: 38.2e9, busy: "", last: "", failed: false, measuring: false, known: true, items: [
     { id: "codex-copies", of: "Codex", name: "Repeated sound and pictures", bytes: 21.4e9, up_to: true, held: 6.1e9, why: "in 2 conversation(s) Codex has open: quit every Codex terminal, then clear again", what: "Each time Codex compacts a conversation it saves the whole history again, every sound clip and picture included. This takes the repeats out of closed conversations. All text and the first copy of each clip stay, and they open as before. It takes about 15 seconds per 10 GB." },
     { id: "claude-temp", of: "Claude", name: "Temporary files of old sessions", bytes: 1.8e9, what: "Scratch folders in /private/tmp that nothing has touched for three days and that no running session mentions." },
@@ -665,6 +674,7 @@
     goalview,
     msgstats,
     storage: () => Promise.resolve(STORE),
+    backup: () => Promise.resolve(BACKUP),
     resview,
     gpus,
     pulse,
@@ -697,6 +707,12 @@
         ACCOUNTS.list.activeAccountNumber = to.number;
         return Promise.resolve({ ok: true, text: "Switched to Account-" + to.number + " (" + to.email + ")" });
       }
+      if (op === "backup") {
+        const file = { path: "/Users/alex/.agent-agent/backups/agent-agent-now-" + BACKUP.files.length + ".dump", where: "This computer", at: new Date().toISOString(), bytes: 3.1e6 };
+        BACKUP.files.unshift(file); BACKUP.last = { ...BACKUP.last, at: file.at, bytes: file.bytes };
+        return Promise.resolve({ ok: true, text: "Backed up: " + file.path + " (3.1 MB)." });
+      }
+      if (op === "backup_restore") return Promise.resolve({ ok: true, text: "Restored " + args.file.split("/").pop() + "." });
       if (op === "storage_clear") {
         const gone = STORE.items.filter((i) => (args.what === "all" && !i.alone) || i.id === args.what);
         STORE.last = "Freed " + (gone.reduce((n, i) => n + i.bytes, 0) * 0.85 / 1e9).toFixed(1) + " GB.";
@@ -727,6 +743,12 @@
         if (op === "goal_pause") { g.status = "paused"; s.last_goal = g; s.goal = null; }
         else { g.status = "active"; g.nudges = 0; s.goal = g; s.last_goal = null; }
         return Promise.resolve({ ok: true, text: op === "goal_pause" ? "Paused" : "Resumed" });
+      }
+      if (op === "lead") {
+        const s = sessions.find((x) => x.id === args.session);
+        team(s).forEach((x) => delete x.lead);
+        if (args.on !== "false") s.lead = "you"; else chooseLead(s);
+        return Promise.resolve({ ok: true, text: "Done" });
       }
       if (op === "judge_model") {
         const m = args.model === "default" ? "" : args.model;

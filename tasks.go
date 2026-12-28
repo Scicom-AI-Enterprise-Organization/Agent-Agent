@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +68,7 @@ func scanTask(r pgx.Row) (*Task, error) {
 // Tasks: every open card, and the ones finished in the last two weeks.
 func (st *Store) Tasks(ctx context.Context) ([]*Task, error) {
 	rows, err := st.db.Query(ctx, taskSelect+` WHERE t.status <> 'done' OR t.done_at > now() - interval '14 days'
-		ORDER BY t.id LIMIT 1000`)
+		ORDER BY (t.status = 'done'), t.id DESC LIMIT 1000`)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +81,7 @@ func (st *Store) Tasks(ctx context.Context) ([]*Task, error) {
 		}
 		out = append(out, t)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, rows.Err()
 }
 
@@ -99,7 +101,7 @@ func taskID(s string) (int64, error) {
 	return n, nil
 }
 
-// assignee reads who a task is for: "me", "nobody", or a session's name. ok=false means leave it as it is.
+// assignee reads who a task is for: "me", "nobody", "codex" or "claude", or a session's name. ok=false means leave it as it is.
 func (s *Server) assignee(ctx context.Context, spec string, me *Session) (sess *Session, ok bool, err error) {
 	spec = strings.TrimSpace(spec)
 	switch strings.ToLower(spec) {
@@ -112,6 +114,14 @@ func (s *Server) assignee(ctx context.Context, spec string, me *Session) (sess *
 			return nil, false, errors.New(`"me" only works from a session: name the session instead`)
 		}
 		return me, true, nil
+	}
+	if me == nil {
+		// from the dashboard or the command line "codex" could be in any folder: a session is named there
+	} else if kind := askKind(spec, me); kind != "" { // the one of that kind with the least to do
+		if o := s.pick(ctx, me, kind); o != nil {
+			return o, true, nil
+		}
+		return nil, false, fmt.Errorf("no %s session is open in your folder to take a card. ask to=%s has one started in the background and gives you its answer", kind, kind)
 	}
 	if spec == "all" || spec == "*" {
 		return nil, false, errors.New("a task is for one session: add one per session")
@@ -161,6 +171,10 @@ func (s *Server) taskOp(ctx context.Context, op string, me *Session, a map[strin
 		if st.Send(ctx, from, fromName, []*Session{to}, body) == nil {
 			st.Event(ctx, to.ID, "message", "from "+fromName+": "+head(body, 120))
 		}
+	}
+	if me != nil && (op == "task_add" || op == "task_update") && askKind(a["assign"], me) != "" {
+		s.teams.mu.Lock() // two at once must not both see the same one as free
+		defer s.teams.mu.Unlock()
 	}
 	switch op {
 	case "task_add":
@@ -219,7 +233,8 @@ func (s *Server) taskOp(ctx context.Context, op string, me *Session, a map[strin
 		if owner != nil {
 			out += " for " + owner.Name
 			if status != "done" {
-				tell(owner, fmt.Sprintf("%s put a task on the board for you: #%d %s%s\nMove it with task_update (doing when you start, done when it is finished, blocked if you cannot go on).",
+				tell(owner, fmt.Sprintf("%s put a task on the board for you: #%d %s%s\nMove it with task_update: doing when you start, done with a note of the result, or blocked with the reason. "+
+					"The one who added it is told then, so send no message about it.",
 					who, id, title, map[bool]string{true: "\n" + note, false: ""}[note != ""]))
 			}
 		}
@@ -303,12 +318,19 @@ func (s *Server) taskOp(ctx context.Context, op string, me *Session, a map[strin
 		}
 		st.Event(ctx, evSid, "task", fmt.Sprintf("#%d %s: %s", id, head(title, 120), strings.Join(changes, ", ")))
 		if newOwner && owner != nil && status != "done" {
-			tell(owner, fmt.Sprintf("%s gave you task #%d on the board: %s%s\nMove it with task_update (doing when you start, done when it is finished).",
+			tell(owner, fmt.Sprintf("%s gave you task #%d on the board: %s%s\nMove it with task_update: doing when you start, done with a note of the result, or blocked with the reason. "+
+				"The one who added it is told then, so send no message about it.",
 				who, id, title, map[bool]string{true: "\n" + note, false: ""}[note != ""]))
 		}
-		if status == "done" && t.Status != "done" && t.BySession != nil && *t.BySession != sid && (oid == nil || *oid != *t.BySession) {
-			if by, err := st.Session(ctx, *t.BySession); err == nil && by != nil && by.Status != "dead" && by.Status != "ended" {
-				tell(by, fmt.Sprintf("%s finished task #%d you put on the board: %s%s", who, id, title,
+		if (status == "done" || status == "blocked") && status != t.Status && t.BySession != nil && *t.BySession != sid && (oid == nil || *oid != *t.BySession) {
+			by, err := st.Session(ctx, *t.BySession)
+			open := func(o *Session) bool { return o != nil && o.Status != "dead" && o.Status != "ended" } // one whose terminal just went may be back
+			if err == nil && !open(by) && me != nil {
+				by = leadOf(s.team(ctx, me)) // it has closed: whoever leads now
+			}
+			if err == nil && open(by) {
+				did := map[string]string{"done": "finished", "blocked": "cannot go on with"}[status]
+				tell(by, fmt.Sprintf("%s %s task #%d you put on the board: %s%s", who, did, id, title,
 					map[bool]string{true: "\n" + note, false: ""}[note != ""]))
 			}
 		}

@@ -36,6 +36,9 @@ type Config struct {
 	ResumeText string
 	Machine    string        // this machine's name in a database shared by several supervisors
 	CheckTime  time.Duration // how long a goal's check command may run
+	BackupAt   string        // "12:00": when the database is backed up; empty = never
+	BackupDir  string        // where a second copy goes; empty = nowhere
+	BackupKeep int           // how many are kept in each place
 	DigestAt   string        // "08:00": when the daily digest is written; empty = never
 	TGToken    string        // Telegram bot token; empty = Telegram off
 	TGChat     string        // the chat the bot talks to (set by pairing)
@@ -66,7 +69,8 @@ func hostName() string {
 // settingKeys are the keys the dashboard may write to ~/.agent-agent/env.
 var settingKeys = []string{"AA_JUDGE", "AA_JUDGE_MODEL", "AA_INFER_MODEL", "AA_MAX_NUDGES", "AA_MAX_WAKES", "AA_IDLE_WAKE",
 	"AA_RECHECK", "AA_SMART_WAKE", "AA_WAKE_MAX", "AA_MSG_WAKE", "AA_RESTORE", "AA_TARGET", "AA_VSCODE_WORKSPACE", "AA_AUTO_RESUME", "AA_RESUME_TEXT",
-	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY", "AA_TERMINAL_TITLES", "AA_RULE_CHECK", "AA_PAIR_READ", "AA_SWAP_AT"}
+	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY", "AA_TERMINAL_TITLES", "AA_RULE_CHECK", "AA_PAIR_READ", "AA_SWAP_AT",
+	"AA_BACKUP_AT", "AA_BACKUP_DIR", "AA_BACKUP_KEEP"}
 
 // saveSettings rewrites the given keys in ~/.agent-agent/env and keeps every other line.
 func saveSettings(dir string, kv map[string]string) error {
@@ -174,6 +178,9 @@ func loadConfig() Config {
 		Machine:    get("AA_MACHINE", hostName()),
 		CheckTime:  dur("AA_CHECK_TIMEOUT", 2*time.Minute),
 		DigestAt:   getRaw("AA_DIGEST_AT", "08:00"),
+		BackupAt:   getRaw("AA_BACKUP_AT", "12:00"),
+		BackupDir:  get("AA_BACKUP_DIR", ""),
+		BackupKeep: num("AA_BACKUP_KEEP", 14),
 		TGToken:    get("AA_TELEGRAM_TOKEN", ""),
 		TGChat:     get("AA_TELEGRAM_CHAT", ""),
 		TGNotify:   get("AA_TELEGRAM_NOTIFY", "blocked,stalled,done,permission,limited,swap,dead,digest"),

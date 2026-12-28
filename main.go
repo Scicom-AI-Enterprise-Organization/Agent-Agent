@@ -55,6 +55,8 @@ Everyday:
   agent-agent codex add [--device-auth]  log in to another Codex account, to switch to later
   agent-agent codex switch <number|email> [--force] | rm <number|email>
   agent-agent digest                   what happened in the last 24 hours
+  agent-agent backup                   copy the database to a file now
+  agent-agent backup restore <file>    put a backup back
   agent-agent notify                   send a test message to Telegram
   agent-agent phone [off]              open the dashboard to your phone: prints the address and a pairing code
   agent-agent log [session] [-n N]     recent events
@@ -111,7 +113,7 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "tasks", "resources", "rules", "rename", "restart", "compact", "digest", "notify":
+	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "tasks", "resources", "rules", "rename", "restart", "compact", "digest", "backup", "notify":
 		err = runCLI(cfg, cmd, args)
 	case "version", "--version", "-v":
 		fmt.Println("agent-agent", version)

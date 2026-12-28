@@ -729,6 +729,7 @@ button.hb.off { opacity: .35; }
 .fl-h b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text); }
 .fl-h time { flex: none; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .fl-un { flex: none; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 3px; background: var(--run-soft); color: var(--accent-text); font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; }
+.fl-lead { flex: none; display: inline-flex; color: var(--accent-text); } .fl-lead svg { width: 13px; height: 13px; }
 .fl-x { height: 34px; font-size: 13px; line-height: 17px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .fl-f { display: flex; align-items: flex-end; gap: 8px; margin-top: 2px; min-width: 0; }
 .fl-strip { flex: 1 1 60%; min-width: 0; height: 14px; display: block; } .fl-strip.lg { width: 100%; height: 44px; }
@@ -809,6 +810,7 @@ button.hb.off { opacity: .35; }
 .sw-n.new { cursor: default; } .sw-n.new .b { fill: var(--surface); stroke: var(--text-3); stroke-width: 1.5; stroke-dasharray: 3 2.5; } .sw-n.new text { fill: var(--text-2); font-weight: 400; }
 .fl-t.new { border-style: dashed; cursor: default; } .fl-dot.new, .tm-r.new .tm-n i { background: transparent; border: 1.5px dashed var(--text-3); } .tm-r.new { cursor: default; } .tm-r.new .tm-n { font-weight: 400; color: var(--text-2); } .tm-r.new .tm-x { color: var(--text-3); }
 .sw-n .q { font: 600 14px var(--font-sans); fill: var(--surface); stroke: none; }
+.sw-n .ld { font-size: 13px; fill: var(--accent-text); }
 .sw-n .p { fill: none; stroke: var(--fl); stroke-width: 2; opacity: 0; transform-box: fill-box; transform-origin: center; animation: sw-p 2.4s ease-out var(--beat, 0ms) infinite; } @keyframes sw-p { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(1.6); } }
 .sw-q { max-height: var(--h); overflow: auto; } .sw-q h2 { display: flex; gap: 7px; margin: 0 0 8px; font-size: 14px; font-weight: 600; } .sw-q h2 b { font-weight: 500; color: var(--text-3); }
 .sw-i { padding: 9px 12px 10px; border-radius: 3px; background: var(--warn-soft); font-size: 13px; cursor: pointer; } .sw-i + .sw-i { margin-top: 8px; } .sw-i time { color: var(--text-2); }

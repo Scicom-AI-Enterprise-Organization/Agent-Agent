@@ -69,6 +69,9 @@ type Server struct {
 	store    storage       // what Claude and Codex keep on disk (storage.go)
 
 	partnerMu sync.Map // folder and kind -> the lock of its partner without a terminal (direct.go)
+	teams     teamState
+	leadMu    sync.Mutex
+	backups   backupState
 	partnerUp sync.Map // …the ones running right now
 	owedSaid  sync.Map // questions a session was reminded to answer
 

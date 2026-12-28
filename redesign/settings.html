@@ -27,6 +27,7 @@
           <div class="facts"><span>Stored in <span class="mono">~/.agent-agent/env</span> on this machine</span><span>applied within 15 seconds, no restart</span></div>
         </div>
       </div>
+      <div id="s-backup" style="margin-top:20px"></div>
       <div id="s-storage" style="margin-top:20px"></div>
       <div class="sgrid" style="margin-top:20px">
         <div class="stack"><div id="s-goal"></div><div id="s-restore"></div><div id="s-daemon"></div></div>
@@ -140,6 +141,61 @@
     if (!editing($("#s-phone"))) { $("#s-phone").innerHTML = phoneCard(); UI.hydrate($("#s-phone")); }
   }
 
+  // the daily copy of the database, and putting one back
+  let BK = null, bkAll = false, bkBusy = "";
+  const day = (t) => new Date(t).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const real = (t) => t && !String(t).startsWith("0001");
+  const mb = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.ceil(n / 1e3) + " KB";
+  function backupCard(s) {
+    const l = BK.last, off = !BK.local, dir = s.AA_BACKUP_DIR || "", named = BK.places.find((p) => p.dir === dir);
+    const head = `<div class="card-head"><div><h2>${icon("database")}Backup</h2><p>A daily copy of everything Agent-Agent keeps: sessions, goals, messages, the board, rules and history. Not in it: your settings and tokens, and the conversations themselves.</p></div>
+        ${off ? "" : `<div class="row"><button class="btn primary" id="bk-now" ${bkBusy || BK.busy ? "disabled" : ""}>${icon("save")}Back up now</button></div>`}</div>`;
+    if (off) return `<div class="card" id="backup">${head}<div class="card-empty">The database is on another computer. Its own dashboard makes the backups.</div></div>`;
+    const state = bkBusy || (BK.busy ? "Making a backup…" : "");
+    const bad = l.err ? `The last try failed: ${l.err}` : l.copy_err ? `The second copy failed: ${l.copy_err}` : "";
+    const files = bkAll ? BK.files : BK.files.slice(0, 4);
+    return `<div class="card" id="backup">${head}
+      <div class="setting"><div class="full desc" id="bk-state" style="max-width:none">${state ? esc(state) : real(l.at) ? `Last backup <b>${esc(rel(l.at))}</b>, ${mb(l.bytes)}${real(l.copy_at) ? `, with a second copy in ${esc(named ? named.name : dir)}` : ""}.` : "No backup yet. The first one is made within a minute or two."}${!state && bad ? ` <span style="color:var(--red-text)">${esc(bad)}</span>` : ""}</div></div>
+      <div class="setting"><div><h3>Back up every day</h3><div class="desc">If the computer is asleep then, as soon as it wakes. Kept in <code>~/.agent-agent/backups</code>.</div></div><div class="ctl"><input class="input num" type="time" id="bk-at" value="${esc(s.AA_BACKUP_AT || "12:00")}" aria-label="Backup time" style="width:120px">${sw("AA_BACKUP_ON", !!s.AA_BACKUP_AT)}</div></div>
+      <div class="setting"><div><h3>Second copy in</h3><div class="desc">A folder that iCloud, Google Drive or Dropbox keeps in the cloud saves it when this computer is lost. The copy holds the text of your sessions' messages, and is not encrypted.${BK.places.some((p) => p.name === "Google Drive") ? "" : " Google Drive shows here once its Mac app is installed."}</div></div>
+        <div class="ctl">${UI.dropdown({ attrs: 'data-k="AA_BACKUP_DIR"', value: dir, label: "Second copy in", options: [["", "Only this computer"], ...BK.places.map((p) => [p.dir, p.name]), ...(dir && !named ? [[dir, dir]] : [])] })}</div></div>
+      <div class="setting"><div><h3>Another folder</h3><div class="desc">A USB disk, a network share, or a folder something else uploads.</div></div><div class="ctl"><input class="input mono" data-k="AA_BACKUP_DIR" id="bk-dir" value="${esc(named ? "" : dir)}" placeholder="/Volumes/Disk/backups" style="width:260px" aria-label="Another folder for the second copy"></div></div>
+      <div class="setting"><div><h3>Keep</h3><div class="desc">In each place. Older ones are removed.</div></div><div class="ctl">${num("AA_BACKUP_KEEP", s.AA_BACKUP_KEEP || "14", "backups")}</div></div>
+      <div class="setting"><div class="full"><h3>Restore</h3><div class="desc" style="max-width:none">Puts everything back as it was then. How things are now is backed up first, so you can go back. Your Claude and Codex sessions keep running.</div>
+        ${files.length ? `<table class="tbl" style="margin-top:10px"><tbody>${files.map((f) => `<tr><td><b>${esc(day(f.at))}</b> <span class="muted">${esc(rel(f.at))}</span></td><td>${esc(f.where)}</td><td class="r num">${mb(f.bytes)}</td><td class="r"><button class="btn sm" data-restore="${esc(f.path)}" ${bkBusy ? "disabled" : ""}>Restore</button></td></tr>`).join("")}</tbody></table>` : ""}
+        <div class="row" style="margin-top:10px;flex-wrap:wrap">${BK.files.length > 4 ? `<button class="btn sm ghost" id="bk-all">${bkAll ? "Show fewer" : `Show all ${BK.files.length}`}</button>` : ""}<input class="input mono" id="bk-file" placeholder="or the path of a .dump file" style="flex:1;min-width:220px;max-width:460px" aria-label="Path of a backup file"><button class="btn sm" id="bk-file-go" ${bkBusy ? "disabled" : ""}>Restore this file</button></div></div></div>
+    </div>`;
+  }
+  function drawBackup() {
+    if (!BK || !UI.state() || editing($("#s-backup"))) return;
+    if ($("#s-backup .dd-menu:not([hidden])")) return; // open right now
+    const typed = ($("#bk-file") || {}).value || "", html = backupCard(UI.state().settings);
+    if ($("#s-backup")._html === html) return;
+    $("#s-backup").innerHTML = $("#s-backup")._html = html; $("#bk-file") && ($("#bk-file").value = typed); UI.hydrate($("#s-backup"));
+  }
+  async function loadBackup() {
+    try { BK = await AA.backup(); } catch (e) { return; }
+    drawBackup();
+  }
+  async function backupOp(op, args, doing) {
+    bkBusy = doing; drawBackup();
+    let r; try { r = await AA.op(op, args); } catch (err) { r = { ok: false, text: err.message }; }
+    bkBusy = ""; toast(r.text, r.ok ? "circle-check" : "triangle-alert");
+    await loadBackup();
+    if (r.ok && op === "backup_restore") document.dispatchEvent(new CustomEvent("aa-changed"));
+  }
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#bk-now")) return void backupOp("backup", {}, "Making a backup…");
+    if (e.target.closest("#bk-all")) { bkAll = !bkAll; return void drawBackup(); }
+    const b = e.target.closest("[data-restore], #bk-file-go"); if (!b) return;
+    const file = b.dataset.restore || $("#bk-file").value.trim();
+    if (!file) return void toast("Give the path of a backup file first", "triangle-alert");
+    const f = BK.files.find((x) => x.path === file);
+    confirm({ title: "Restore this backup?", action: "Restore", danger: true,
+      body: `Everything Agent-Agent keeps goes back to <b>${f ? esc(day(f.at)) : esc(file)}</b>: goals, messages, the board, rules and history. What came after is no longer shown.<br><br>How things are now is backed up first. Running sessions are not closed.`,
+      onConfirm: () => { $("#bk-file").value = ""; backupOp("backup_restore", { file }, "Restoring. This takes a few seconds…"); } });
+  });
+
   // what Claude and Codex keep on disk: measured behind the page, so it asks again while that runs
   let ST = null, stTimer = 0;
   const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
@@ -178,6 +234,7 @@
     const s = st.settings;
     loadPhone();
     if (!ST) loadStorage();
+    loadBackup();
     // the parts that change by themselves redraw; a part you are typing in does not
     if (!editing($("#s-tg"))) $("#s-tg").innerHTML = telegram(st);
     $("#s-machines").innerHTML = machines(st);
@@ -230,6 +287,8 @@
       const kinds = $$("#s-tg [data-kind]").filter((b) => b.checked).map((b) => b.dataset.kind);
       return void save({ AA_TELEGRAM_NOTIFY: kinds.join(",") });
     }
+    if (el.id === "bk-at") { if ($('[data-k="AA_BACKUP_ON"]').checked) save({ AA_BACKUP_AT: el.value }); return; }
+    if (el.dataset.k === "AA_BACKUP_ON") return void save({ AA_BACKUP_AT: el.checked ? ($("#bk-at").value || "12:00") : "" }, el.checked ? "Daily backup on" : "Daily backup off");
     if (el.id === "dg-at") { if ($('[data-k="AA_DIGEST_ON"]').checked) save({ AA_DIGEST_AT: el.value }); return; }
     const k = el.dataset.k; if (!k) return;
     if (k === "AA_DIGEST_ON") return void save({ AA_DIGEST_AT: el.checked ? ($("#dg-at").value || "08:00") : "" }, el.checked ? "Daily digest on" : "Daily digest off");

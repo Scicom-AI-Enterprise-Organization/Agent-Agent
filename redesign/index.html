@@ -152,7 +152,7 @@
       const ask = list.filter((m) => ny.includes(m)).length;
       return [w ? `<span class="d run"></span>${w} working` : "", i ? `${i} idle` : "", ask ? `<b style="color:var(--warn)">${ask} need${ask > 1 ? "" : "s"} you</b>` : "", u ? `${u} unread` : "", `<span class="grp-names">${list.map((m) => esc(m.name)).join(", ")}</span>`].filter(Boolean).join(" · ");
     };
-    const head = (x) => { const f = folded.has(x.dir); return `<tr class="grp${f ? " folded" : ""}" data-fold="${esc(x.dir)}"><td colspan="6"><div class="grp-h"><button class="grp-tg" aria-expanded="${!f}" title="${f ? "Show" : "Hide"} the sessions in this folder">${icon(f ? "chevron-right" : "chevron-down")}${icon("folder")}<span class="mono grp-p" title="${esc(x.dir)}">${esc(home(x.dir))}</span></button><span class="grp-n">${kinds(x.list)}</span>${f ? `<span class="grp-sum">${shut(x.list)}</span>` : `<span class="grp-note">${x.list.filter((m) => m.status !== "dead" && m.status !== "ended").length > 1 ? "Told about each other, and warned when they change the same file" : ""}</span>`}</div></td></tr>`; };
+    const head = (x) => { const f = folded.has(x.dir); return `<tr class="grp${f ? " folded" : ""}" data-fold="${esc(x.dir)}"><td colspan="6"><div class="grp-h"><button class="grp-tg" aria-expanded="${!f}" title="${f ? "Show" : "Hide"} the sessions in this folder">${icon(f ? "chevron-right" : "chevron-down")}${icon("folder")}<span class="mono grp-p" title="${esc(x.dir)}">${esc(home(x.dir))}</span></button><span class="grp-n">${kinds(x.list)}</span>${f ? `<span class="grp-sum">${shut(x.list)}</span>` : `<span class="grp-note">${x.list.filter((m) => m.status !== "dead" && m.status !== "ended").length > 1 ? (x.list.some((m) => m.lead) ? `<b>${esc(x.list.find((m) => m.lead).name)}</b> leads and gives out the work; everybody is told, and warned about changes to the same file` : "Told about each other, and warned when they change the same file") : ""}</span>`}</div></td></tr>`; };
     const dirs = seq.filter((x) => x.dir).map((x) => x.dir);
     $("#fold-all").hidden = !dirs.length;
     $("#fold-all").dataset.dirs = JSON.stringify(dirs);
@@ -165,7 +165,7 @@
       <tr class="pend" title="${esc(Fleet.pendTip(p))}">
         <td><div class="who"><span class="glyph idle">${icon("code")}</span><div class="grow"><span class="t">Codex terminal</span><span class="s mono truncate" title="${esc(p.cwd)}">${esc(home(p.cwd))}</span></div></div></td>
         <td><span class="pill no-dot">Not started</span><span class="when">${agentChip(p)}</span></td>
-        <td colspan="2"><span class="muted">Type in it: it joins agent-agent then, with its name, goals and messages.</span></td>
+        <td colspan="2"><span class="muted">It joins agent-agent with its first message, and can be given work then.</span> ${UI.startBtn(p)}</td>
         <td><span title="${esc(p.started)}">${rel(p.started)}</span><span class="s">opened</span></td>
         <td></td>
       </tr>`;
