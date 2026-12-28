@@ -42,6 +42,7 @@ type storeItem struct {
 }
 
 type storage struct {
+	tokens tokenWatch // how far we read each live transcript
 	mu     sync.Mutex
 	at     time.Time
 	items  []storeItem

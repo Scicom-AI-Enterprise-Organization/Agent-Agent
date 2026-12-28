@@ -29,6 +29,7 @@ type Task struct {
 	BySession *string    `json:"by_session"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
+	Since     time.Time  `json:"since"`
 	DoneAt    *time.Time `json:"done_at"`
 }
 
@@ -52,13 +53,14 @@ func taskStatus(s string) (string, error) {
 }
 
 const taskSelect = `SELECT t.id, t.title, t.note, t.status, t.session_id, coalesce(s.name, ''),
-	coalesce(s.status NOT IN ('dead','ended'), false), t.folder, t.by_name, t.by_session, t.created_at, t.updated_at, t.done_at
+	coalesce(s.status NOT IN ('dead','ended'), false), t.folder, t.by_name, t.by_session, t.created_at, t.updated_at, t.done_at,
+	coalesce((SELECT max(at) FROM task_moves WHERE task_id=t.id), t.updated_at)
 	FROM tasks t LEFT JOIN sessions s ON s.id=t.session_id`
 
 func scanTask(r pgx.Row) (*Task, error) {
 	var t Task
 	err := r.Scan(&t.ID, &t.Title, &t.Note, &t.Status, &t.SessionID, &t.Owner, &t.OwnerUp, &t.Folder, &t.By, &t.BySession,
-		&t.CreatedAt, &t.UpdatedAt, &t.DoneAt)
+		&t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Since)
 	return &t, err
 }
 
@@ -198,8 +200,13 @@ func (s *Server) taskOp(ctx context.Context, op string, me *Session, a map[strin
 			bySess = &me.ID
 		}
 		var id int64
-		if err := st.db.QueryRow(ctx, `INSERT INTO tasks (title, note, status, session_id, folder, by_name, by_session, done_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $3='done' THEN now() END) RETURNING id`,
+		if err := st.db.QueryRow(ctx, `WITH added AS (
+			INSERT INTO tasks (title, note, status, session_id, folder, by_name, by_session, done_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $3='done' THEN now() END)
+			RETURNING id, status, by_name, title, folder
+		)
+		INSERT INTO task_moves (task_id, from_status, to_status, by_name, title, folder)
+		SELECT id, '', status, by_name, title, folder FROM added RETURNING task_id`,
 			title, note, status, oid, folder, who, bySess).Scan(&id); err != nil {
 			return "", err
 		}
@@ -255,9 +262,21 @@ func (s *Server) taskOp(ctx context.Context, op string, me *Session, a map[strin
 		} else if me != nil && (status == "doing" || (status == "done" && oid == nil)) && status != t.Status && (oid == nil || !t.OwnerUp) {
 			oid, owner = &me.ID, me // whoever starts it (or finishes an unowned one) is on it
 		}
-		if err := st.Exec(ctx, `UPDATE tasks SET title=$2, note=$3, status=$4, session_id=$5, updated_at=now(),
-			done_at = CASE WHEN $4='done' THEN coalesce(done_at, now()) END WHERE id=$1`, id, title, note, status, oid); err != nil {
+		// A concurrent edit could otherwise record the wrong starting column.
+		tag, err := st.db.Exec(ctx, `WITH moved AS (
+			UPDATE tasks SET title=$2, note=$3, status=$4, session_id=$5, updated_at=now(),
+				done_at = CASE WHEN $4='done' THEN coalesce(done_at, now()) END
+			WHERE id=$1 AND updated_at=$6 RETURNING id, status, title, folder
+		), recorded AS (
+			INSERT INTO task_moves (task_id, from_status, to_status, by_name, title, folder)
+			SELECT id, $7, status, $8, title, folder FROM moved WHERE status <> $7
+		)
+		SELECT id FROM moved`, id, title, note, status, oid, t.UpdatedAt, t.Status, who)
+		if err != nil {
 			return "", err
+		}
+		if tag.RowsAffected() == 0 {
+			return "", fmt.Errorf("task #%d changed or was removed, read the board again", id)
 		}
 		var changes []string
 		if status != t.Status {
@@ -304,7 +323,11 @@ func (s *Server) taskOp(ctx context.Context, op string, me *Session, a map[strin
 		if err != nil {
 			return "", err
 		}
-		if err := st.Exec(ctx, `DELETE FROM tasks WHERE id=$1`, id); err != nil {
+		if err := st.Exec(ctx, `WITH removed AS (
+			DELETE FROM tasks WHERE id=$1 RETURNING id, status, title, folder
+		)
+		INSERT INTO task_moves (task_id, from_status, to_status, by_name, title, folder)
+		SELECT id, status, 'removed', $2, title, folder FROM removed`, id, who); err != nil {
 			return "", err
 		}
 		evSid := sid

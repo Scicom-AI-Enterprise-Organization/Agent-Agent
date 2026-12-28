@@ -109,6 +109,8 @@ func (s *Server) sweep(ctx context.Context) error {
 	if s.ticks%4 == 0 {
 		s.sample(ctx, alive)
 		st.expireLocks(ctx)
+		s.sampleTokens(ctx, alive)
+		s.sampleGPUs(ctx)
 		s.digestDue(ctx)
 		s.ruleChecksDue(ctx, alive)
 		s.pairsDue(ctx)

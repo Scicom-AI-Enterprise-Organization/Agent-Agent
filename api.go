@@ -33,6 +33,7 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
     events: (q) => fetch("/api/events?" + new URLSearchParams(q), { cache: "no-store" }).then(json),
     eventhist: (q) => fetch("/api/eventhist?" + new URLSearchParams(q), { cache: "no-store" }).then(json),
     usage: (range) => fetch("/api/usage?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),
+    history: (range) => fetch("/api/history?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),
     me: () => fetch("/api/me", { cache: "no-store" }).then(json),
     phone: (action, id) => fetch("/api/phone", action ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id: id || 0 }) } : { cache: "no-store" }).then(json),
     logout: () => fetch("/api/logout", { method: "POST" }).then(json),
@@ -58,6 +59,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/eventhist", s.handleEventHist)
 	mux.HandleFunc("GET /api/usage", s.handleUsage)
+	mux.HandleFunc("GET /api/history", s.handleHistory)
 	mux.HandleFunc("GET /api/phone", s.handlePhone)
 	mux.HandleFunc("POST /api/phone", s.handlePhone)
 	mux.HandleFunc("GET /api/storage", func(w http.ResponseWriter, r *http.Request) {

@@ -508,9 +508,17 @@ func (s *Server) checkRules(ctx context.Context, sess *Session) error {
 	}
 	ds := all[sort.Search(len(all), func(i int) bool { return all[i].At.After(since) }):]
 	save := func(id int64, verdict, why string) error {
-		return s.st.Exec(ctx, `INSERT INTO rule_checks (session_id, rule_id, verdict, why, at)
+		return s.st.Exec(ctx, `WITH saved AS (
+			INSERT INTO rule_checks (session_id, rule_id, verdict, why, at)
 			SELECT $1, id, $3, $4, $5 FROM rules WHERE id=$2
-			ON CONFLICT (session_id, rule_id) DO UPDATE SET verdict=excluded.verdict, why=excluded.why, at=excluded.at`, sess.ID, id, verdict, why, now)
+			ON CONFLICT (session_id, rule_id) DO UPDATE SET verdict=excluded.verdict, why=excluded.why, at=excluded.at
+			RETURNING at, rule_id, session_id, verdict
+		)
+		INSERT INTO rule_verdicts (at, rule_id, session_id, agent, verdict)
+		SELECT at, rule_id, session_id, $6, verdict FROM saved
+		WHERE NOT coalesce((SELECT v.verdict=saved.verdict AND v.at >= saved.at - interval '24 hours'
+			FROM rule_verdicts v WHERE v.rule_id=saved.rule_id AND v.session_id=saved.session_id
+			ORDER BY v.at DESC LIMIT 1), false)`, sess.ID, id, verdict, why, now, sess.Agent)
 	}
 	if len(ds) == 0 { // nothing new to read: no model needed
 		for _, r := range rs {

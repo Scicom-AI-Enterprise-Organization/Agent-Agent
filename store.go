@@ -277,6 +277,68 @@ CREATE TABLE IF NOT EXISTS usage_samples (
   pct      real NOT NULL
 );
 CREATE INDEX IF NOT EXISTS usage_samples_at ON usage_samples(at);
+-- Cumulative readings. A quiet session writes nothing until its next turn.
+CREATE TABLE IF NOT EXISTS token_samples (
+  at          timestamptz NOT NULL,
+  session_id  text NOT NULL,
+  machine     text NOT NULL,
+  agent       text NOT NULL,
+  model       text NOT NULL,
+  input       bigint NOT NULL,
+  cached      bigint NOT NULL,
+  cache_write bigint NOT NULL,
+  output      bigint NOT NULL,
+  ctx         bigint NOT NULL,
+  ctx_max     bigint NOT NULL,
+  PRIMARY KEY (session_id, at)
+);
+CREATE INDEX IF NOT EXISTS token_samples_at ON token_samples(at);
+-- Reading a rollout again after a restart must not repeat its compactions.
+CREATE UNIQUE INDEX IF NOT EXISTS events_codex_compacted ON events(session_id, created_at)
+  WHERE kind='compacted' AND detail='codex';
+
+CREATE TABLE IF NOT EXISTS gpu_samples (
+  at        timestamptz NOT NULL,
+  box       text NOT NULL,
+  gpu       int NOT NULL,
+  util      int NOT NULL,
+  mem_used  int NOT NULL,
+  mem_total int NOT NULL,
+  holder    text NOT NULL,
+  PRIMARY KEY (at, box, gpu)
+);
+
+-- Keep the moves even when the card goes away.
+CREATE TABLE IF NOT EXISTS task_moves (
+  id          bigserial PRIMARY KEY,
+  task_id     bigint NOT NULL,
+  at          timestamptz NOT NULL DEFAULT now(),
+  from_status text NOT NULL,
+  to_status   text NOT NULL,
+  by_name     text NOT NULL,
+  title       text NOT NULL,
+  folder      text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_moves_task ON task_moves(task_id, at, id);
+-- For finished cards only the start and finish are known. Assume they began in To do.
+WITH missing AS (
+  SELECT * FROM tasks t WHERE NOT EXISTS (SELECT 1 FROM task_moves m WHERE m.task_id=t.id)
+)
+INSERT INTO task_moves (task_id, at, from_status, to_status, by_name, title, folder)
+  SELECT id, created_at, '', CASE WHEN status='done' AND done_at IS NOT NULL THEN 'todo' ELSE status END,
+    by_name, title, folder FROM missing
+  UNION ALL
+  SELECT id, done_at, 'todo', 'done', by_name, title, folder FROM missing WHERE status='done' AND done_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS rule_verdicts (
+  at         timestamptz NOT NULL,
+  rule_id    bigint NOT NULL,
+  session_id text NOT NULL,
+  agent      text NOT NULL,
+  verdict    text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rule_verdicts_latest ON rule_verdicts(rule_id, session_id, at DESC);
+CREATE INDEX IF NOT EXISTS rule_verdicts_at ON rule_verdicts(at);
 `
 
 type Store struct {

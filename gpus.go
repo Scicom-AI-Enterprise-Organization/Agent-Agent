@@ -132,11 +132,13 @@ func parseBoxes(b []byte) ([]gpuBox, error) {
 
 // gpuWatch holds what nvidia-smi last said on each box.
 type gpuWatch struct {
-	mu      sync.Mutex
-	mod     time.Time
-	boxes   []gpuBox
-	state   map[string]boxState
-	running map[string]chan struct{} // closed when that box's reading is in
+	sampling atomic.Bool
+	sampled  time.Time
+	mu       sync.Mutex
+	mod      time.Time
+	boxes    []gpuBox
+	state    map[string]boxState
+	running  map[string]chan struct{} // closed when that box's reading is in
 }
 
 // loadBoxes reads boxes.json again when it has changed, and puts what is claimed under the boxes' names.
