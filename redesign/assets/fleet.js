@@ -36,7 +36,7 @@
   // how long it has been in the state it is in: [short, the sentence behind it]
   function held(s) {
     if (!alive(s)) return [span(Date.now() - new Date(s.last_seen)), "Last seen " + rel(s.last_seen)];
-    if (s.limited_until) return [hhmm(s.limited_until), "Usage limit until " + hhmm(s.limited_until)];
+    if (s.limited_until) return [hhmm(s.limited_until), UI.limitOf(s)[0] + " until " + hhmm(s.limited_until)];
     if (s.status === "busy") {
       const p = pulseOf(s);
       return p.since ? [span(Date.now() - new Date(p.since)), "Working since " + hhmm(p.since)] : p.bar ? ["3h+", "Working for more than three hours"] : ["", ""];
@@ -50,7 +50,7 @@
     const l = lane(s), g = s.goal || s.last_goal, last = latestLine(s);
     if (l === "needs") return s.status === "waiting" ? "At a permission prompt in its terminal" : ((g && g.note) || "").trim().split("\n").pop() || "Its goal is blocked";
     if (l === "working") return doing(s) || (last && last.text) || (g && g.text) || "Working";
-    if (l === "waiting") return s.limited_until ? "Usage limit; it is resumed by itself" : (last && last.text) || (g && g.text) || "";
+    if (l === "waiting") return s.limited_until ? UI.limitOf(s)[0] + "; it is resumed by itself" : (last && last.text) || (g && g.text) || "";
     if (g && g.status !== "replaced" && g.status !== "cancelled") return ({ done: "Done: ", paused: "Paused: ", stalled: "Stalled: " }[g.status] || "") + g.text;
     return doing(s) || "No goal";
   }

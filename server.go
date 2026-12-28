@@ -35,6 +35,7 @@ type Server struct {
 	limTries map[string]int    // usage limit: resumes typed since the limit was first seen (stall.go)
 	limAcct  map[string]string // usage limit: the Claude account in use when it was last tried
 	limMsg   map[string]string // usage limit: the limit message the session is parked on
+	refused  map[string]refusals
 
 	wants  sync.Map // session id -> runWant: model, effort or compaction for when it stops (runmodel.go)
 	runSet sync.Map // session id -> runWant: what a restart set, until its transcript shows it

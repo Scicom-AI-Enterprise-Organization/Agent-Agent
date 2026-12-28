@@ -208,7 +208,7 @@ func (s *Server) tgDeliver(ctx context.Context, x *Session, text string, from in
 	how := "It is working and reads this at its next step."
 	switch {
 	case x.LimitedUntil != nil && x.LimitedUntil.After(time.Now()):
-		how = "It is at its usage limit and reads this after " + x.LimitedUntil.Local().Format("15:04") + "."
+		how = "It is stopped (" + x.limitName() + ") and reads this after " + x.LimitedUntil.Local().Format("15:04") + "."
 	case x.Status == "waiting":
 		how = "It is at a permission prompt: answer that at the computer, then it reads this."
 	case x.Status != "busy":

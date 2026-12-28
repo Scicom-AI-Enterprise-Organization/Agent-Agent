@@ -113,6 +113,8 @@ A goal is marked **stalled**, and you are told, when:
 
 A prompt you type yourself resets the counts. A session that hit a **usage limit** is not nudged at all: it is left alone until the limit resets (the time is read from the error, including a weekly limit's day and time zone), then resumed. If the resume hits the limit again it waits for the new reset time; with no time given, tries back off from 20 minutes to 3 hours. Switching to a Claude account with room (cswap) resumes it right away.
 
+Codex can also stop on **429 Too Many Requests** (`exceeded retry limit`): too many requests at once, not your 5-hour or weekly limit. Codex has retried for some minutes by then and gives a time to try again, about a minute later. At that time the session is told to carry on from where it stopped. If it is refused again, the wait grows to 2, 4, 8 and then 15 minutes, and after three refusals in a row you get a notification. A background Codex that answers an `ask` is retried the same way, up to five times. `AA_AUTO_RESUME=0` turns this off for sessions, not for an `ask`.
+
 ## Between sessions
 
 Each session gets a name: its folder name (`<folder>-codex` for a Codex session), with `-2`, `-3` added when two sessions share a folder. These MCP tools are available in every session:

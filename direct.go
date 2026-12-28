@@ -473,7 +473,7 @@ func partnerCmd(ctx context.Context, kind, mode, cwd, thread, last string) (*exe
 }
 
 // partnerLine reads one line a partner prints: the conversation's id when it starts, and for
-// Claude Code the answer when it ends (Codex writes its own to a file).
+// Claude Code the answer when it ends (Codex writes its own to a file), or why it failed.
 func partnerLine(kind string, line []byte) (thread, answer string, failed bool) {
 	var l struct {
 		Type     string `json:"type"`
@@ -482,6 +482,9 @@ func partnerLine(kind string, line []byte) (thread, answer string, failed bool) 
 		Session  string `json:"session_id"`
 		Result   string `json:"result"`
 		IsError  bool   `json:"is_error"`
+		Error    struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
 	if json.Unmarshal(line, &l) != nil {
 		return
@@ -489,6 +492,9 @@ func partnerLine(kind string, line []byte) (thread, answer string, failed bool) 
 	if kind == "codex" {
 		if l.Type == "thread.started" {
 			thread = l.ThreadID
+		}
+		if l.Type == "turn.failed" {
+			answer, failed = l.Error.Message, true
 		}
 		return
 	}
@@ -502,6 +508,9 @@ func partnerLine(kind string, line []byte) (thread, answer string, failed bool) 
 	}
 	return
 }
+
+// partnerRetries: how often a question is taken up again after a 429, over about half an hour.
+const partnerRetries = 5
 
 func partnerPrompt(asker *Session, kind, mode, body string) string {
 	may := map[string]string{
@@ -642,7 +651,7 @@ func (s *Server) partnerRun(ctx context.Context, me *Session, kind, body string,
 		_ = st.db.QueryRow(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, asked, partner, delivered_at)
 			VALUES ($1,$2,$3,$4,true,true,now()) RETURNING id`, me.ID, me.Name, id, body).Scan(&q)
 	}
-	run := func(resume string) (string, error) {
+	run := func(resume, prompt string) (string, error) {
 		rctx, cancel := context.WithTimeout(ctx, partnerMax)
 		defer cancel()
 		last := filepath.Join(os.TempDir(), fmt.Sprintf("aa-partner-%d-%d.txt", os.Getpid(), time.Now().UnixNano()))
@@ -651,7 +660,7 @@ func (s *Server) partnerRun(ctx context.Context, me *Session, kind, body string,
 		if err != nil {
 			return "", err
 		}
-		cmd.Stdin = strings.NewReader(partnerPrompt(me, kind, mode, body))
+		cmd.Stdin = strings.NewReader(prompt)
 		out, err := cmd.StdoutPipe()
 		if err != nil {
 			return "", err
@@ -677,7 +686,7 @@ func (s *Server) partnerRun(ctx context.Context, me *Session, kind, body string,
 		}
 		_, _ = io.Copy(io.Discard, out)
 		werr := cmd.Wait()
-		if b, err := os.ReadFile(last); err == nil && strings.TrimSpace(string(b)) != "" {
+		if b, err := os.ReadFile(last); err == nil && strings.TrimSpace(string(b)) != "" && !failed {
 			answer = string(b)
 		}
 		answer = strings.TrimSpace(answer)
@@ -693,11 +702,29 @@ func (s *Server) partnerRun(ctx context.Context, me *Session, kind, body string,
 		}
 		return answer, nil
 	}
-	answer, err := run(thread)
-	if err != nil && thread != "" && q == 0 && ctx.Err() == nil { // the conversation kept from before is gone: start a new one
+	question := partnerPrompt(me, kind, mode, body)
+	answer, err := run(thread, question)
+	// refused for too many requests: the same conversation goes on when it may
+	for tries := 0; tries < partnerRetries && err != nil && tooManyRe.MatchString(err.Error()) && ctx.Err() == nil; tries++ {
+		at := retryAt(err.Error(), time.Now(), tries)
+		st.Event(ctx, me.ID, "limited", fmt.Sprintf("its %s partner got 429 Too Many Requests, trying again at %s", name, stamp(at, time.Now())))
+		select {
+		case <-time.After(time.Until(at)):
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		if q == 0 { // refused before the question was on record
+			answer, err = run(thread, question)
+		} else {
+			answer, err = run(thread, tooManyText+" Your last message is still the answer to the question you were asked.")
+		}
+	}
+	if err != nil && thread != "" && q == 0 && ctx.Err() == nil && !tooManyRe.MatchString(err.Error()) { // the conversation kept from before is gone: start a new one
 		_ = st.Exec(ctx, `UPDATE partners SET by_session='' WHERE session_id=$1 AND machine=$2`, thread, st.Machine)
 		thread = ""
-		answer, err = run("")
+		answer, err = run("", question)
 	}
 	if q == 0 && err == nil { // it never said which conversation it is: the one that was asked for
 		began(thread)

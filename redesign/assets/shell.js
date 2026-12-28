@@ -50,9 +50,13 @@
     restoring: ["run", "Restoring"], dead: ["bad", "Exited"], ended: ["", "Closed"],
   };
   const hhmm = (iso) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  // why a session is parked until limited_until: [short, the sentence behind it]
+  const limitOf = (s) => (s.limited_by === "too_many_requests"
+    ? ["Too many requests", "Codex was refused with 429 Too Many Requests. It is tried again by itself at that time."]
+    : ["Usage limit", "It hit a usage limit. It is left alone until then, and resumed by itself."]);
   const sessionPill = (s) => {
     const alive = s.status !== "dead" && s.status !== "ended";
-    if (alive && s.limited_until) return `<span class="pill violet" title="It hit a usage limit. It is left alone until then, and resumed by itself.">Usage limit · until ${hhmm(s.limited_until)}</span>`;
+    if (alive && s.limited_until) return `<span class="pill violet" title="${limitOf(s)[1]}">${limitOf(s)[0]} · until ${hhmm(s.limited_until)}</span>`;
     const [c, t] = SESSION[s.status] || ["", s.status];
     return `<span class="pill ${c}">${t}</span>`;
   };
@@ -933,7 +937,7 @@
 
   // is the page laid out by the window's height (the same rule as .page.fit in agent.css)?
   const fits = () => matchMedia("(min-width: 1101px) and (min-height: 700px)").matches && !!document.querySelector(".page.fit");
-  window.UI = { startBtn, errRow, fits, runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { startBtn, errRow, fits, runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, limitOf, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

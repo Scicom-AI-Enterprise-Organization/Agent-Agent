@@ -98,7 +98,7 @@
     if (g.status === "blocked") return { key: "you", pill: ["warn", "Needs you"], now: `It stopped to ask you something ${rel(g.updated_at)}. Reply in the session, or send it a message, and the goal carries on.` };
     if (g.status === "stalled") return { key: "you", pill: ["bad", "Stalled"], now: `The supervisor stopped pushing after <b>${g.nudges} nudges</b> without the goal being finished. Change the goal to start again.` };
     if (!s || s.status === "dead" || s.status === "ended") return { key: "hold", pill: ["bad", "Session not running"], now: "Its session is not running, so nothing is being done for this goal. Reopen the session to carry on." };
-    if (s.limited_until) return { key: "hold", pill: ["violet", "Usage limit"], now: `It hit a usage limit. It is left alone until <b>${hhmm(s.limited_until)}</b>, then resumed by itself.` };
+    if (s.limited_until) return { key: "hold", pill: ["violet", UI.limitOf(s)[0]], now: `${UI.limitOf(s)[1]} Until <b>${hhmm(s.limited_until)}</b>.` };
     if (s.status === "waiting") return { key: "you", pill: ["warn", "Needs permission"], now: "The session is at a permission prompt. Answer it in its terminal and it carries on." };
     if (s.status === "busy") return { key: "working", pill: ["run pulse", "Working now"] };
     if (g.recheck_at) return { key: "waiting", pill: ["violet", "Waiting on a job"], next: { at: g.recheck_at, text: g.wake_msg || "Checked again: sent back to work unless the goal is done." },

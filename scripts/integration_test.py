@@ -583,7 +583,10 @@ try:
         if body is not None:
             h["Content-Type"] = "application/json"
         c.request(method, path, json.dumps(body) if body is not None else None, h)
-        r = c.getresponse()
+        try:
+            r = c.getresponse()
+        except (http.client.RemoteDisconnected, TimeoutError):
+            sys.exit("  FAIL %s:7799 does not answer. On a Mac this is the firewall, which asks on the screen whether this program may accept incoming connections: click Allow, then run this again" % host)
         data = r.read().decode()
         c.close()
         return r.status, data, r.getheader("Set-Cookie") or "", r.getheader("Location") or ""
@@ -853,7 +856,7 @@ try:
     sql("drop trigger test_team on sessions")  # from here on without the one that closes
     sql("create trigger test_team before update on sessions for each row when (new.id like 'f1000000-%%' and new.id <> '%s') execute function test_here()" % TM[2])
     post(7799, "/hook", {"input": dict(hook_event_name="SessionEnd", session_id=TM[2], cwd=yard, transcript_path="", reason="other"), "pid": 0, "pane": "", "agent": "codex"})
-    def hears(i, what, secs=20):
+    def hears(i, what, secs=45):  # it ends as soon as it is heard
         got = ""
         for _ in range(secs * 2):
             got += step(i)
@@ -1291,6 +1294,12 @@ try:
             c = ph("PostToolUse", tool_name="Read", tool_input={})
         ok("PARTNER again: Run the long test, take your time." in c, "…and its answer then arrives as a message", c)
         os.makedirs(os.path.join(WORK, "home", ".codex"), exist_ok=True)
+        before = len(execs())
+        r = op(7796, "ask", {"to": "codex", "message": "Look when it is too busy."}, session=P1)
+        e = execs()[before:]
+        ok(r["ok"] and "PARTNER again: " in r["text"] and "Carry on from where you stopped" in r["text"] and "429" not in r["text"].split("PARTNER")[0] and len(e) == 2 and e[0][2] == e[1][2],
+           "a partner refused with 429 Too Many Requests goes on in the same conversation, and the asker gets its answer", (r, e))
+        ok("429 Too Many Requests" in events(P1, "limited"), "…and the wait is on record", events(P1, "limited"))
         open(os.path.join(WORK, "home", ".codex", "gone-" + sql("select session_id from partners where cwd='%s'" % pdir)), "w").close()
         r = op(7796, "ask", {"to": "codex", "message": "Still there?"}, session=P1)
         ok(r["ok"] and "PARTNER new: Still there?" in r["text"] and sql("select count(*) from partners where cwd='%s'" % pdir) == "1", "a conversation that is gone is replaced by a new one", r)
@@ -1396,6 +1405,36 @@ try:
         while time.time() < end and not events(C4, "resumed"):
             time.sleep(0.3)
         ok("usage limit should have reset" in events(C4, "resumed") and "tomorrow" not in events(C4, "limited"), "…as soon as the reset it was given has passed", (events(C4, "limited"), events(C4, "resumed")))
+        # Codex refused with 429, an hour ago: too many requests at once, over in a minute
+        cx9 = os.path.join(WORK, "cx429"); os.makedirs(cx9)
+        tm("new-session", "-d", "-s", "cx429", "-c", cx9, "-x", "250", "-y", "50", os.path.join(procdir, "codex") + " 900")
+        bpane = tm("list-panes", "-t", "cx429", "-F", "#{pane_id}").strip()
+        C9 = "01a28896-0000-7000-8000-000000000429"
+        t9 = rollout(C9, "clean the clips", "Started.")
+        def refused(ago):
+            at = datetime.now(timezone.utc) - ago
+            with open(t9, "a") as f:
+                f.write(json.dumps({"timestamp": at.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": None,
+                    "error": {"message": "exceeded retry limit, last status: 429 Too Many Requests, request id: 0a1b. Try again at %s UTC." % (at + timedelta(seconds=59)).strftime("%Y-%m-%d %H:%M:%S"),
+                              "codex_error_info": {"response_too_many_failed_attempts": {"http_status_code": 429}}}}}) + "\n")
+        refused(timedelta(hours=1))
+        lh(C9, cx9, t9, 0, "", "SessionStart", agent="codex", source="startup", model="gpt", permission_mode="default")
+        ok(typed(bpane, "Carry on from where you stopped", 20), "a Codex session refused with 429 Too Many Requests is told to carry on", (screen(bpane), events(C9, "limited"), events(C9, "resumed")))
+        with open(t9, "a") as f:
+            f.write(json.dumps({"type": "event_msg", "payload": {"type": "task_started"}}) + "\n")
+        parked = lambda: sql("select coalesce(limited_by || '|' || round(extract(epoch from limited_until - now()) / 60), '') from sessions where id='%s'" % C9)
+        end = time.time() + 15
+        while time.time() < end and parked() != "":
+            time.sleep(0.5)
+        ok(parked() == "", "…and is no longer parked once its new turn has started", parked())
+        refused(timedelta(0))
+        end = time.time() + 15
+        while time.time() < end and parked() == "":
+            time.sleep(0.5)
+        ok(parked() in ("too_many_requests|2", "too_many_requests|3"), "refused again right after, it waits longer than the minute it was given", parked())
+        me = [x for x in get(7795, "/api/state")["sessions"] if x["id"] == C9][0]
+        ok(me.get("limited_by") == "too_many_requests", "the dashboard can tell it from a usage limit", me)
+        ok(events(C9, "resumed").count("typed") == 1 and sql("select count(*) from notifications where session_id='%s' and kind='limited'" % C9) == "0", "it was told once, and you are not notified for something that passes by itself", events(C9, "resumed"))
         # 2. Claude's weekly limit names the day: parked until then, and nothing typed meanwhile
         tm("new-session", "-d", "-s", "wk", "-x", "250", "-y", "50", "cat")
         wpane = tm("list-panes", "-t", "wk", "-F", "#{pane_id}").strip()

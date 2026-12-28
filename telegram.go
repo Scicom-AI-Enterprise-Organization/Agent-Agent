@@ -411,7 +411,7 @@ func (s *Server) tgSessions(ctx context.Context) string {
 			line += " · at a permission prompt"
 		}
 		if x.LimitedUntil != nil {
-			line += " · usage limit until " + x.LimitedUntil.Local().Format("15:04")
+			line += " · " + x.limitName() + " until " + x.LimitedUntil.Local().Format("15:04")
 		}
 		if n := s.st.ForMe(ctx, x.ID); n > 0 {
 			line += fmt.Sprintf(" · %d unread", n)

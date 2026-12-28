@@ -72,6 +72,8 @@ func TestPartnerLine(t *testing.T) {
 		{"codex", `{"type":"thread.started","thread_id":"0a1b"}`, "0a1b", "", false},
 		{"codex", `{"type":"item.completed","item":{"type":"agent_message","text":"Done."}}`, "", "", false},
 		{"codex", `not json`, "", "", false},
+		{"codex", `{"type":"error","message":"Reconnecting... 1/5"}`, "", "", false},
+		{"codex", `{"type":"turn.failed","error":{"message":"exceeded retry limit, last status: 429 Too Many Requests"}}`, "", "exceeded retry limit, last status: 429 Too Many Requests", true},
 		{"claude", `{"type":"system","subtype":"init","session_id":"c0de"}`, "c0de", "", false},
 		{"claude", `{"type":"system","subtype":"hook_started","session_id":"c0de"}`, "", "", false},
 		{"claude", `{"type":"result","subtype":"success","is_error":false,"result":"Two tests fail.","session_id":"c0de"}`, "c0de", "Two tests fail.", false},

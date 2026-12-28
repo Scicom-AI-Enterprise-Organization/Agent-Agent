@@ -265,10 +265,52 @@ type rolloutLine struct {
 		Message          string `json:"message"`
 		LastAgentMessage string `json:"last_agent_message"`
 		Error            *struct {
-			Message string `json:"message"`
-			Info    string `json:"codex_error_info"`
+			Message string   `json:"message"`
+			Info    codexErr `json:"codex_error_info"`
 		} `json:"error"`
 	} `json:"payload"`
+}
+
+// codexErr is why a turn failed. Codex writes a plain word ("usage_limit_exceeded"), or for a
+// failed request an object: {"response_too_many_failed_attempts":{"http_status_code":429}}.
+type codexErr struct {
+	Kind string
+	HTTP int // 0 when it got no answer at all
+}
+
+func (c *codexErr) UnmarshalJSON(b []byte) error {
+	*c = codexErr{}
+	if json.Unmarshal(b, &c.Kind) == nil {
+		return nil
+	}
+	var o map[string]json.RawMessage
+	if json.Unmarshal(b, &o) != nil {
+		return nil // a form we do not know must not hide that the turn failed
+	}
+	for k, v := range o {
+		var d struct {
+			HTTP int `json:"http_status_code"`
+		}
+		_ = json.Unmarshal(v, &d)
+		c.Kind, c.HTTP = k, d.HTTP
+	}
+	return nil
+}
+
+// class is the error in the words Claude Code uses, which limited and retryable go by.
+func (c codexErr) class(message string) string {
+	request := strings.HasPrefix(c.Kind, "response_") || c.Kind == "http_connection_failed"
+	switch {
+	case strings.Contains(c.Kind, "usage_limit") || strings.Contains(c.Kind, "rate_limit"):
+		return "rate_limit"
+	case c.HTTP == 429 || tooManyRe.MatchString(message):
+		return tooManyErr
+	case c.Kind == "server_overloaded" || c.Kind == "internal_server_error" || request && (c.HTTP == 0 || c.HTTP >= 500):
+		return "server_error"
+	case request:
+		return "invalid_request" // 400, 401, 403: the same again would fail the same way
+	}
+	return c.Kind
 }
 
 func (l rolloutLine) text() string {
@@ -375,14 +417,14 @@ func codexLastTurn(path string) (lastEntry, bool) {
 		switch {
 		case l.Type == "response_item" && l.Payload.Type == "message" && l.Payload.Role == "user" && humanPrompt(l.text(), ""):
 			last, found = lastEntry{Type: "user", Timestamp: l.Timestamp}, true
+		case l.Type == "event_msg" && l.Payload.Type == "task_started":
+			// whatever started it, an earlier error is behind it: a resume text is no human prompt
+			last, found = lastEntry{Type: "user", Timestamp: l.Timestamp}, true
 		case l.Type == "event_msg" && l.Payload.Type == "task_complete":
 			e := lastEntry{Type: "assistant", Timestamp: l.Timestamp}
 			if l.Payload.Error != nil {
 				e.IsAPIErr = true
-				e.Error = l.Payload.Error.Info
-				if strings.Contains(e.Error, "usage_limit") || strings.Contains(e.Error, "rate_limit") {
-					e.Error = "rate_limit"
-				}
+				e.Error = l.Payload.Error.Info.class(l.Payload.Error.Message)
 				e.Message.Content, _ = json.Marshal(l.Payload.Error.Message)
 			}
 			last, found = e, true

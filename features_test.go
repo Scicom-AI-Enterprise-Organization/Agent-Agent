@@ -396,6 +396,68 @@ func TestCodexRollout(t *testing.T) {
 	}
 }
 
+// Codex writes why a request failed as an object, not a word.
+func TestCodexRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-2026-12-28T10-00-00-01a2.jsonl")
+	turn := func(info, message string) lastEntry {
+		line := `{"timestamp":"2026-12-28T14:20:51.273Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,"error":{"message":"` + message + `","codex_error_info":` + info + `}}}`
+		_ = os.WriteFile(path, []byte(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"train it"}]}}`+"\n"+line+"\n"), 0o600)
+		last, ok := lastTurn(path)
+		if !ok || !last.IsAPIErr {
+			t.Fatalf("%s: a failed turn should read as one: %+v", info, last)
+		}
+		return last
+	}
+	refused := "exceeded retry limit, last status: 429 Too Many Requests, request id: 0a1b. Try again at 2026-12-28 14:21:50 UTC."
+	for _, c := range []struct {
+		info, message   string
+		limited, resume bool
+	}{
+		{`{"response_too_many_failed_attempts":{"http_status_code":429}}`, refused, true, false},
+		{`"other"`, refused, true, false},
+		{`"usage_limit_exceeded"`, "You've hit your usage limit.", true, false},
+		{`{"response_stream_disconnected":{"http_status_code":null}}`, "stream closed", false, true},
+		{`{"http_connection_failed":{"http_status_code":503}}`, "unavailable", false, true},
+		{`{"response_too_many_failed_attempts":{"http_status_code":401}}`, "token expired", false, false},
+		{`"server_overloaded"`, "at capacity", false, true},
+		{`["a form nobody knows"]`, "odd", false, false},
+	} {
+		last := turn(c.info, c.message)
+		if limited(last) != c.limited || retryable(last) != c.resume {
+			t.Errorf("%s: limited %v, retryable %v; want %v, %v", c.info, limited(last), retryable(last), c.limited, c.resume)
+		}
+	}
+	last := turn(`{"response_too_many_failed_attempts":{"http_status_code":429}}`, refused)
+	if last.Error != tooManyErr {
+		t.Errorf("a 429 is not a usage limit: %q", last.Error)
+	}
+	// the turn that is started for it puts the error behind it, though our text is no human prompt
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	_, _ = f.WriteString(`{"type":"event_msg","payload":{"type":"task_started"}}` + "\n")
+	f.Close()
+	if last, _ := lastTurn(path); last.IsAPIErr {
+		t.Error("a new turn has started: the error is over")
+	}
+
+	written := time.Date(2026, 12, 28, 14, 20, 51, 0, time.UTC)
+	for _, c := range []struct {
+		text  string
+		tries int
+		want  time.Duration
+	}{
+		{refused, 0, 59 * time.Second},
+		{refused, 1, 2 * time.Minute},
+		{refused, 3, 8 * time.Minute},
+		{refused, 9, 15 * time.Minute},
+		{"429 Too Many Requests", 0, time.Minute},
+		{"429 Too Many Requests. Try again in 20 minutes", 2, 20 * time.Minute},
+	} {
+		if got := retryAt(c.text, written, c.tries).Sub(written) - 5*time.Second; got != c.want {
+			t.Errorf("retryAt(%q, %d) = %s, want %s", c.text, c.tries, got, c.want)
+		}
+	}
+}
+
 func TestCodexHooksFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hooks.json")
 	_ = os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/bin/mine"}]}]}}`), 0o600)

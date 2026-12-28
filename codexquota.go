@@ -95,7 +95,7 @@ func readCodexQuota(dir string, now time.Time) *codexQuotaInfo {
 		tailLines(f.path, func(b []byte) {
 			if containsBytes(b, []byte(`"usage_limit`)) {
 				var l rolloutLine
-				if json.Unmarshal(b, &l) == nil && l.Payload.Error != nil && strings.HasPrefix(l.Payload.Error.Info, "usage_limit") && l.Timestamp.After(hit) {
+				if json.Unmarshal(b, &l) == nil && l.Payload.Error != nil && strings.HasPrefix(l.Payload.Error.Info.Kind, "usage_limit") && l.Timestamp.After(hit) {
 					hit, until = l.Timestamp, resetTime(l.Payload.Error.Message, l.Timestamp.In(now.Location()))
 				}
 				return

@@ -125,7 +125,7 @@
     if (g.status === "stalled") return { col: "blocked", pill: ["bad", "Stalled"], at: g.updated_at };
     if (g.status !== "active") return null;
     if (!s || s.status === "dead" || s.status === "ended") return { col: "blocked", pill: ["bad", "Session not running"], at: g.updated_at };
-    if (s.limited_until) return { col: "blocked", pill: ["violet", "Usage limit till " + hhmm(s.limited_until)], at: g.updated_at };
+    if (s.limited_until) return { col: "blocked", pill: ["violet", UI.limitOf(s)[0] + " till " + hhmm(s.limited_until)], at: g.updated_at };
     if (s.status === "waiting") return { col: "blocked", pill: ["warn", "Needs permission"], at: g.updated_at };
     if (s.status === "busy") return { col: "doing", pill: ["run pulse", "Working now"], at: g.updated_at };
     return { col: "doing", pill: ["", g.recheck_at ? "Waiting on a job" : "Stopped"], at: g.updated_at };

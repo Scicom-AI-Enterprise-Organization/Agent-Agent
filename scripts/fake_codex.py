@@ -54,6 +54,11 @@ elif args[:1] == ["exec"]:
     asked = sys.stdin.read().strip().split("\n")[-1]
     if "take your time" in asked:
         time.sleep(9)
+    if "too busy" in asked and not os.path.exists(os.path.join(home, "refused")):
+        open(os.path.join(home, "refused"), "w").close()    # refused once; the next run gets through
+        print(json.dumps({"type": "turn.failed", "error": {"message": "exceeded retry limit, last status: 429 Too Many Requests, request id: 0a1b. Try again at %s UTC."
+            % time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())}}), flush=True)
+        sys.exit(1)
     with open(args[args.index("-o") + 1], "w") as f:
         f.write("PARTNER %s: %s\n" % ("again" if again else "new", asked))
     print(json.dumps({"type": "turn.completed"}), flush=True)
