@@ -2,7 +2,10 @@ package main
 
 // Codex's quota: after every turn Codex writes the account's rate limits (the 5-hour and weekly
 // windows, how much of each is used and when it resets) into the rollout. The newest of those
-// is the quota as of the last Codex turn. Nothing is asked of OpenAI.
+// is the quota as of the last Codex turn. (After a new login Codex itself is asked: codexAskOne.)
+//
+// Once the limit is reached, turns are refused and what they write has no percentages: then the
+// refusal itself says that a window is full, and until when.
 
 import (
 	"encoding/json"
@@ -10,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -76,17 +80,26 @@ func readCodexQuota(dir string, now time.Time) *codexQuotaInfo {
 		return nil
 	})
 	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
-	if len(files) > 6 {
-		files = files[:6]
-	}
 	type window struct {
 		Used     float64 `json:"used_percent"`
 		Minutes  int     `json:"window_minutes"`
 		ResetsAt int64   `json:"resets_at"`
 	}
 	var best *codexQuotaInfo
-	for _, f := range files {
+	var hit, until time.Time // the newest turn refused for the limit, and when it said to try again
+	for i, f := range files {
+		// refused turns leave short rollouts without a reading: look past them for one that has it
+		if i >= 6 && best != nil || i >= 40 {
+			break
+		}
 		tailLines(f.path, func(b []byte) {
+			if containsBytes(b, []byte(`"usage_limit`)) {
+				var l rolloutLine
+				if json.Unmarshal(b, &l) == nil && l.Payload.Error != nil && strings.HasPrefix(l.Payload.Error.Info, "usage_limit") && l.Timestamp.After(hit) {
+					hit, until = l.Timestamp, resetTime(l.Payload.Error.Message, l.Timestamp.In(now.Location()))
+				}
+				return
+			}
 			if !containsBytes(b, []byte(`"rate_limits"`)) {
 				return
 			}
@@ -129,6 +142,9 @@ func readCodexQuota(dir string, now time.Time) *codexQuotaInfo {
 			best = q
 		})
 	}
+	if best != nil && hit.After(best.AsOf) {
+		best.refused(hit, until, now)
+	}
 	if best != nil && best.Reached != "" {
 		// a limit that was reached is over once no window is still full
 		full := false
@@ -140,4 +156,41 @@ func readCodexQuota(dir string, now time.Time) *codexQuotaInfo {
 		}
 	}
 	return best
+}
+
+// refused puts a turn that was refused for the limit into an older reading: one window was full at
+// `hit`. It is the one that resets when the refusal said to try again (`until`, zero if it did not
+// say), else the fullest one.
+func (q *codexQuotaInfo) refused(hit, until, now time.Time) {
+	q.AsOf = hit
+	var full *codexWindow
+	for i := range q.Windows {
+		w := &q.Windows[i]
+		if d := w.ResetsAt.Sub(until); !until.IsZero() && d > -2*time.Minute && d < 2*time.Minute {
+			full = w
+			break
+		}
+		if until.IsZero() && w.ResetsAt.After(hit) && (full == nil || w.Pct > full.Pct) {
+			full = w
+		}
+	}
+	if full == nil && !until.IsZero() { // a window that began after the reading: the shortest that lasts so long
+		for i := range q.Windows {
+			w := &q.Windows[i]
+			if time.Duration(w.Minutes)*time.Minute+2*time.Minute >= until.Sub(hit) && (full == nil || w.Minutes < full.Minutes) {
+				full = w
+			}
+		}
+		if full != nil {
+			full.ResetsAt = until
+		}
+	}
+	if full == nil {
+		return
+	}
+	if full.Reset = !now.Before(full.ResetsAt); full.Reset {
+		full.Pct = 0
+		return
+	}
+	full.Pct, q.Reached = 100, full.Label
 }

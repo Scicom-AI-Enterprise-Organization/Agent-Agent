@@ -6,3 +6,4 @@
 claude-ping*.json
 !/ping/claude-ping.example.json
 .env
+__pycache__/

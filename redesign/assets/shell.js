@@ -356,7 +356,7 @@
       ${wins ? `<div class="awins">${wins}</div>` : ""}${until}${note}</div>`;
   }
   // Codex's quota, as of its last turn (read from its own logs: nothing to switch)
-  const CODEX_PLAN = { plus: "ChatGPT Plus", pro: "ChatGPT Pro", team: "ChatGPT Team", business: "ChatGPT Business", enterprise: "ChatGPT Enterprise", edu: "ChatGPT Edu", free: "ChatGPT Free" };
+  const CODEX_PLAN = { plus: "ChatGPT Plus", pro: "ChatGPT Pro", prolite: "ChatGPT Pro Lite", team: "ChatGPT Team", business: "ChatGPT Business", enterprise: "ChatGPT Enterprise", edu: "ChatGPT Edu", free: "ChatGPT Free" };
   // "1h 14m", "6d 8h": the way cswap writes Claude's, so both read alike
   function countdown(at) {
     const m = Math.round((new Date(at) - Date.now()) / 60000);
@@ -395,7 +395,7 @@
       <div class="hint amenu-f">Switching restarts Codex's server; its terminals connect again by themselves. Add one with <code>agent-agent codex add</code>.</div>`;
     if (!C) return "";
     const wins = codexWins(C.windows);
-    return `<div class="amenu-h ax"><strong>Codex</strong><span class="grow"></span><span class="hint" title="Codex writes its quota after every turn; this is the latest">as of ${esc(rel(C.as_of))}</span></div>
+    return `<div class="amenu-h ax"><strong>Codex</strong><span class="grow"></span><span class="hint" title="Codex writes its quota after every turn, and is asked after a new login; this is the latest">as of ${esc(rel(C.as_of))}</span></div>
       <div class="arow"><div class="ahead"><span class="anum">${icon("code", "sm")}</span><div class="aname"><strong>Codex</strong><span>${esc(CODEX_PLAN[C.plan] || C.plan || "")}</span></div>${C.reached ? `<span class="chip" style="color:var(--bad)">${icon("hourglass", "sm")}At its limit</span>` : ""}</div>
       ${wins ? `<div class="awins">${wins}</div>` : ""}</div>${swapPart("codex")}
       <div class="hint amenu-f">To switch between Codex accounts too, run <code>agent-agent codex add</code> in a terminal and log in with another one.</div>`;

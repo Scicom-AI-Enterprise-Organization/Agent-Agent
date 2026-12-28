@@ -20,9 +20,8 @@ subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], check
 subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
 for n in ("cswap", "codex", "ssh"):
     shutil.copy(os.path.join(HERE, "fake_%s.py" % n), os.path.join(FAKE, n)); os.chmod(os.path.join(FAKE, n), 0o755)
-with open(os.path.join(FAKE, "pgrep"), "w") as f:  # this computer's own Codex terminals are not part of the test
-    f.write('#!/bin/sh\n[ "$*" = "-x codex" ] && exit 1\nexec /usr/bin/pgrep "$@"\n')
-os.chmod(os.path.join(FAKE, "pgrep"), 0o755)
+from isolate import isolate, touched
+isolate(WORK)
 os.symlink(shutil.which("sleep"), os.path.join(PROC, "codex"))
 CLOG = os.path.join(WORK, "codex.log")
 env = dict(os.environ, HOME=HOME, PATH=FAKE + os.pathsep + os.environ["PATH"], AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_ADDR="127.0.0.1:%d" % PORT,
@@ -130,9 +129,43 @@ try:
     ok(a.get("level") == "low" and not a.get("to") and a.get("next") == "one@example.com", "with no room anywhere, the first to get some is named", r["swap"])
     ok(until(lambda: len(swaps()) == 3) and button(swaps()[-1]) == {}, "…in a message without a button", swaps()[-1])
 
+    def tm(*a):
+        return subprocess.run(["tmux"] + list(a), env=env, capture_output=True, text=True).stdout
+    def sess(n):
+        d = os.path.join(WORK, "cx%d" % n); os.makedirs(d)
+        tm("new-session", "-d", "-s", "cx%d" % n, "-c", d, "-x", "200", "-y", "50", os.path.join(PROC, "codex") + " 900")
+        sid = "01a28896-0000-7000-8000-00000000000%d" % n
+        tr = os.path.join(WORK, "rollout-2026-12-18T10-00-00-%s.jsonl" % sid)
+        open(tr, "w").write(json.dumps({"type": "session_meta", "payload": {"id": sid, "cwd": d}}) + "\n")
+        def h(ev, **kw):
+            return http("/hook", {"input": dict(hook_event_name=ev, session_id=sid, cwd=d, transcript_path=tr, **kw), "pid": 0, "pane": "", "agent": "codex"})
+        h("SessionStart", source="startup", model="gpt")
+        return sid, tr, h, tm("list-panes", "-t", "cx%d" % n, "-F", "#{pane_id}").strip()
+    screen = lambda pane: " ".join(tm("capture-pane", "-p", "-J", "-t", pane).split())
+    def refuse(tr):  # what Codex writes when it is at its limit
+        with open(tr, "a") as f:
+            f.write(json.dumps({"timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": None,
+                "error": {"message": "You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at %s." % (datetime.now() + timedelta(hours=2)).strftime("%I:%M %p").lstrip("0"), "codex_error_info": "usage_limit_exceeded"}}}) + "\n")
+
+    print("one Codex login: another plan, another account")
+    codex = lambda: (lambda c: (c.get("plan"), [w["pct"] for w in c.get("windows", [])], bool(c.get("reached"))))(http("/api/accounts").get("codex") or {})
+    ok(until(lambda: codex() == ("plus", [20, 30], False)), "Codex is asked once how much is used, before its first turn", codex())
+    put(os.path.join(CX, "auth.json"), "one@example.com", 100, 30)
+    ok(until(lambda: codex() == ("plus", [100, 30], True)), "at its limit", codex())
+    O, ot, oh, opane = sess(3)
+    refuse(ot); oh("Stop")
+    ok(until(lambda: sql("select count(*) from events where kind='limited' and session_id='%s'" % O) == "1"), "its session is parked")
+    time.sleep(5)
+    ok("update" not in screen(opane), "…and left alone while there is no room", screen(opane))
+    put(os.path.join(CX, "auth.json"), "one@example.com", 0, 1, plan="prolite")
+    ok(until(lambda: codex() == ("prolite", [0, 1], False)), "a better plan shows without waiting for a turn", codex())
+    ok(until(lambda: "update" in screen(opane), 30), "…and the parked session goes on", (screen(opane), sql("select kind, detail from events where session_id='%s'" % O)))
+    tm("kill-session", "-t", "cx3")
+    put(os.path.join(CX, "auth.json"), "one@example.com", 20, 30)
+
     print("Codex accounts")
     r = http("/api/accounts")
-    ok("codex_accounts" not in r and not os.path.exists(SLOTS), "with one account nothing is kept or asked", r.get("codex_accounts"))
+    ok("codex_accounts" not in r and not os.path.exists(SLOTS), "with one account nothing is kept", r.get("codex_accounts"))
     c, out = cli("codex", "add")
     ok(c == 1 and "cancelled" in out and active() == [], "a login that is broken off adds nothing", (c, out))
     c, out = cli("codex", "add", AA_FAKE_LOGIN="one@example.com")
@@ -162,27 +195,9 @@ try:
     ok("/usr/bin" in server()["path"], "the new server has a terminal's PATH", server())
 
     print("a session that is working, and one at its limit")
-    def tm(*a):
-        return subprocess.run(["tmux"] + list(a), env=env, capture_output=True, text=True).stdout
-    def sess(n):
-        d = os.path.join(WORK, "cx%d" % n); os.makedirs(d)
-        tm("new-session", "-d", "-s", "cx%d" % n, "-c", d, "-x", "200", "-y", "50", os.path.join(PROC, "codex") + " 900")
-        sid = "01a28896-0000-7000-8000-00000000000%d" % n
-        tr = os.path.join(WORK, "rollout-2026-12-18T10-00-00-%s.jsonl" % sid)
-        open(tr, "w").write(json.dumps({"type": "session_meta", "payload": {"id": sid, "cwd": d}}) + "\n")
-        def h(ev, **kw):
-            return http("/hook", {"input": dict(hook_event_name=ev, session_id=sid, cwd=d, transcript_path=tr, **kw), "pid": 0, "pane": "", "agent": "codex"})
-        h("SessionStart", source="startup", model="gpt")
-        return sid, tr, h, tm("list-panes", "-t", "cx%d" % n, "-F", "#{pane_id}").strip()
-    screen = lambda pane: " ".join(tm("capture-pane", "-p", "-J", "-t", pane).split())
-    # this computer's `codex` terminals are hidden from the supervisor, these are not
-    with open(os.path.join(FAKE, "pgrep"), "w") as f:
-        f.write('#!/bin/sh\n[ "$*" = "-x codex" ] && exec /usr/bin/pgrep -f "%s/codex 900"\nexec /usr/bin/pgrep "$@"\n' % PROC)
     W, wt, wh, wpane = sess(1)
     L, lt, lh, lpane = sess(2)
-    with open(lt, "a") as f:
-        f.write(json.dumps({"timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": None,
-            "error": {"message": "You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage or try again at %s." % (datetime.now() + timedelta(hours=2)).strftime("%I:%M %p").lstrip("0"), "codex_error_info": "usage_limit_exceeded"}}}) + "\n")
+    refuse(lt)
     lh("Stop")
     put(SLOTS + "/1/auth.json", "one@example.com", 4, 30)
     wh("UserPromptSubmit", prompt="train it")
@@ -216,6 +231,7 @@ try:
     ok(not r["ok"] and login(CX), "the account in use cannot be removed", r)
     r = op("codex_remove", {"account": "2"})
     ok(r["ok"] and not os.path.exists(SLOTS + "/2") and "two@example.com" not in json.dumps(http("/api/accounts")["codex_accounts"]), "another one can", r)
+    ok(touched(WORK, sql) == [], "the sessions open on this computer were left alone", touched(WORK, sql))
 finally:
     subprocess.run(["tmux", "kill-server"], env=env, stderr=subprocess.DEVNULL)
     for p in procs:

@@ -481,6 +481,38 @@ func TestCodexQuota(t *testing.T) {
 	if q = readCodexQuota(dir, now); q == nil || q.Reached != "primary" {
 		t.Fatalf("at the limit until it resets: %+v", q)
 	}
+	// refused turns carry no percentages, but say that a window is full, and until when
+	refused := func(ts, again string) string {
+		return `{"timestamp":"` + ts + `","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"premium","primary":null,"secondary":null}}}` + "\n" +
+			`{"timestamp":"` + ts + `","type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,"error":{"message":"You’ve hit your usage limit. Upgrade to Pro` + again + `.","codex_error_info":"usage_limit_exceeded"}}}` + "\n"
+	}
+	at := func(when time.Time, again string, p, s float64, preset int64) *codexQuotaInfo {
+		t.Helper()
+		_ = os.WriteFile(b, []byte(line("2026-12-19T09:45:00Z", p, s, preset, week, "")), 0o644)
+		_ = os.Chtimes(b, now.Add(-time.Hour), now.Add(-time.Hour))
+		_ = os.Remove(a)
+		for i := 0; i < 8; i++ { // more of them than the newest few that are read
+			_ = os.WriteFile(filepath.Join(day, "rollout-2026-12-19T09-50-00-01a28900-0000-7000-8000-00000000001"+strconv.Itoa(i)+".jsonl"), []byte(refused("2026-12-19T09:50:0"+strconv.Itoa(i)+"Z", again)), 0o644)
+		}
+		return readCodexQuota(dir, when)
+	}
+	if q = at(now, " or try again at 12:00 PM", 96, 28, later); q == nil || q.Windows[0].Pct != 100 || q.Windows[1].Pct != 28 || q.Reached == "" || q.AsOf.Format("15:04:05") != "09:50:07" {
+		t.Fatalf("refused until the 5-hour window resets: %+v", q)
+	}
+	if q = at(now.Add(3*time.Hour), " or try again at 12:00 PM", 96, 28, later); q == nil || !q.Windows[0].Reset || q.Windows[0].Pct != 0 || q.Reached != "" {
+		t.Fatalf("over once it has reset: %+v", q)
+	}
+	if q = at(now, "", 40, 97, later); q == nil || q.Windows[0].Pct != 40 || q.Windows[1].Pct != 100 || q.Reached == "" {
+		t.Fatalf("no time given: the fullest window: %+v", q)
+	}
+	if q = at(now, " or try again at 1:30 PM", 96, 28, now.Add(-12*time.Minute).Unix()); q == nil || q.Windows[0].Pct != 100 || q.Windows[0].Reset || q.Windows[0].ResetsAt.UTC().Format("15:04") != "13:30" {
+		t.Fatalf("a 5-hour window that began after the reading: %+v", q)
+	}
+	// a turn that went through later has the last word
+	_ = os.WriteFile(a, []byte(line("2026-12-19T09:55:00Z", 3, 29, later, week, "")), 0o644)
+	if q = readCodexQuota(dir, now); q == nil || q.Windows[0].Pct != 3 || q.Reached != "" {
+		t.Fatalf("a later reading counts: %+v", q)
+	}
 	if readCodexQuota(filepath.Join(dir, "none"), now) != nil {
 		t.Fatal("no rollouts: no quota")
 	}

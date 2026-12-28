@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     var codexUsage: Usage? {
         guard let c = accts?["codex"] as? [String: Any] else { return nil }
-        let plans = ["plus": "ChatGPT Plus", "pro": "ChatGPT Pro", "team": "ChatGPT Team", "business": "ChatGPT Business",
+        let plans = ["plus": "ChatGPT Plus", "pro": "ChatGPT Pro", "prolite": "ChatGPT Pro Lite", "team": "ChatGPT Team", "business": "ChatGPT Business",
                      "enterprise": "ChatGPT Enterprise", "edu": "ChatGPT Edu", "free": "ChatGPT Free"]
         let plan = c["plan"] as? String ?? ""
         var detail = plans[plan] ?? plan

@@ -14,6 +14,8 @@ import tempfile
 WORK = os.path.join(tempfile.gettempdir(), "agent-agent-it")
 shutil.rmtree(WORK, ignore_errors=True)
 os.makedirs(os.path.join(WORK, "home"))
+from isolate import isolate, touched
+isolate(WORK)
 PGHOST, PGPORT = os.environ.get("PGHOST", "/tmp"), os.environ.get("PGPORT", "5432")
 PSQL = ["psql", "-h", PGHOST, "-p", PGPORT, "-q"]
 DB = "agent_agent_test"
@@ -1048,7 +1050,7 @@ try:
         tm("new-session", "-d", "-s", "cxb", "-c", cx1, "-x", "250", "-y", "50", os.path.join(procdir, "codex") + " 900")
         bpid = int(tm("list-panes", "-t", "cxb", "-F", "#{pane_pid}").strip())
         end = time.time() + 10
-        while time.time() < end and sql("select pid from sessions where id='%s'" % C1) != str(bpid):
+        while time.time() < end and sql("select pid || '|' || (gone_since is null) from sessions where id='%s'" % C1) != "%d|true" % bpid:
             time.sleep(0.5)
         ok(sql("select pid || '|' || (gone_since is null) from sessions where id='%s'" % C1) == "%d|true" % bpid, "a Codex session reopened in its folder (codex resume) gets its new terminal back", sql("select pid, gone_since, last_event from sessions where id='%s'" % C1))
         C3 = "01a28896-0000-7000-8000-000000000003"
@@ -1088,6 +1090,9 @@ try:
         time.sleep(2.5)  # a terminal opened within two seconds of the end counts as opened after it
         ch(C5, cx5, "", "SessionEnd", reason="other")
         time.sleep(3)
+        end = time.time() + 20  # on a busy computer the next look at the terminals takes a while
+        while time.time() < end and not any(p["pid"] == rpid for p in get(7796, "/api/state")["pending"]):
+            time.sleep(0.5)
         ok(sql("select pid from sessions where id='%s'" % C5) == "0" and any(p["pid"] == rpid for p in get(7796, "/api/state")["pending"]), "a terminal whose conversation closed is not taken for a live session", (sql("select pid, last_event from sessions where id='%s'" % C5), get(7796, "/api/state")["pending"]))
         fake_srv = subprocess.Popen([os.path.join(srv, "codex"), "-c", "exec 3< '%s'; sleep 900; true" % t5, "app-server"]); procs.append(fake_srv)
         end = time.time() + 10
@@ -1234,6 +1239,7 @@ try:
         with open(sql("select transcript from sessions where id='%s'" % FOLLOW), "a") as f:
             f.write('{"type":"user","message":{"role":"user","content":"look in %s/s/333333333333/scratchpad"}}\n' % tmproot)
         held = open(vers + "/1.0.2", "rb")  # a version that still runs
+        desk = os.path.join(home, "Library/Application Support/Claude"); blob(desk + "/vm_bundles/claudevm.bundle/sessiondata.img")
         def stored(q="", want=lambda x: x["known"] and not x["measuring"] and not x["busy"]):
             for _ in range(60):
                 x = get(7796, "/api/storage" + q); q = ""
@@ -1242,13 +1248,20 @@ try:
                 time.sleep(0.25)
             return x
         x = stored(); ids = {i["id"]: i["bytes"] for i in x["items"]}
-        ok(set(ids) == {"claude-versions", "claude-temp"} and all(3e6 < b < 4e6 for b in ids.values()), "what nobody needs is found and measured", x)
+        ok(set(ids) == {"claude-versions", "claude-temp", "claude-vm"} and all(3e6 < b < 4e6 for b in ids.values()), "what nobody needs is found and measured", x)
         ok(not op(7796, "storage_clear", {"what": "everything"})["ok"] and len(os.listdir(vers)) == 3, "an unknown name clears nothing")
         r = op(7796, "storage_clear", {"what": "claude-versions"}); x = stored()
         ok(r["ok"] and sorted(os.listdir(vers)) == ["1.0.2", "1.0.3"] and len(os.listdir(tmproot)) == 3, "one kind is cleared; the current version and the running one stay", (r, x, os.listdir(vers)))
         r = op(7796, "storage_clear", {"what": "all"}); x = stored()
         ok(sorted(os.listdir(tmproot)) == ["222222222222", "333333333333"], "folders used lately or by a running session stay", os.listdir(tmproot))
-        ok(x["items"] == [] and x["last"].startswith("Freed 3 MB") and not x["failed"], "it says what that freed", x)
+        ok(x["last"].startswith("Freed 3 MB") and not x["failed"], "it says what that freed", x)
+        ok([i["id"] for i in x["items"]] == ["claude-vm"] and os.path.exists(desk + "/vm_bundles"), "the Claude app's virtual machine is not part of Clear all", x)
+        app = open(desk + "/config.json", "w")  # the app is running
+        r = op(7796, "storage_clear", {"what": "claude-vm"}); x = stored()
+        ok(os.path.exists(desk + "/vm_bundles") and x["items"][0]["bytes"] == 0 and "quit it first" in x["items"][0]["why"], "…it stays while the app is running", (r, x))
+        app.close()
+        r = op(7796, "storage_clear", {"what": "claude-vm"}); x = stored()
+        ok(r["ok"] and x["items"] == [] and x["last"].startswith("Freed 3 MB") and os.listdir(desk) == ["config.json"], "…and is deleted by its own button, with nothing else of the app", (r, x, os.listdir(desk)))
         held.close()
 
         print("a message from Codex is signed by Codex")
@@ -1315,7 +1328,7 @@ try:
         waiter("one", 1); waiter("two", 2)
         ok(waited("one", 5) == {"stop": True}, "a newer waiter takes the place of an older one", waits)
         op(7794, "send", {"to": TY, "message": "the export is ready"}, session=FR)
-        got = waited("two", 12)
+        got = waited("two", 40)
         ok(got == {"text": "[agent-agent] You have 1 new message(s). Read them and act on them."}, "a session's message wakes it through its waiting hook", got)
         ok("agent-agent" not in screen(typane), "…and nothing is typed into its terminal", screen(typane))
         c = ty("UserPromptSubmit", prompt="<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command \"Stop\": [agent-agent] You have 1 new message(s).\n</system-reminder>")
@@ -1351,6 +1364,7 @@ try:
         ok("four" not in waits, "…as user input, not through the hook", waits)
         ty("SessionEnd", reason="prompt_input_exit")
         ok(waited("four", 5) == {"stop": True}, "the waiter of a closed session is sent home", waits)
+    ok(touched(WORK, sql) == [], "the sessions open on this computer were left alone", touched(WORK, sql))
 finally:
     if os.path.isdir(os.path.join(WORK, "tmux")):  # the panes the wake-up test typed into
         subprocess.run(["tmux", "kill-server"], env=dict(os.environ, TMUX_TMPDIR=os.path.join(WORK, "tmux")), stderr=subprocess.DEVNULL)

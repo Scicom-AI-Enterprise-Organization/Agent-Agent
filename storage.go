@@ -32,11 +32,12 @@ type storeItem struct {
 	ID    string `json:"id"`
 	Of    string `json:"of"` // Claude | Codex
 	Name  string `json:"name"`
-	What  string `json:"what"`           // what it is, and what clearing it costs
-	Bytes int64  `json:"bytes"`          // what can be cleared now (for the logs: at most)
-	UpTo  bool   `json:"up_to"`          // Bytes is the most it can be
-	Held  int64  `json:"held,omitempty"` // in use, so not now
-	Why   string `json:"why,omitempty"`  // why that is
+	What  string `json:"what"`            // what it is, and what clearing it costs
+	Bytes int64  `json:"bytes"`           // what can be cleared now (for the logs: at most)
+	UpTo  bool   `json:"up_to"`           // Bytes is the most it can be
+	Held  int64  `json:"held,omitempty"`  // in use, so not now
+	Why   string `json:"why,omitempty"`   // why that is
+	Alone bool   `json:"alone,omitempty"` // may hold something of the user's: only when asked for by itself, never with "all"
 	paths []string
 }
 
@@ -306,17 +307,20 @@ func (s *Server) storageItems(ctx context.Context) (items, other []storeItem, er
 	desk := filepath.Join(home, "Library", "Application Support", "Claude")
 	cache := storeItem{ID: "claude-cache", Of: "Claude", Name: "Cache of the Claude app", What: "The desktop app loads it again when it needs it.",
 		paths: existing(filepath.Join(desk, "Cache"), filepath.Join(desk, "Code Cache"), filepath.Join(desk, "GPUCache"))}
-	if anyUnder(open, desk) {
-		cache.Held, cache.Why, cache.paths = du(cache.paths...), "the Claude app is running: quit it first", nil
+	vm := storeItem{ID: "claude-vm", Of: "Claude", Name: "Virtual machine of the Claude app", Alone: true, paths: existing(filepath.Join(desk, "vm_bundles")),
+		What: "Cowork runs in it. Any files of its sessions that you did not save elsewhere go with it, so it is not part of Clear all. If you don't use Cowork you lose nothing; the app downloads it again when it needs it."}
+	for _, x := range []storeItem{cache, vm} {
+		if anyUnder(open, desk) {
+			x.Held, x.Why, x.paths = du(x.paths...), "the Claude app is running: quit it first", nil
+		}
+		add(x)
 	}
-	add(cache)
 
 	note := func(of, name, what string, paths ...string) {
 		if n := du(existing(paths...)...); n > 1<<30 {
 			other = append(other, storeItem{Of: of, Name: name, What: what, Bytes: n})
 		}
 	}
-	note("Claude", "Virtual machine of the Claude app", "Used by Cowork, and it holds the files of its sessions. If you don't use Cowork, quit the app and delete this folder yourself: ~/Library/Application Support/Claude/vm_bundles", filepath.Join(desk, "vm_bundles"))
 	note("Claude", "Conversations", "What Claude Code needs to resume a session. It deletes them by itself after a while.", filepath.Join(home, ".claude", "projects"))
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Bytes+items[i].Held > items[j].Bytes+items[j].Held })
 	return items, other, nil
@@ -358,7 +362,7 @@ func (s *Server) storageMeasure(ctx context.Context) {
 
 // ---------------- clearing ----------------
 
-// storageClear clears one item, or everything that can be, in the background.
+// storageClear clears one item, or everything nobody needs ("all"), in the background.
 func (s *Server) storageClear(ctx context.Context, id string) (string, error) {
 	g := &s.store
 	g.mu.Lock()
@@ -401,7 +405,7 @@ func (s *Server) storageRun(ctx context.Context, id string) (int64, error) {
 	var freed int64
 	var errs []string
 	for _, x := range items {
-		if id != "all" && x.ID != id {
+		if x.ID != id && (id != "all" || x.Alone) {
 			continue
 		}
 		for i, p := range x.paths {

@@ -144,10 +144,10 @@
   let ST = null, stTimer = 0;
   const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
   function storageCard() {
-    const x = ST, can = x.items.filter((i) => i.bytes > 0), sum = can.reduce((n, i) => n + i.bytes, 0), upTo = can.some((i) => i.up_to);
+    const x = ST, can = x.items.filter((i) => i.bytes > 0 && !i.alone), sum = can.reduce((n, i) => n + i.bytes, 0), upTo = can.some((i) => i.up_to);
     const row = (i, own) => `<div class="setting"><div><h3>${esc(i.name)} <span class="muted" style="font-weight: 400">${esc(i.of)}</span></h3><div class="desc">${esc(i.what)}</div>
         ${i.held ? `<div class="desc">${icon("lock")} ${gb(i.held)} ${esc(i.why)}.</div>` : ""}</div>
-      <div class="ctl"><b class="tnum">${i.bytes ? (i.up_to ? "up to " : "") + gb(i.bytes) : own ? "in use" : ""}</b>${own ? `<button class="btn sm" data-clear="${esc(i.id)}" ${x.busy || !i.bytes ? "disabled" : ""}>Clear</button>` : ""}</div></div>`;
+      <div class="ctl"><b class="tnum">${i.bytes ? (i.up_to ? "up to " : "") + gb(i.bytes) : own ? "in use" : ""}</b>${own ? `<button class="btn sm" data-clear="${esc(i.id)}" ${x.busy || !i.bytes ? "disabled" : ""}>${i.alone ? "Delete" : "Clear"}</button>` : ""}</div></div>`;
     const now = x.busy ? `Clearing ${esc(x.busy)}…` : !x.known ? "Measuring…" : x.last ? esc(x.last) : "";
     return `<div class="card" id="storage"><div class="card-head"><div><h2>${icon("hard-drive")}Storage</h2><p>What Claude and Codex left on this computer that they no longer need.${x.free ? ` <b>${gb(x.free)}</b> free on the disk.` : ""} Conversations, logins and settings are kept.</p></div>
         <div class="row" style="flex-wrap:wrap">${sum ? `<button class="btn primary" data-clear="all" ${x.busy ? "disabled" : ""}>${icon("trash-2")}Clear all, ${upTo ? "up to " : ""}${gb(sum)}</button>` : ""}<button class="btn" id="st-again" ${x.busy || x.measuring ? "disabled" : ""}>${icon("refresh-cw")}Measure again</button></div></div>
@@ -164,9 +164,9 @@
   document.addEventListener("click", (e) => {
     if (e.target.closest("#st-again")) return void loadStorage(true);
     const b = e.target.closest("[data-clear]"); if (!b || !ST) return;
-    const list = ST.items.filter((i) => i.bytes > 0 && (b.dataset.clear === "all" || i.id === b.dataset.clear));
-    confirm({ title: list.length > 1 ? "Clear all of these?" : `Clear ${list[0].name.charAt(0).toLowerCase() + list[0].name.slice(1)}?`, action: "Clear", danger: true,
-      body: list.map((i) => `<b>${esc(i.name)}</b> (${esc(i.of)}), ${i.up_to ? "up to " : ""}${gb(i.bytes)}`).join("<br>") + "<br><br>This cannot be undone. What is in use is skipped.",
+    const list = ST.items.filter((i) => i.bytes > 0 && (b.dataset.clear === "all" ? !i.alone : i.id === b.dataset.clear)), own = list[0].alone;
+    confirm({ title: list.length > 1 ? "Clear all of these?" : `${own ? "Delete the" : "Clear"} ${list[0].name.charAt(0).toLowerCase() + list[0].name.slice(1)}?`, action: own ? "Delete" : "Clear", danger: true,
+      body: list.map((i) => `<b>${esc(i.name)}</b> (${esc(i.of)}), ${i.up_to ? "up to " : ""}${gb(i.bytes)}`).join("<br>") + (own ? "<br><br>" + esc(list[0].what) : "") + "<br><br>This cannot be undone. What is in use is skipped.",
       onConfirm: async () => {
         let r; try { r = await AA.op("storage_clear", { what: b.dataset.clear }); } catch (err) { r = { ok: false, text: err.message }; }
         if (!r.ok) toast("Not cleared: " + r.text, "triangle-alert");

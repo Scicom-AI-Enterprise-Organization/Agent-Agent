@@ -555,6 +555,7 @@
     { id: "codex-copies", of: "Codex", name: "Repeated sound and pictures", bytes: 21.4e9, up_to: true, held: 6.1e9, why: "in 2 conversation(s) Codex has open: quit every Codex terminal, then clear again", what: "Each time Codex compacts a conversation it saves the whole history again, every sound clip and picture included. This takes the repeats out of closed conversations. All text and the first copy of each clip stay, and they open as before. It takes about 15 seconds per 10 GB." },
     { id: "claude-temp", of: "Claude", name: "Temporary files of old sessions", bytes: 1.8e9, what: "Scratch folders in /private/tmp that nothing has touched for three days and that no running session mentions." },
     { id: "claude-versions", of: "Claude", name: "Old versions of Claude Code", bytes: 0.8e9, what: "Versions it updated from. The current one and those still running stay." },
+    { id: "claude-vm", of: "Claude", name: "Virtual machine of the Claude app", bytes: 11.3e9, alone: true, what: "Cowork runs in it. Any files of its sessions that you did not save elsewhere go with it, so it is not part of Clear all. If you don't use Cowork you lose nothing; the app downloads it again when it needs it." },
   ], other: [{ of: "Claude", name: "Conversations", bytes: 3.2e9, what: "What Claude Code needs to resume a session. It deletes them by itself after a while." }] };
   const PHONE = { enabled: true, port: "7717", pair: null,
     addresses: [{ url: "http://100.92.14.7:7717/", label: "Tailscale" }, { url: "http://192.168.1.24:7717/", label: "same Wi-Fi or network" }, { url: "http://alex-mbp.local:7717/", label: "same Wi-Fi, by name" }],
@@ -642,9 +643,9 @@
         return Promise.resolve({ ok: true, text: "Switched to Account-" + to.number + " (" + to.email + ")" });
       }
       if (op === "storage_clear") {
-        const gone = STORE.items.filter((i) => args.what === "all" || i.id === args.what);
+        const gone = STORE.items.filter((i) => (args.what === "all" && !i.alone) || i.id === args.what);
         STORE.last = "Freed " + (gone.reduce((n, i) => n + i.bytes, 0) * 0.85 / 1e9).toFixed(1) + " GB.";
-        gone.forEach((i) => { i.bytes = 0; }); STORE.items = STORE.items.filter((i) => i.held);
+        gone.forEach((i) => { i.bytes = 0; }); STORE.items = STORE.items.filter((i) => i.held || i.bytes);
         return Promise.resolve({ ok: true, text: "Clearing." });
       }
       if (op === "message_draft") {

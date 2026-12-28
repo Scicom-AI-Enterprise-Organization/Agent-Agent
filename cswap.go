@@ -115,12 +115,12 @@ func accounts(ctx context.Context, fresh bool) (json.RawMessage, time.Time, erro
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"installed": cswapBin() != ""}
-	if q := codexQuota(); q != nil {
-		out["codex"] = q
-	}
 	fresh := r.URL.Query().Get("fresh") == "1"
 	if fresh {
 		s.codexRefresh(r.Context(), true)
+	}
+	if q := s.codexNow(); q != nil {
+		out["codex"] = q
 	}
 	if list := s.codexList(); len(list) > 1 {
 		out["codex_accounts"] = list

@@ -89,9 +89,8 @@ os.makedirs(os.path.join(WORK, "fakebin"))   # "claude" is a stand-in, for the b
 shutil.copy(os.path.join(HERE, "fake_judge.py"), os.path.join(WORK, "fakebin", "claude"))
 shutil.copy(os.path.join(HERE, "fake_cswap.py"), os.path.join(WORK, "fakebin", "cswap"))  # claude-swap, for the accounts menu
 shutil.copy(os.path.join(HERE, "fake_codex.py"), os.path.join(WORK, "fakebin", "codex")); os.chmod(os.path.join(WORK, "fakebin", "codex"), 0o755)
-with open(os.path.join(WORK, "fakebin", "pgrep"), "w") as f:  # the Codex terminals open on this computer are not part of the test
-    f.write('#!/bin/sh\n[ "$*" = "-x codex" ] && exit 1\nexec /usr/bin/pgrep "$@"\n')
-os.chmod(os.path.join(WORK, "fakebin", "pgrep"), 0o755)
+from isolate import isolate, touched
+isolate(WORK)
 env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
            AA_RESTORE="0", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
 # Codex's quota comes from its rollouts: one turn's worth, written the way Codex writes it
@@ -156,8 +155,11 @@ try:
         ok(sql("select count(*) from messages") == "1" and "not sent yet" in sql("select detail from events where kind='message_drafted'"), "…and sends nothing by itself: the one message is from the click on Send", sql("select count(*) from messages"))
         ok(v[5:6] == ["?id=%s&send=%s / %s / use box 1022 / " % (SID, name, name)], "the note can be put back", v)
         ok(sql("select body from messages") == "use box 1022" and v[8:9] == ["?id=%s / closed /  / " % SID], "Send sends what is in the box, and the address is clean again", (v, sql("select body from messages")))
+        two = "99999999-0000-0000-0000-0000000000e2"  # everyone is more than one
+        post("/hook", {"input": {"hook_event_name": "SessionStart", "session_id": two, "cwd": "/tmp/second", "transcript_path": "", "source": "startup"}, "pid": 0, "pane": ""})
         v, log = browse("index.html?send=all", DLG, "(() => { document.querySelector('#sd-ai').click(); return 'clicked'; })()", DLG)
         ok("EXCEPTION" not in log and v[:1] == ["?send=all / all /  / "] and "few words" in (v[2:3] or [""])[0], "send=all opens it for everyone; with an empty box Claude asks for a note", (v, log))
+        sql("delete from events where session_id='%s'; delete from sessions where id='%s'" % (two, two))
 
     if section("sessions page"):
         v, log = browse("index.html", NATIVE, open_dd("all"), choose("all", "opus"), TOAST)
@@ -449,6 +451,9 @@ try:
         with open(d + "/clip", "wb") as f:
             f.write(os.urandom(5 << 20))
         os.utime(d + "/clip", (time.time() - 9 * 86400,) * 2)
+        vm = os.path.join(env["HOME"], "Library/Application Support/Claude/vm_bundles"); os.makedirs(vm, exist_ok=True)
+        with open(vm + "/disk", "wb") as f:
+            f.write(os.urandom(7 << 20))
         CARD = "(async () => { for (let i = 0; i < 40 && !document.querySelector('[data-clear=claude-temp]'); i++) await new Promise((r) => setTimeout(r, 250)); return document.querySelector('#storage').textContent.replace(/\\s+/g, ' '); })()"
         ASK = "(() => { document.querySelector('[data-clear=claude-temp]').click(); return document.querySelector('.scrim:not([hidden])').textContent; })()"
         GO = "(async () => { document.querySelector('.scrim:not([hidden]) [data-go]').click(); for (let i = 0; i < 80 && !/Freed/.test(document.querySelector('#st-now')?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 250)); return document.querySelector('#st-now').textContent; })()"
@@ -456,6 +461,10 @@ try:
         ok("EXCEPTION" not in log and v[:1] and "Temporary files of old sessions" in v[0], "Settings shows what can be cleared", (v, log[-400:]))
         ok(v[1:2] and "cannot be undone" in v[1] and "5 MB" in v[1], "Clear asks first, with the size", v)
         ok(v[3:4] == ["Freed 5 MB."] and not os.path.exists(d), "…then clears it and says how much that freed", v)
+        VM = "(() => { const all = document.querySelector('[data-clear=all]'); document.querySelector('[data-clear=claude-vm]').click(); return (all ? all.textContent : 'no Clear all') + ' / ' + document.querySelector('.scrim:not([hidden])').textContent; })()"
+        v, log = browse("settings.html", CARD.replace("claude-temp", "claude-vm"), VM, "document.body.isConnected", GO.replace("/Freed/", "/Freed 7/"))
+        ok("EXCEPTION" not in log and v[1:2] and v[1].startswith("no Clear all / Delete the virtual machine") and "Cowork" in v[1], "the Claude app's virtual machine has its own Delete, which says what goes with it", (v, log[-400:]))
+        ok(v[3:4] == ["Freed 7 MB."] and not os.path.exists(vm), "…and deletes it", v)
 
     if section("resources page"):
         post("/op", {"op": "claim", "session": SID, "args": {"resource": "lab-net", "shared": "true", "rate": "6 MB/s up"}})
@@ -494,6 +503,7 @@ try:
         ok("EXCEPTION" not in log and "clickproj" in (v[:1] or [""])[0], "each session has a rename button, and the dialog offers names from its folder", (v, log))
         ok(sql("select name from sessions where id='%s'" % SID) == "click-renamed" and "click-renamed" in (v[1:2] or [""])[0], "Rename renames it", (v, sql("select name from sessions where id='%s'" % SID)))
     ok(ran == GROUPS[PART], "every section of the group ran", ran)
+    ok(touched(WORK, sql) == [], "the sessions open on this computer were left alone", touched(WORK, sql))
 finally:
     daemon.terminate()
     subprocess.run(PSQL + ["-c", "DROP DATABASE IF EXISTS " + DB, "postgres"], stderr=subprocess.DEVNULL)

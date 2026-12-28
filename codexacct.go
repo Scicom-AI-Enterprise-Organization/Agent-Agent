@@ -63,6 +63,15 @@ type codexAccounts struct {
 	mu   sync.Mutex // guards st
 	st   codexState
 	read bool
+	one  codexOne
+}
+
+// codexOne is what Codex said about its only login. Its logs say how much is used, but not before the
+// next turn: after a new login or another plan they are still about the one before.
+type codexOne struct {
+	mark string        // the login file it was asked about
+	next time.Time     // ask again then; zero: when the login changes
+	acct *codexAccount // nil: not known
 }
 
 func (s *Server) codexDir() string { return filepath.Join(s.c().Home, "codex") }
@@ -134,7 +143,7 @@ func (s *Server) codexList() []codexAccount {
 func (s *Server) codexUse() []acctUse {
 	list := s.codexList()
 	if len(list) == 0 { // only the one Codex is logged in with
-		if q := codexQuota(); q != nil {
+		if q := s.codexNow(); q != nil {
 			list = []codexAccount{{Number: 1, Email: "Codex", Plan: q.Plan, Windows: q.Windows, Active: true}}
 		}
 	}
@@ -157,15 +166,89 @@ func (s *Server) codexUse() []acctUse {
 	return out
 }
 
-// codexAcct: the Codex account in use and whether it has room (see claudeAccount). Empty with one.
+// codexAcct: the Codex account in use and whether it has room (see claudeAccount). With one login it
+// is that login and its plan, so that a new login or a better plan counts as a change. Empty when
+// not known.
 func (s *Server) codexAcct() (string, bool) {
 	list := s.codexUse()
 	for _, a := range list {
-		if a.Active && len(list) > 1 {
-			return a.Key, a.OK && a.room(time.Now(), "") > 0
+		if !a.Active {
+			continue
 		}
+		key := a.Key
+		if len(list) == 1 {
+			s.cx.mu.Lock()
+			one := s.cx.one.acct
+			s.cx.mu.Unlock()
+			if one == nil {
+				return "", false
+			}
+			key = one.ID + " " + one.Email + " " + one.Plan
+		}
+		return key, a.OK && a.room(time.Now(), "") > 0
 	}
 	return "", false
+}
+
+// codexNow is how much of the only login's limits is used: what Codex wrote into its logs or what it
+// answered when asked, whichever is newer.
+func (s *Server) codexNow() *codexQuotaInfo {
+	q := codexQuota()
+	s.cx.mu.Lock()
+	one := s.cx.one.acct
+	s.cx.mu.Unlock()
+	if one == nil || len(one.Windows) == 0 || (q != nil && !one.ReadAt.After(q.AsOf)) {
+		return q
+	}
+	out := &codexQuotaInfo{Plan: one.Plan, AsOf: one.ReadAt, Windows: append([]codexWindow{}, one.Windows...)}
+	for i := range out.Windows {
+		w := &out.Windows[i]
+		if w.ResetsAt.Unix() > 0 && time.Now().After(w.ResetsAt) {
+			w.Pct, w.Reset = 0, true
+		} else if w.Pct >= 100 {
+			out.Reached = w.Label
+		}
+	}
+	return out
+}
+
+// codexAskOne asks Codex about its only login when that has changed, and now and then while it is at
+// its limit: a better plan or more credits can lift it early. Called with busy held.
+func (s *Server) codexAskOne(ctx context.Context, now bool) {
+	mark := loginMark(codexHome())
+	s.cx.mu.Lock()
+	one := s.cx.one
+	s.cx.mu.Unlock()
+	if mark == "" {
+		one = codexOne{}
+	} else {
+		if one.next.IsZero() && mark == one.mark {
+			if q := s.codexNow(); q != nil && q.Reached != "" {
+				one.next = time.Now()
+			}
+		}
+		if !now && mark == one.mark && (one.next.IsZero() || time.Now().Before(one.next)) {
+			return
+		}
+		got, err := codexAsk(ctx, codexHome())
+		if err != nil || got.Err != "" {
+			if mark != one.mark {
+				one.acct = nil
+			}
+			one.next = time.Now().Add(15 * time.Minute)
+		} else {
+			one.acct, one.next = got, time.Time{}
+			for _, w := range got.Windows {
+				if w.Pct >= 100 {
+					one.next = time.Now().Add(2 * time.Minute)
+				}
+			}
+		}
+		one.mark = loginMark(codexHome()) // Codex may have renewed it when asked
+	}
+	s.cx.mu.Lock()
+	s.cx.one = one
+	s.cx.mu.Unlock()
 }
 
 // ---- asking Codex ----
@@ -380,17 +463,22 @@ func (st *codexState) free(s *Server) int {
 }
 
 // codexRefresh reads the accounts again: the ones not in use every 15 minutes, all of them when
-// asked. With one account nothing is asked: Codex's logs say how much is used.
+// asked. With one account Codex's logs say how much is used, and it is only asked when they cannot
+// know (codexAskOne).
 func (s *Server) codexRefresh(ctx context.Context, all bool) {
 	c := &s.cx
 	c.mu.Lock()
 	s.codexLoad()
 	n := len(c.st.Accounts)
 	c.mu.Unlock()
-	if n < 2 || !c.busy.TryLock() {
+	if !c.busy.TryLock() {
 		return
 	}
 	defer c.busy.Unlock()
+	if n < 2 {
+		s.codexAskOne(ctx, all)
+		return
+	}
 	var wg sync.WaitGroup
 	_ = s.codexActive(ctx, all)
 	for _, a := range s.codexList() {
