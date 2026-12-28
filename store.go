@@ -341,8 +341,9 @@ type Message struct {
 	FromName  string
 	Body      string
 	CreatedAt time.Time
-	FYI       bool // sent to everybody by a session
-	Phone     bool // the human wrote it in Telegram
+	FYI       bool       // sent to everybody by a session
+	Phone     bool       // the human wrote it in Telegram
+	WaitUntil *time.Time // a question: its sender holds its turn open for the answer until then (direct.go)
 }
 
 const sessionCols = `id, name, cwd, transcript, pid, tmux_pane, status, last_event, last_seen,
@@ -384,7 +385,7 @@ func openStore(ctx context.Context, dsn, machine string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	for _, q := range []string{schema, schema2, pairSchema} {
+	for _, q := range []string{schema, schema2, pairSchema, directSchema} {
 		if _, err := db.Exec(ctx, q); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("migrate: %w", err)
@@ -859,7 +860,8 @@ func (st *Store) send(ctx context.Context, fromID, fromName string, to []*Sessio
 func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, error) {
 	rows, err := st.db.Query(ctx, `UPDATE messages SET delivered_at=now()
 		WHERE to_session=$1 AND delivered_at IS NULL
-		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), from_name, body, created_at, fyi, tg>0`, sessionID)
+		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), from_name, body, created_at, fyi, tg>0,
+			CASE WHEN asked THEN wait_until END`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -867,7 +869,7 @@ func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, e
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.FromNum, &m.FromName, &m.Body, &m.CreatedAt, &m.FYI, &m.Phone); err != nil {
+		if err := rows.Scan(&m.ID, &m.FromNum, &m.FromName, &m.Body, &m.CreatedAt, &m.FYI, &m.Phone, &m.WaitUntil); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

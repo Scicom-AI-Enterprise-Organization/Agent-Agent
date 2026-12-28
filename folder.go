@@ -127,13 +127,15 @@ func (s *Server) matesIntro(ctx context.Context, sess *Session) string {
 	}
 	return fmt.Sprintf("\nWorking in this same folder: %s. You share these files with %s: before you change files, "+
 		"tell %s what you are about to change and why (send), read what %s send you, and never undo or overwrite "+
-		"their changes without asking first. agent-agent warns you when you both change the same file.",
+		"their changes without asking first. agent-agent warns you when you both change the same file. Work as a pair, not in turns: "+
+		"split the work and say who takes which part, and when you need a check, a review or a piece built before you can go on, ask (not send): "+
+		"the answer comes back inside your tool call.",
 		strings.Join(lines, "; "), it, it, it)
 }
 
 // mateStarted tells the folder's other sessions that sess has started there.
 func (s *Server) mateStarted(ctx context.Context, sess *Session, source string) {
-	if source == "compact" {
+	if source == "compact" || s.partnerStart(ctx, sess) { // a partner without a terminal is no news to who asked it
 		return
 	}
 	for _, o := range s.mates(ctx, sess) {

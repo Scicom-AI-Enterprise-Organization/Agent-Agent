@@ -705,6 +705,53 @@ try:
     r = post(7799, "/op", {"op": "send", "pid": 0, "agent": "codex", "cwd": fold, "args": {"to": n1, "message": "take over, my quota is out"}})
     ok(r.get("ok") and sql("select from_session || '|' || from_name from messages where body = 'take over, my quota is out'") == "%s|%s" % (F2, n2), "a message from a Codex session carries its name, not \"user\"", (r, sql("select from_session, from_name from messages where body like 'take over%'")))
     op(7799, "goal_cancel", {"session": F2})
+
+    # the direct line: a question whose answer comes back inside the asker's tool call
+    def asking(port, args, session):
+        box = {}
+        th = threading.Thread(target=lambda: box.update(r=op(port, "ask", args, session=session)))
+        th.start()
+        time.sleep(1)
+        return th, box
+    csend = lambda text: post(7799, "/op", {"op": "send", "pid": 0, "agent": "codex", "cwd": fold, "args": {"to": n1, "message": text}})
+    th, box = asking(7799, {"to": n2, "message": "Is port 8091 free on the box?", "wait": "20"}, F1)
+    c = cx("PostToolUse", tool_name="Read", tool_input={})
+    ok("ASKS, and holds its turn open for your answer" in c and "8091" in c and "Answer %s FIRST" % n1 in c, "a question reaches the other one at its next step, marked as waited for", c)
+    csend("Yes, 8091 is free.")
+    th.join(15)
+    r = box.get("r", {})
+    ok(r.get("ok") and "answers (" in r.get("text", "") and "Yes, 8091 is free." in r.get("text", ""), "…and the answer comes back in the asker's tool call", r)
+    ok(sql("select count(*) from messages a join messages q on q.id=a.answers where q.asked and a.body='Yes, 8091 is free.' and a.delivered_at is not null") == "1", "the answer is on record against its question, and read")
+    c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
+    ok("8091 is free" not in c, "…so it is not delivered a second time", c)
+    ok(sql("select count(*) from events where session_id='%s' and kind in ('ask','answer')" % F1) == "2", "asking and the answer are in the asker's log")
+    th, box = asking(7799, {"to": "codex", "message": "Which commit is deployed?", "wait": "20"}, F1)
+    c = cx("PostToolUse", tool_name="Read", tool_input={})
+    ok("Which commit is deployed?" in c, "to=codex reaches the Codex session in the asker's folder", c)
+    stop = lambda: post(7799, "/hook", {"input": dict(hook_event_name="Stop", session_id=F2, cwd=fold, transcript_path="", last_assistant_message="Looked at the log."), "pid": 0, "pane": "", "agent": "codex"})
+    out = stop()
+    ok(out.get("decision") == "block" and "still holds its turn open" in out.get("reason", "") and n1 in out.get("reason", ""), "one that stops without answering is sent back to answer", out)
+    ok("holds its turn open" not in stop().get("reason", ""), "…once", "")
+    csend("abc1234, since this morning.")
+    th.join(15)
+    ok("abc1234" in box.get("r", {}).get("text", ""), "…and its answer still arrives in the tool call", box)
+    th, box = asking(7799, {"to": n2, "message": "Shall I take the data loader?", "wait": "20"}, F1)
+    r = post(7799, "/op", {"op": "ask", "pid": 0, "agent": "codex", "cwd": fold, "args": {"to": n1, "message": "Which one, train or eval?"}})
+    th.join(15)
+    ok(r.get("ok") and "as your answer" in r.get("text", "") and "Which one, train or eval?" in box.get("r", {}).get("text", ""), "two that ask each other do not wait for each other: the second question is the answer", (r, box))
+    cx("PostToolUse", tool_name="Read", tool_input={})
+    t0 = time.time()
+    r = op(7799, "ask", {"to": n2, "message": "How long does the full run take?", "wait": "5"}, session=F1)
+    ok(r["ok"] and "No answer from" in r["text"] and "reaches you as a normal message" in r["text"] and 4 < time.time() - t0 < 12, "with no answer in time the asker is told to carry on", r)
+    c = cx("PostToolUse", tool_name="Read", tool_input={})
+    ok("How long does the full run take?" in c and "ASKS" not in c, "the question is then an ordinary message", c)
+    csend("About two hours.")
+    c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
+    ok("About two hours." in c and sql("select count(*) from messages a join messages q on q.id=a.answers where a.body='About two hours.'") == "1", "…and a late answer arrives as one, still counted as the answer", c)
+    ok(not op(7799, "ask", {"to": "all", "message": "anyone?"}, session=F1)["ok"] and not op(7799, "ask", {"to": n1, "message": "me?"}, session=F1)["ok"] and not op(7799, "ask", {"to": n2, "message": "hello"})["ok"],
+       "asking everybody, oneself, or from outside a session is refused")
+    tools = subprocess.run([BIN, "mcp"], input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n", capture_output=True, text=True, env=envA, timeout=20).stdout
+    ok('"name":"ask"' in tools, "ask is one of the tools a session has", tools[:300])
     sql("update sessions set status='ended' where id in ('%s','%s')" % (F1, F2))
 
     print("goals and messages pages")
@@ -1041,6 +1088,57 @@ try:
         r = op(7796, "send", {"to": "#" + sql("select num from sessions where id='%s'" % CE), "message": "are you there"})
         ok(r["ok"] and "has closed" in r["text"] and name2 in r["text"], "writing to it says that it has closed, and who runs there now", r)
         sql("delete from messages where body='are you there'")
+
+        print("the direct line: waking for a question, and a partner without a terminal")
+        # the base setting wakes for messages after ten hours: a question does not wait for that
+        Q1, qp1, qh1 = session()
+        Q2, qp2, qh2 = session()
+        qh1("Stop", last_assistant_message="Done for now."); qh2("UserPromptSubmit", prompt="go on")
+        time.sleep(2.5)
+        box = {}
+        th = threading.Thread(target=lambda: box.update(r=op(7796, "ask", {"to": sql("select name from sessions where id='%s'" % Q1), "message": "Is the index built?", "wait": "20"}, session=Q2)))
+        th.start()
+        ok(typed(qp1, "[agent-agent] You have 1 new message(s)", 10), "an idle session is woken for a question within seconds, not after AA_MSG_WAKE", screen(qp1))
+        c = (qh1("UserPromptSubmit", prompt="[agent-agent] You have 1 new message(s). Read them and act on them.").get("hookSpecificOutput") or {}).get("additionalContext", "")
+        ok("Is the index built?" in c and "ASKS" in c, "…and reads it as one", c)
+        op(7796, "send", {"to": sql("select name from sessions where id='%s'" % Q2), "message": "Built an hour ago."}, session=Q1)
+        th.join(15)
+        ok("Built an hour ago." in box.get("r", {}).get("text", ""), "its answer is handed to the one that asked", box)
+
+        pdir = os.path.realpath(os.path.join(WORK, "pairdir")); os.makedirs(pdir)
+        P1 = "88888888-0000-0000-0000-000000000001"
+        pproc = subprocess.Popen([os.path.join(procdir, "claude"), "900"]); procs.append(pproc)
+        def ph(ev, **kw):
+            r = post(7796, "/hook", {"input": dict(hook_event_name=ev, session_id=P1, cwd=pdir, transcript_path="", **kw), "pid": pproc.pid, "pane": ""})
+            return (r.get("hookSpecificOutput") or {}).get("additionalContext", "")
+        c = ph("SessionStart", source="startup", permission_mode="acceptEdits")
+        ok("ask to=codex reaches the Codex session in your folder, and starts one in the background when none is open" in c, "a starting session is told how to reach a partner", c[:600])
+        execs = lambda: [json.loads(l) for l in open(CLOG).read().splitlines() if json.loads(l)[:1] == ["exec"]]
+        r = op(7796, "ask", {"to": "codex", "message": "Review train.py.\nIs the loss right?"}, session=P1)
+        ok(r["ok"] and "Your Codex partner answers" in r["text"] and "PARTNER new: Is the loss right?" in r["text"], "with no Codex session in the folder, one is started and its answer comes back", r)
+        e = execs()[-1]
+        ok("resume" not in e and 'sandbox_mode="workspace-write"' in e and "--dangerously-bypass-approvals-and-sandbox" not in e, "it may change files when its asker may, and no more", e)
+        prow = sql("select s.name, s.agent, s.status, s.cwd from partners p join sessions s on s.id=p.session_id where p.cwd='%s'" % pdir).split("|")
+        ok(len(prow) == 4 and prow[0].endswith("-codex-partner") and prow[1:3] == ["codex", "ended"], "the partner is a session of its own, named as one, and over between questions", prow)
+        ok(sql("select count(*) from messages q join messages a on a.answers=q.id where q.from_session='%s' and q.asked and q.delivered_at is not null and a.to_session='%s' and a.delivered_at is not null" % (P1, P1)) == "1", "the question and the answer are messages between the two")
+        r = op(7796, "ask", {"to": "codex", "message": "And the learning rate?"}, session=P1)
+        e = execs()[-1]
+        ok(r["ok"] and "PARTNER again: And the learning rate?" in r["text"] and e[:2] == ["exec", "resume"] and e[2] == sql("select session_id from partners where cwd='%s'" % pdir), "the next question carries on in the same conversation", (r, e))
+        ok("PARTNER" not in ph("PostToolUse", tool_name="Read", tool_input={}), "answers that came back in the tool call are not delivered again")
+        r = op(7796, "ask", {"to": "codex", "message": "Run the long test, take your time.", "wait": "5"}, session=P1)
+        ok(r["ok"] and "still working on it" in r["text"] and "PARTNER" not in r["text"], "a partner that needs longer than the asker waits is left to finish", r)
+        end, c = time.time() + 20, ""
+        while time.time() < end and "PARTNER" not in c:
+            time.sleep(1)
+            c = ph("PostToolUse", tool_name="Read", tool_input={})
+        ok("PARTNER again: Run the long test, take your time." in c, "…and its answer then arrives as a message", c)
+        os.makedirs(os.path.join(WORK, "home", ".codex"), exist_ok=True)
+        open(os.path.join(WORK, "home", ".codex", "gone-" + sql("select session_id from partners where cwd='%s'" % pdir)), "w").close()
+        r = op(7796, "ask", {"to": "codex", "message": "Still there?"}, session=P1)
+        ok(r["ok"] and "PARTNER new: Still there?" in r["text"] and sql("select count(*) from partners where cwd='%s'" % pdir) == "1", "a conversation that is gone is replaced by a new one", r)
+        ph("PostToolUse", tool_name="Read", tool_input={}, permission_mode="default")
+        op(7796, "ask", {"to": "partner", "message": "Only look."}, session=P1)
+        ok('sandbox_mode="read-only"' in execs()[-1], "the partner of a session that asks before it edits may only read", execs()[-1])
 
         # `codex resume` in the same terminal: the old terminal closes (SessionEnd), a new codex
         # starts in the folder, and the new one says nothing until its first prompt

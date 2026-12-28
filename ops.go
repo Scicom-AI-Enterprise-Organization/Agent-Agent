@@ -176,6 +176,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return "", err
 		}
 		for _, t := range to {
+			if from != "user" && !fyi {
+				st.answered(ctx, from, t.ID) // it may be the answer to a question that one still waits for
+			}
 			st.Event(ctx, t.ID, "message", "from "+fromName+": "+head(body, 120))
 			if from == "user" {
 				if g, _ := st.ReopenGoal(ctx, t.ID); g != nil {
@@ -194,6 +197,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			out += s.closedNote(ctx, t, from)
 		}
 		return out, nil
+
+	case "ask": // send, and wait in the tool call for the answer (direct.go)
+		return s.askOp(ctx, req)
 
 	case "inbox":
 		me, err := s.caller(ctx, req)

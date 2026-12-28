@@ -60,7 +60,11 @@ var mailRetry = []time.Duration{0, 2 * time.Minute, 10 * time.Minute}
 // mail wakes a session for its messages; true when it has any that are due.
 func (s *Server) mail(ctx context.Context, sess *Session) bool {
 	n := s.st.ForMe(ctx, sess.ID)
-	if n == 0 || time.Since(*sess.IdleSince) < s.c().MsgWake {
+	quiet := s.c().MsgWake
+	if n > 0 && quiet > askQuiet && s.st.AskedOf(ctx, sess.ID) {
+		quiet = askQuiet // somebody holds its turn open for the answer
+	}
+	if n == 0 || time.Since(*sess.IdleSince) < quiet {
 		return false
 	}
 	tries := s.st.MailWakes(ctx, sess.ID)

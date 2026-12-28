@@ -68,6 +68,10 @@ type Server struct {
 	cx       codexAccounts // the Codex accounts (codexacct.go)
 	store    storage       // what Claude and Codex keep on disk (storage.go)
 
+	partnerMu sync.Map // folder and kind -> the lock of its partner without a terminal (direct.go)
+	partnerUp sync.Map // …the ones running right now
+	owedSaid  sync.Map // questions a session was reminded to answer
+
 	waits waiters         // hooks waiting to wake their session (wakeup.go)
 	quit  <-chan struct{} // closed when the supervisor stops
 }
@@ -435,6 +439,10 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 			return block(t), nil
 		}
 	}
+	if t := s.owed(ctx, sess); t != "" { // somebody still waits inside a tool call for its answer
+		_ = st.SetStatus(ctx, sess.ID, "busy")
+		return block(t), nil
+	}
 	if t := s.ruleAnswers(ctx, sess, in); t != "" { // it asked for a go-ahead the user's rules give
 		_ = st.SetStatus(ctx, sess.ID, "busy")
 		return block(t), nil
@@ -595,7 +603,9 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 	}
 	fmt.Fprintf(&b, "%s This %s session is registered with agent-agent as `%s`, agent #%d (others can address you by either). agent-agent relays messages "+
 		"between Claude Code and Codex sessions and keeps sessions working until their goal is done. Use the agent-agent MCP "+
-		"tools: sessions, send (to a session name or \"all\"), inbox, goal_set, goal_progress, goal_done, goal_blocked. "+
+		"tools: sessions, send (to a session name or \"all\"), ask, inbox, goal_set, goal_progress, goal_done, goal_blocked. "+
+		"ask sends a question, a review or a piece of work and hands you the answer inside the same tool call, so you do not stop and wait: use it "+
+		"whenever you need the answer to go on. ask to=%s reaches the %s session in your folder, and starts one in the background when none is open. "+
 		"Claim every shared resource before you use it, and release it when you are done, so every session can see who uses "+
 		"what: GPUs (gpu-<box>:<ids>, e.g. gpu-1024:4-6), whole nodes, ports, staging boxes, and rate-limited outside services "+
 		"such as YouTube downloads (youtube). claim with shared=true when others may use it at the same time; if it is taken, "+
@@ -605,7 +615,7 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		"There is a board shared by all sessions: board_set / board_get for facts another session may need (an endpoint, "+
 		"a path, a result). The board also has a task kanban: task_add a card per "+
 		"piece of work, task_update it to doing when you start and done when it is finished, task_list to see where things stand.",
-		fromAA, kind, sess.Name, sess.Num)
+		fromAA, kind, sess.Name, sess.Num, otherKind(sess), map[string]string{"codex": "Codex", "claude": "Claude Code"}[otherKind(sess)])
 	b.WriteString(" For anything on a remote box, always use claude-ping (a command on your PATH), never plain ssh or tail -f: " + pingHowTo)
 	if !sess.Named {
 		fmt.Fprintf(&b, " Your name `%s` only says which folder you started in. Once you know what your task is, call rename with a short name "+
@@ -666,6 +676,7 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 	}
 	fmt.Fprintf(&b, "%s %d new message(s) relayed to you (`%s`, #%d):\n", fromAA, len(msgs), sess.Name, sess.Num)
 	direct, phone := 0, false
+	var asks []string
 	for _, m := range msgs {
 		from := m.FromName
 		if m.FromNum > 0 {
@@ -679,9 +690,21 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 		if m.Phone {
 			from, phone = "the user, on their phone", true
 		}
+		if m.WaitUntil != nil && time.Until(*m.WaitUntil) > 5*time.Second {
+			// it sits inside its tool call until then: the answer goes into its running turn
+			asks = append(asks, m.FromName)
+			fmt.Fprintf(&b, "\n--- %s ASKS, and holds its turn open for your answer for another %s ---\n%s\n", from,
+				shortDur(time.Until(*m.WaitUntil).Round(10*time.Second)), m.Body)
+			continue
+		}
 		fmt.Fprintf(&b, "\n--- from %s, %s ago ---\n%s\n", from, ago(m.CreatedAt), m.Body)
 	}
-	if direct > 0 {
+	if len(asks) > 0 {
+		fmt.Fprintf(&b, "\nAnswer %s FIRST, before anything else you were doing: one send to its name, complete in itself. It is waiting inside a tool call "+
+			"and gets your answer in the same turn; when the answer needs longer than it waits, say so now and send the rest when you have it. Then carry on.",
+			strings.Join(asks, " and "))
+	}
+	if direct > len(asks) {
 		b.WriteString("\nAct on them. To reply, call the agent-agent send tool with to=<sender name or #number>; reply only when the sender needs an answer, not to acknowledge.")
 	} else {
 		b.WriteString("\nNothing to do unless it changes your own work: do not reply, and carry on.")

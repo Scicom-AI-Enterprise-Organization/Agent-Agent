@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -367,6 +368,8 @@ var mcpTools = []tool{
 		schemaOf(nil, map[string]string{"all": "\"true\" to include ended sessions"})},
 	{"send", "Send a message to another Claude Code session (by name from `sessions`, or \"all\"). agent-agent delivers it into that session's context; if it's idle it is woken up. Use it to hand off work, share findings, ask another session a question, or report back. Send to the sessions it concerns, by name: \"all\" is a note for information that wakes nobody, and a fact others may need later belongs on the board (board_set). Do not send thanks, acknowledgements or status nobody asked for.",
 		schemaOf([]string{"to", "message"}, map[string]string{"to": "recipient: its name, its number (#17), or \"all\"", "message": "the message: make it self-contained"})},
+	{"ask", "Ask another session and get its answer back in this same tool call. Use it instead of send whenever you need the answer to go on: a question, a review of what you just wrote, a piece of work you need now. The other session is woken at once and you wait here; an answer that takes longer than the wait reaches you later as a normal message. to=codex or to=claude means the session of that kind working in your folder, and when none is open one is started in the background and kept for your next ask. So you can work as a pair: hand it a part to build or check while you do yours, and build on what it returns. Do not ask what you can look up yourself.",
+		schemaOf([]string{"to", "message"}, map[string]string{"to": "a session's name or #number, or codex / claude for the one in your folder", "message": "the question or the work, complete in itself: what you need back, the files it is about, what you tried", "wait": "optional: seconds to wait for the answer (default 300; a Codex session waits as long as its tool timeout allows)"})},
 	{"inbox", "Fetch unread messages sent to this session (they're also delivered automatically).",
 		schemaOf(nil, nil)},
 	{"goal_set", "Set this session's goal. agent-agent then keeps this session working until the goal is done: when you stop early it sends you back to work. Write a goal with a clear, checkable finish line.",
@@ -423,10 +426,15 @@ func runMCP(cfg Config) error {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 1<<20), 32<<20)
 	enc := json.NewEncoder(os.Stdout)
+	var out sync.Mutex // an ask answers later than the calls that came after it
 	reply := func(id json.RawMessage, result any) {
+		out.Lock()
+		defer out.Unlock()
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 	}
 	fail := func(id json.RawMessage, code int, msg string) {
+		out.Lock()
+		defer out.Unlock()
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": msg}})
 	}
 	for in.Scan() {
@@ -488,15 +496,28 @@ func runMCP(cfg Config) error {
 					}
 				}
 			}
-			if !isMCPTool(p.Name) {
-				resp = opResp{OK: false, Text: "agent-agent has no tool " + p.Name}
-			} else if err = post(cfg, "/op", opReq{Op: p.Name, PID: pid, Agent: agent, Cwd: cwd, Threads: threads, Args: args}, 30*time.Second, &resp); err != nil {
-				resp = opResp{OK: false, Text: "agent-agent daemon unreachable: " + err.Error()}
+			call := func(timeout time.Duration) {
+				if !isMCPTool(p.Name) {
+					resp = opResp{OK: false, Text: "agent-agent has no tool " + p.Name}
+				} else if err = post(cfg, "/op", opReq{Op: p.Name, PID: pid, Agent: agent, Cwd: cwd, Threads: threads, Args: args}, timeout, &resp); err != nil {
+					resp = opResp{OK: false, Text: "agent-agent daemon unreachable: " + err.Error()}
+				}
+				reply(m.ID, map[string]any{
+					"content": []map[string]any{{"type": "text", "text": resp.Text}},
+					"isError": !resp.OK,
+				})
 			}
-			reply(m.ID, map[string]any{
-				"content": []map[string]any{{"type": "text", "text": resp.Text}},
-				"isError": !resp.OK,
-			})
+			if p.Name == "ask" {
+				// it waits for another session: the tools of this one (and, with Codex, of the other
+				// threads its server runs) must not wait behind it
+				if agent == "codex" {
+					b, _ := os.ReadFile(codexConfigPath())
+					args["_limit"] = strconv.Itoa(codexToolSecs(string(b)))
+				}
+				go call(askMax + time.Minute)
+				continue
+			}
+			call(30 * time.Second)
 		default:
 			fail(m.ID, -32601, "method not found: "+m.Method)
 		}

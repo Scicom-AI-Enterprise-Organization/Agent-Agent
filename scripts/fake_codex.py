@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Stand-in for the `codex` CLI in the tests. It records how it was called (queue, mcp), and plays the
-parts that have to do with accounts: `login`, the app server's account calls, and the shared server.
+"""Stand-in for the `codex` CLI in the tests. It records how it was called (queue, mcp, exec), answers
+an `exec` run the way a partner without a terminal would, and plays the parts that have to do with accounts: `login`, the app server's account calls, and the shared server.
 A login (auth.json) is {"email", "plan", "use": [5 h %, 7 days %], "token"}; the shared server keeps
 the one it started with in memory (server.json), as the real one does."""
 import json, os, sys, time
@@ -44,6 +44,19 @@ if args[:2] == ["app-server", "daemon"]:
         json.dump(a, open(auth, "w"))
     elif what in ("start", "restart"):
         json.dump({"email": read(auth)["email"], "path": os.environ.get("PATH", "")}, open(server, "w"))
+elif args[:1] == ["exec"]:
+    # a partner: it says which conversation it is, reads the question, and leaves its answer in the -o file
+    again = args[1:2] == ["resume"]
+    thread = args[2] if again else "01a28896-0000-7000-8000-%012x" % os.getpid()
+    if again and os.path.exists(os.path.join(home, "gone-" + thread)):
+        sys.exit("no rollout found for thread " + thread)
+    print(json.dumps({"type": "thread.started", "thread_id": thread}), flush=True)
+    asked = sys.stdin.read().strip().split("\n")[-1]
+    if "take your time" in asked:
+        time.sleep(9)
+    with open(args[args.index("-o") + 1], "w") as f:
+        f.write("PARTNER %s: %s\n" % ("again" if again else "new", asked))
+    print(json.dumps({"type": "turn.completed"}), flush=True)
 elif args[:1] == ["login"]:
     who = os.environ.get("AA_FAKE_LOGIN")
     if not who:
