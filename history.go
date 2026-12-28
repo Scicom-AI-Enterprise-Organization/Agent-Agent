@@ -480,7 +480,9 @@ func topSessions(by map[string]*sessionReadings) ([]tokenSession, []contextSessi
 		if v.context.Points == nil {
 			v.context.Points = []contextPoint{}
 		}
-		tokens = append(tokens, v.tokens)
+		if v.tokens.tokenCounts != (tokenCounts{}) { // one that only compacted used nothing we read
+			tokens = append(tokens, v.tokens)
+		}
 		contexts = append(contexts, v.context)
 	}
 	sort.Slice(tokens, func(i, j int) bool {

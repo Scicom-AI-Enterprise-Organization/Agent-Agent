@@ -557,5 +557,9 @@ func runMCP(cfg Config) error {
 			fail(m.ID, -32601, "method not found: "+m.Method)
 		}
 	}
+	asks.Range(func(_, stop any) bool { // the session is gone: nobody reads an answer, so it stays in its inbox
+		stop.(context.CancelFunc)()
+		return true
+	})
 	return in.Err()
 }
