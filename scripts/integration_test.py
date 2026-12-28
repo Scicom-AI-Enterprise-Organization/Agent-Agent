@@ -1186,7 +1186,6 @@ try:
         rd = threading.Thread(target=lambda: got.update(line=mcp.stdout.readline()), daemon=True)
         rd.start(); rd.join(20); mcp.kill()
         ok('"isError":true' in got.get("line", ""), "…and its own ask is refused", got)
-        sql("delete from messages where from_session='%s' or to_session='%s'" % (P1, P1))  # the later checks count what Claude and Codex wrote each other
         r = op(7796, "ask", {"to": "codex", "message": "Run the long test, take your time.", "wait": "5"}, session=P1)
         ok(r["ok"] and "still working on it" in r["text"] and "PARTNER" not in r["text"], "a partner that needs longer than the asker waits is left to finish", r)
         end, c = time.time() + 20, ""
@@ -1201,6 +1200,7 @@ try:
         ph("PostToolUse", tool_name="Read", tool_input={}, permission_mode="default")
         op(7796, "ask", {"to": "partner", "message": "Only look."}, session=P1)
         ok('sandbox_mode="read-only"' in execs()[-1], "the partner of a session that asks before it edits may only read", execs()[-1])
+        sql("delete from messages where from_session='%s' or to_session='%s'" % (P1, P1))  # the later checks count what Claude and Codex wrote each other
 
         # `codex resume` in the same terminal: the old terminal closes (SessionEnd), a new codex
         # starts in the folder, and the new one says nothing until its first prompt
