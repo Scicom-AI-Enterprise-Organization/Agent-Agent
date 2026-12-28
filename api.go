@@ -42,6 +42,8 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
     gpus: () => fetch("/api/gpus", { cache: "no-store" }).then(json),
     pulse: () => fetch("/api/pulse", { cache: "no-store" }).then(json),
     messages: (q) => fetch("/api/messages?" + new URLSearchParams(q), { cache: "no-store" }).then(json),
+    pairs: () => fetch("/api/pairs", { cache: "no-store" }).then(json),
+    pairmsg: (ids) => fetch("/api/pairmsg?" + ids.map((i) => "id=" + i).join("&"), { cache: "no-store" }).then(json),
     accounts: (fresh) => fetch("/api/accounts" + (fresh ? "?fresh=1" : ""), { cache: "no-store" }).then(json),
   };
 })();
@@ -74,6 +76,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/pulse", s.handlePulse)
 	mux.HandleFunc("GET /api/messages", s.handleMessages)
 	mux.HandleFunc("GET /api/accounts", s.handleAccounts)
+	mux.HandleFunc("GET /api/pairs", s.handlePairs)
+	mux.HandleFunc("GET /api/pairmsg", s.handlePairMsg)
 	mux.HandleFunc("GET /assets/data.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -413,7 +417,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	settings := map[string]string{
 		"AA_JUDGE": cfg.Judge, "AA_JUDGE_MODEL": cfg.JudgeModel,
 		"AA_MAX_NUDGES": itoa(cfg.MaxNudges), "AA_MAX_WAKES": itoa(cfg.MaxWakes),
-		"AA_IDLE_WAKE": shortDur(cfg.IdleWake), "AA_RECHECK": shortDur(cfg.Recheck), "AA_MSG_WAKE": shortDur(cfg.MsgWake), "AA_RULE_CHECK": shortDur(cfg.RuleCheck),
+		"AA_IDLE_WAKE": shortDur(cfg.IdleWake), "AA_RECHECK": shortDur(cfg.Recheck), "AA_MSG_WAKE": shortDur(cfg.MsgWake), "AA_RULE_CHECK": shortDur(cfg.RuleCheck), "AA_PAIR_READ": shortDur(cfg.PairRead),
 		"AA_SMART_WAKE": bool01(cfg.SmartWake), "AA_WAKE_MAX": shortDur(cfg.WakeMax),
 		"AA_RESTORE": bool01(cfg.Restore), "AA_TARGET": cfg.Target, "AA_VSCODE_WORKSPACE": cfg.Workspace,
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
@@ -450,7 +454,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, opResp{OK: false, Text: k + ": use a duration like 15m or 1h"})
 				return
 			}
-		case "AA_RULE_CHECK":
+		case "AA_RULE_CHECK", "AA_PAIR_READ":
 			if d, err := time.ParseDuration(v); err != nil || (d != 0 && d < 10*time.Minute) {
 				writeJSON(w, opResp{OK: false, Text: k + ": use 0 (only when asked) or 10m and up, like 3h"})
 				return

@@ -77,6 +77,7 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
           <p>What you want of every agent goes on the <a href="rules.html">Rules</a> page, one rule at a time: <i>commit and push when the work is done, no need to ask</i>. A session gets the rules when it starts and after a compact, and again at its next step when you change them.</p>
           <p>What you tell a session directly comes first, and so do a project's own CLAUDE.md, AGENTS.md and notes. You can also tell any agent to add a rule for everybody, or send <code>/rule &lt;text&gt;</code> from Telegram. Only you change and remove them.</p>
           <p>A rule can be for Claude or Codex only: the others never see it. When a session stops to ask something a rule already answers, such as <i>do what you recommend</i>, it is told to go ahead. Risky steps still wait for you.</p>
+          <p>With Claude Code and Codex in one folder, ask each to check the other's work. The <a href="pairs.html">Claude and Codex</a> page shows what they found, whether it was right, and what changed because of it.</p>
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="cpu"></i>Resources</h2></div></div><div class="card-body guide">
           <p>Every session claims what it uses with <code>claim</code>, so the others can see who has what: GPUs as <code>gpu-&lt;box&gt;:&lt;ids&gt;</code>, a whole node, ports, staging boxes, and outside services with limits such as <code>youtube</code>.</p>

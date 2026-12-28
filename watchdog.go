@@ -107,6 +107,7 @@ func (s *Server) sweep(ctx context.Context) error {
 		st.expireLocks(ctx)
 		s.digestDue(ctx)
 		s.ruleChecksDue(ctx, alive)
+		s.pairsDue(ctx)
 		s.watchAccounts(ctx)
 	}
 	now := time.Now()

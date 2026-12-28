@@ -150,6 +150,12 @@ These notes reach a session at its next step. They never wake an idle one; a `se
 
 **Who follows the rules** shows on the same page: one square per agent in each rule's row, and the reasons when you click the rule. After a session stops, Claude reads what it did since each rule was made (its commands, edits and replies), what git says about the folders it worked in, and the text of the papers it worked on, and answers per rule: followed, broken, never came up, or can't tell, with the reason. What an agent put right since, or asked and then did, counts as followed. It runs at most every `AA_RULE_CHECK` per session, only when the session did something new, and needs `AA_JUDGE=claude`; **Check now** does it at once. It can be wrong. An agent found breaking a rule is sent one message to put it right, or to say why it is right as it is, which wakes it if it is idle; **Tell it again** writes another for you to send.
 
+**Claude and Codex on each other's work.** When a Claude Code and a Codex session write to each other, Claude reads their messages and lists every point one raised about the other's work: a bug, a claim, a fault in what was made, an idea. The page then shows, for each side, how many of its points improved the work, how many were right, wrong or never answered, and every point with what was changed and what was measured.
+
+- A point is *right* when the other one tested it, or accepted it and acted on it. The one who raised it cannot settle it, only take it back. A later message settles a point that was open.
+- A *hidden check* is a fault one of them planted on purpose, or a repeat, to see whether the other finds it.
+- A pair is read when it has been quiet for ten minutes, at most every `AA_PAIR_READ`, and only what is new; **Read now** does it at once. It needs at least four messages, some from each side, and `AA_JUDGE=claude`. It can be wrong: click a point to read the messages.
+
 **Storage** (Settings) shows what Claude Code and Codex left on this computer that nothing needs, and clears it when you press the button: old versions, temporary folders of old sessions, the desktop app's cache, and the repeats in Codex's conversation logs. Codex saves the whole history again each time it compacts, every sound clip and picture included, so a session that listens to audio can fill 10 GB. Clearing takes those repeats out of closed conversations; all text, the first copy of each clip and the newest saved history stay, so `codex resume` works as before. A conversation that is open is skipped: quit every Codex terminal first. Conversations, logins and settings are never deleted.
 
 **Resources.** Every session claims what it uses, so all of them (and you) can see who has what: GPUs as `gpu-<box>:<ids>` (`gpu-1024:4-6`), a whole node (`node-3`), ports, staging boxes, and outside services with limits such as `youtube`. A session is told so when it starts.
@@ -232,6 +238,7 @@ or **Open dashboard** in the menu bar.
 | **Board** | the task kanban and shared facts |
 | **Resources** | who uses which GPU, node or service, grouped by box, who is waiting in line, and recent use |
 | **Rules** | what every agent has to follow, how many have read it, and who follows it |
+| **Claude and Codex** | how much each improved the other's work and how often it was right, by folder and by day, and every point with the messages it is from |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
 | **Digest** | the daily summary, and the last 24 hours on demand |
 | **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram |
@@ -239,7 +246,7 @@ or **Open dashboard** in the menu bar.
 
 Goals, Messages and Resources stay within about a screen and a half: long lists scroll inside their own card. On a small window or a phone the cards stack.
 
-The pages are the ones in [`redesign/`](../redesign), on the Scicom console design system: opened from disk they show mock data, served by the supervisor they show live data.
+The pages are the ones in [`redesign/`](../redesign), in the colours, sizes and shapes of the Scicom Design System, as plain HTML and CSS: opened from disk they show mock data, served by the supervisor they show live data.
 
 **A new Codex terminal** writes nothing until its first prompt, so until then the Sessions page shows it in its folder as *Codex, type to start* (a dashed circle in the swarm); it becomes a full session (name, goals, messages) when you type its first prompt. A session that is opened again (`codex resume <id>`, or its terminal connecting again after Codex's shared server restarted) is found without that: within about 15 seconds it is live again, and messages that waited for it are delivered. When agent-agent types into a Codex terminal it presses Enter a second time a moment later: Codex can take a fast burst of typing for a paste and keep the first Enter as a new line.
 
@@ -366,7 +373,7 @@ While the database is unreachable (the Mac is asleep, say), the other machines' 
 - **Typing into a session** is only done when it is idle at its prompt. In VS Code this goes through the extension (job files in `~/.agent-agent/send` and `~/.agent-agent/pending`); Terminal.app and iTerm are driven with AppleScript, tmux with `send-keys`.
 - **Terminal tabs** are named after their sessions (`AA_TERMINAL_TITLES`, on by default): when a session starts or is reopened, when it is renamed, and for every live session with **Name terminals** on the Sessions page or `agent-agent rename --terminals all`. VS Code can only rename the active terminal, so the extension (2.1 or later: reload VS Code windows after installing) shows the terminal for a moment, names it and puts back the one that was showing (jobs in `~/.agent-agent/title`). tmux renames the window, Terminal.app sets the tab's custom title, iTerm the session name.
 - **Mac notifications** are posted by the menu bar app, so they carry Agent-Agent's name and icon, and a click opens the session's page. macOS asks once whether Agent-Agent may show notifications; until you allow it they fall back to `osascript`, which shows Script Editor's icon.
-- **Postgres** tables: `sessions`, `goals`, `messages`, `events`, `board`, `locks`, `samples`, `notifications`, `digests`, `machines`, `commands`.
+- **Postgres** tables: `sessions`, `goals`, `messages`, `events`, `board`, `locks`, `samples`, `notifications`, `digests`, `machines`, `commands`, `rules`, `rule_checks`, `points`, `point_tests`, `pair_reads`.
 
 ### After a restart
 
@@ -388,6 +395,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
 | `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
 | `AA_RULE_CHECK` | `3h` | read what a session did against the rules at most this often, after it stops; `0`: only when asked |
+| `AA_PAIR_READ` | `1h` | read what a Claude Code and a Codex session wrote to each other at most this often; `0`: only when asked |
 | `AA_SWAP_AT` | `90` | the Claude or Codex account in use is low once its 5-hour or weekly limit is this full, in percent |
 | `AA_TYPE_QUIET` | `1m` | no key pressed in a session's terminal for this long: nobody is typing there, so text may be typed into it. A Claude Code session that is woken without typing waits 10 seconds at most |
 | `AA_IDLE_WAKE` | `15m` | idle this long with a goal and unchecked, then looked at and woken |
@@ -465,6 +473,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `storage.go` | what Claude and Codex leave on disk, and clearing it |
 | `asks.go` | a session that stops to ask what a rule already answers |
 | `rulecheck.go` | who follows the rules, from what each session did |
+| `pairs.go` | what Claude Code and Codex found in each other's work |
 | `wakeup.go` | the hook that waits to wake its session, and keeping off a terminal somebody types in |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |

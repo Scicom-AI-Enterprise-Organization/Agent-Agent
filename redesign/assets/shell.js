@@ -171,6 +171,7 @@
     ],
     review: [
       { id: "metrics", label: "Metrics", icon: "chart-line", href: "metrics.html" },
+      { id: "pairs", label: "Claude and Codex", icon: "arrow-left-right", href: "pairs.html" },
       { id: "digest", label: "Digest", icon: "scroll-text", href: "digest.html" },
       { id: "activity", label: "Activity", icon: "activity", href: "activity.html" },
     ],
@@ -252,7 +253,7 @@
 
   /* ── Phone: a tab bar in place of the sidebar, and a sheet for the rest ── */
   const TABS = [["sessions", "Sessions", "bot", "index.html"], ["goals", "Goals", "target", "goals.html"], ["messages", "Messages", "messages-square", "messages.html"], ["activity", "Activity", "activity", "activity.html"]];
-  const MORE = [["board", "Board", "clipboard", "board.html", "tasks and shared facts"], ["resources", "Resources", "cpu", "resources.html", "who uses which GPU, node or service"], ["metrics", "Metrics", "chart-line", "metrics.html", "work, nudges and outcomes over time"], ["digest", "Digest", "scroll-text", "digest.html", "the daily summary"], ["rules", "Rules", "scale", "rules.html", "what every agent has to follow"], ["settings", "Settings", "sliders-horizontal", "settings.html", "goals, restarts, Telegram, phone access"], ["guide", "Guide", "book-open", "guide.html", "how it all works"]];
+  const MORE = [["board", "Board", "clipboard", "board.html", "tasks and shared facts"], ["resources", "Resources", "cpu", "resources.html", "who uses which GPU, node or service"], ["metrics", "Metrics", "chart-line", "metrics.html", "work, nudges and outcomes over time"], ["pairs", "Claude and Codex", "arrow-left-right", "pairs.html", "how much each improves the other's work"], ["digest", "Digest", "scroll-text", "digest.html", "the daily summary"], ["rules", "Rules", "scale", "rules.html", "what every agent has to follow"], ["settings", "Settings", "sliders-horizontal", "settings.html", "goals, restarts, Telegram, phone access"], ["guide", "Guide", "book-open", "guide.html", "how it all works"]];
   function renderTabbar() {
     const side = $("#sidebar");
     if (!side) return;
@@ -582,7 +583,7 @@
         <div class="field"><span class="lbl">To</span>
           ${dropdown({ attrs: 'id="sd-to"', value: to && L.some((x) => x.name === to) ? to : "all", label: "To", width: "100%", options: [["all", `All live sessions (${L.length})`]].concat(L.map((x) => [x.name, `${x.num ? "#" + x.num + " " : ""}${x.name} · ${(SESSION[x.status] || ["", x.status])[1]}`])) })}
           ${gone ? `<span class="hint" style="color:var(--warn)">${esc(to)} is not running, so this is set to every live session. Pick someone else if that is not what you want.</span>` : ""}</div>
-        <div class="field" style="margin-top:12px"><div class="row" style="justify-content:space-between"><label for="sd-body" style="font-size:12.5px;font-weight:550;color:var(--text-2)">Message</label><button class="btn sm ghost" id="sd-ai" type="button" title="Jot a few words, and Claude writes the message out using what the session is working on. Nothing is sent until you press Send.">${icon("sparkles")}Write it with Claude</button></div>
+        <div class="field" style="margin-top:12px"><div class="row" style="justify-content:space-between"><label for="sd-body" style="font-size: 13px;font-weight: 500;color:var(--text-2)">Message</label><button class="btn sm ghost" id="sd-ai" type="button" title="Jot a few words, and Claude writes the message out using what the session is working on. Nothing is sent until you press Send.">${icon("sparkles")}Write it with Claude</button></div>
           <textarea class="input" id="sd-body" rows="5" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="Self-contained: the session reads this without your context. Or jot a few words and let Claude write it out."></textarea>
           <span class="hint" id="sd-hint"></span></div>
       </div>
@@ -631,10 +632,10 @@
   function goalDialog(session, current) {
     const s = modal(`<div class="modal-head"><h2>${current ? "Change the goal" : "Set a goal"} · ${esc(session.name)}</h2><p>The session is kept working until this is done: each time it stops, the supervisor checks the goal and sends it back to work if it is not finished.</p></div>
       <div class="modal-body">
-        <div class="field"><div class="row" style="justify-content:space-between"><label for="gd-text" style="font-size:12.5px;font-weight:550;color:var(--text-2)">Goal</label><button class="btn sm ghost" id="gd-sug" type="button" title="Read this session's history and propose its goal">${icon("sparkles")}Suggest from its history</button></div>
+        <div class="field"><div class="row" style="justify-content:space-between"><label for="gd-text" style="font-size: 13px;font-weight: 500;color:var(--text-2)">Goal</label><button class="btn sm ghost" id="gd-sug" type="button" title="Read this session's history and propose its goal">${icon("sparkles")}Suggest from its history</button></div>
           <textarea class="input" id="gd-text" rows="4" style="height:auto;padding:9px 11px;line-height:1.5;resize:vertical" placeholder="What done looks like, in a way that can be checked. e.g. All tests in tests/api pass and the PR is open.">${esc(current ? current.text : "")}</textarea>
           <span class="hint" id="gd-hint">A checkable finish line works best. Vague goals get marked done too early or never.</span></div>
-        <div class="field" style="margin-top:12px"><label for="gd-check">Check command <span class="muted" style="font-weight:450">(optional)</span></label>
+        <div class="field" style="margin-top:12px"><label for="gd-check">Check command <span class="muted" style="font-weight: 400">(optional)</span></label>
           <input class="input mono" id="gd-check" value="${esc(current && current.check ? current.check : "")}" placeholder="pytest -q tests/api">
           <span class="hint">Runs in the session's folder each time it stops. The goal is done exactly when it exits 0, whatever the session says.</span></div>
         <div class="field" style="margin-top:12px;max-width:220px"><label for="gd-max">Stop pushing after</label>

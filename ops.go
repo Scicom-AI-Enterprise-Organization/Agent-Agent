@@ -252,6 +252,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 	case "storage_clear": // clear what Claude Code and Codex no longer need on disk
 		return s.storageClear(ctx, a["what"])
 
+	case "pairs_read": // read what Claude Code and Codex wrote to each other
+		return s.readPairsNow(ctx)
+
 	case "rules_check": // read what sessions did against the rules
 		list, err := st.SessionsMine(ctx)
 		if err != nil {

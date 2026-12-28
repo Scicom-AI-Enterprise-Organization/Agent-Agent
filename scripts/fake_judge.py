@@ -24,6 +24,18 @@ if "ONE AGENT STOPPED" in prompt:   # does a rule answer what it asks
     rid = prompt.split("THEIR RULES:", 1)[1].strip().split(".")[0]
     print(json.dumps({"go": "[[GO]]" in last, "rule": int(rid), "what": "switch to the second"}))
     sys.exit(0)
+if "Two AI coding agents work in the same folder" in prompt:   # what Claude Code and Codex said about each other's work
+    import re
+    said = [(int(i), w.lower(), b) for i, w, b in re.findall(r"^#(\d+) \S+ \S+ (CLAUDE|CODEX): (.*)$", prompt.split("MESSAGES, oldest first:", 1)[1], re.M)]
+    was = re.findall(r"^(\d+)\. \((claude|codex), #\d+\)", prompt.split("POINTS STILL OPEN", 1)[1].split("MESSAGES, oldest first:")[0], re.M)
+    def answer(by, after):
+        return next((i for i, w, b in said if i > after and w != by and "[[FIXED]]" in b), 0)
+    good = lambda i: {"outcome": "right" if i else "open", "checked": bool(i), "changed": "fixed it" if i else "", "effect": "9 to 3 errors" if i else "", "reply": i}
+    new = [dict(by=w, kind="bug", what=b.replace("[[POINT]]", "").strip(), msg=i, **good(answer(w, i))) for i, w, b in said if "[[POINT]]" in b]
+    new.append(dict(by="claude", kind="bug", what="made up", msg=99999999, **good(0)))
+    print(json.dumps({"new": new, "settled": [dict(id=int(i), **good(answer(w, 0))) for i, w in was if answer(w, 0)],
+                      "tests": [{"who": "codex", "passed": 3, "total": 4, "msg": i} for i, w, b in said if "[[TEST]]" in b]}))
+    sys.exit(0)
 if "THE RULES:" in prompt:   # does a session follow the rules
     did = prompt.split("WHAT IT DID", 1)[1]
     ids = [l.split(".")[0] for l in prompt.split("THE RULES:", 1)[1].split("WHAT COMES BEFORE", 1)[0].strip().splitlines()]

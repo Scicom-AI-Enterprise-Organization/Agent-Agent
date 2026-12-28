@@ -374,7 +374,7 @@ func openStore(ctx context.Context, dsn, machine string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	for _, q := range []string{schema, schema2} {
+	for _, q := range []string{schema, schema2, pairSchema} {
 		if _, err := db.Exec(ctx, q); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("migrate: %w", err)

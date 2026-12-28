@@ -147,7 +147,7 @@
 
   const settings = {
     AA_JUDGE: "claude", AA_JUDGE_MODEL: "haiku", AA_MAX_NUDGES: "25", AA_MAX_WAKES: "12",
-    AA_IDLE_WAKE: "15m", AA_RECHECK: "10m", AA_MSG_WAKE: "20s", AA_RULE_CHECK: "3h", AA_SMART_WAKE: "1", AA_WAKE_MAX: "2h", AA_TERMINAL_TITLES: "1",
+    AA_IDLE_WAKE: "15m", AA_RECHECK: "10m", AA_MSG_WAKE: "20s", AA_PAIR_READ: "1h", AA_RULE_CHECK: "3h", AA_SMART_WAKE: "1", AA_WAKE_MAX: "2h", AA_TERMINAL_TITLES: "1",
     AA_RESTORE: "1", AA_TARGET: "vscode", AA_VSCODE_WORKSPACE: "/Users/alex/code/shop.code-workspace",
     AA_AUTO_RESUME: "1", AA_RESUME_TEXT: "update",
   };
@@ -485,6 +485,45 @@
   const PHONE = { enabled: true, port: "7717", pair: null,
     addresses: [{ url: "http://100.92.14.7:7717/", label: "Tailscale" }, { url: "http://192.168.1.24:7717/", label: "same Wi-Fi or network" }, { url: "http://alex-mbp.local:7717/", label: "same Wi-Fi, by name" }],
     devices: [{ id: 1, name: "iPhone", created_at: ago(2900), last_seen: ago(4) }] };
+  // Claude and Codex on each other's work: [who raised it, kind, what, outcome, tested, what changed, effect, days ago]
+  const PAIRS = [
+    { claude: "7150df2f-0651-4ad0-ac15-b36ddb4253a5", codex: "c0de0001", claude_name: "checkout-speed", codex_name: "checkout-review", folder: "/Users/alex/code/checkout-api", messages: 96, unread: 0, last: ago(38), read_at: ago(26) },
+    { claude: "8fdb0448-734d-48f6-83c7-9082dbfae154", codex: "c0de0002", claude_name: "search-index", codex_name: "search-review", folder: "/Users/alex/code/search", messages: 71, unread: 3, last: ago(6), read_at: ago(64) },
+    { claude: "6d01db42-b618-4fe4-b82c-92d4696e5d57", codex: "c0de0003", claude_name: "storefront-scenarios", codex_name: "page-review", folder: "/Users/alex/code/storefront", messages: 34, unread: 0, last: ago(300), read_at: ago(280) },
+  ];
+  const SAID = [
+    [0, "codex", "bug", "The cache key leaves out the currency, so a shopper can get a price in the wrong one", "right", 1, "Currency is part of the key; test added", "wrong prices 14 to 0 of 5,000", 0.1],
+    [0, "codex", "claim", "The 180 ms result was measured with a warm cache only", "right", 1, "Measured again with a cold cache", "p50 180 ms warm, 236 ms cold", 0.4],
+    [0, "codex", "bug", "Two requests at the same moment both rebuild the cache", "right", 1, "One rebuilds, the other waits", "p99 910 to 340 ms", 1.2],
+    [0, "codex", "idea", "Keep connections open between the shop and the price service", "right", 1, "A pool of 20 connections", "p50 236 to 203 ms", 1.4],
+    [0, "codex", "bug", "Rounding the tax before adding it up loses a cent on long orders", "wrong", 1, "", "0 of 2,000 orders differ", 2.1],
+    [0, "claude", "claim", "Your load test sends every request to one product, so the cache looks better than it is", "right", 1, "Products drawn from real orders", "hit rate 99 to 71%", 1.1],
+    [0, "claude", "bug", "Your replay drops requests that time out, which hides the slowest ones", "right", 0, "Timeouts count as 5 s", "", 2.2],
+    [0, "codex", "idea", "Try a second cache in the browser", "open", 0, "", "", 0.1],
+    [0, "codex", "claim", "The note says every test passes, but the refund test is skipped", "right", 0, "Refund test back on, and fixed", "", 3.2],
+    [1, "codex", "bug", "Test queries are in the training set: 212 of 1,000", "right", 1, "Taken out, trained again", "score 0.81 to 0.74, now honest", 0.3],
+    [1, "codex", "quality", "Results for short words put accessories above the product itself", "right", 1, "Category counts in the ranking", "18 of 25 searches better", 1.3],
+    [1, "codex", "claim", "The gain is within the noise: only 40 queries were compared", "right", 1, "Compared on 1,000 queries", "+0.9 to +0.3 points", 2.3],
+    [1, "claude", "quality", "You marked 6 results as wrong that are the same product in another colour", "right", 1, "Marks corrected", "", 1.3],
+    [1, "claude", "claim", "Your score of 0.9 counts clicks on the first result twice", "right", 1, "Counted once", "0.90 to 0.83", 3.4],
+    [1, "codex", "idea", "Weigh the newest catalogue higher", "wrong", 1, "", "no difference on 1,000 queries", 4.2],
+    [1, "codex", "bug", "The index build ignores products without a picture", "right", 0, "They are in the index", "+1,240 products", 5.1],
+    [1, "claude", "bug", "Your script reads last week's index", "wrong", 1, "", "", 4.3],
+    [1, "codex", "quality", "Searches with an accent find nothing", "partly", 1, "Accents are folded", "", 6.2],
+    [1, "codex", "idea", "Show why a result is where it is", "open", 0, "", "", 0.3],
+    [2, "codex", "quality", "The pay button is under the keyboard on small phones", "right", 1, "The page scrolls to the button", "seen on 3 phones", 2.4],
+    [2, "codex", "bug", "The sold-out label stays after new stock arrives", "right", 1, "Label follows the stock count", "", 4.4],
+    [2, "claude", "quality", "Your screenshot is of the old page, before the change", "right", 0, "New screenshots taken", "", 2.4],
+    [2, "codex", "claim", "31 of 40 passing counts four scenarios twice", "right", 1, "Counted once", "31 to 27 of 40", 5.4],
+    [2, "claude", "idea", "Look at the page in dark mode too", "right", 0, "", "", 5.3],
+    [2, "codex", "quality", "Prices jump when the page loads", "open", 0, "", "", 0.6],
+  ];
+  const pairs = () => Promise.resolve({ every: "1h", can: true, busy: 0, error: "", pairs: PAIRS,
+    points: SAID.map(([p, by, kind, what, outcome, checked, changed, effect, d], i) => ({ id: i + 1, claude: PAIRS[p].claude, codex: PAIRS[p].codex, folder: PAIRS[p].folder, by, kind, what, outcome, checked: !!checked, changed, effect, msg: 2 * i + 1, reply: outcome === "open" ? 0 : 2 * i + 2, at: ago(d * 1440 + 30) })).sort((a, b) => (a.at < b.at ? 1 : -1)),
+    tests: [{ who: "codex", passed: 7, total: 8, d: 1 }, { who: "codex", passed: 4, total: 4, d: 3 }, { who: "claude", passed: 3, total: 4, d: 2 }].map((t) => ({ claude: PAIRS[1].claude, codex: PAIRS[1].codex, folder: PAIRS[1].folder, who: t.who, passed: t.passed, total: t.total, msg: 1, at: ago(t.d * 1440) })) });
+  const pairmsg = (ids) => Promise.resolve(ids.map((id) => { const x = SAID[(id - 1) >> 1], first = id % 2 === 1, by = first ? x[1] : x[1] === "codex" ? "claude" : "codex";
+    return { id, from: PAIRS[x[0]][by + "_name"], at: ago(x[8] * 1440 + (first ? 30 : 5)), body: first ? x[2] + "." : (x[3] === "wrong" ? "I checked, and it is not so. " : "You are right. ") + x[5] + (x[6] ? " (" + x[6] + ")." : ".") }; }));
+
   window.AA = {
     live: false,
     state: () => Promise.resolve(STATE),
@@ -498,6 +537,8 @@
     gpus,
     pulse,
     messages: messagesPage,
+    pairs,
+    pairmsg,
     accounts: () => Promise.resolve(ACCOUNTS),
     me: () => Promise.resolve({ local: true }),
     logout: () => Promise.resolve({ ok: true }),

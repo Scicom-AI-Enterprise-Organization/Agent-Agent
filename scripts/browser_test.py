@@ -11,7 +11,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
-GROUPS = [["session page", "rules page"], ["send dialog", "messages page"],  # the page lists what the dialog sent
+GROUPS = [["session page", "rules page"], ["send dialog", "messages page", "claude and codex page"],  # the page lists what the dialog sent
           ["claude accounts"], ["activity page", "folders"], ["sessions page", "goals page"], ["task board", "storage", "resources page", "rename"], ["sessions map"]]
 if len(sys.argv) < 3:
     runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
@@ -93,7 +93,7 @@ with open(os.path.join(WORK, "fakebin", "pgrep"), "w") as f:  # the Codex termin
     f.write('#!/bin/sh\n[ "$*" = "-x codex" ] && exit 1\nexec /usr/bin/pgrep "$@"\n')
 os.chmod(os.path.join(WORK, "fakebin", "pgrep"), 0o755)
 env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
-           AA_RESTORE="0", AA_RULE_CHECK="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
+           AA_RESTORE="0", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
 # Codex's quota comes from its rollouts: one turn's worth, written the way Codex writes it
 cxday = os.path.join(WORK, "home", ".codex", "sessions", time.strftime("%Y/%m/%d"))
 os.makedirs(cxday)
@@ -332,9 +332,35 @@ try:
         CHIP = "(() => { document.querySelector('#chips [data-f=\"nudges\"]').click(); return 'clicked'; })()"
         v, log = browse("activity.html", PAGE, pg("1"), PAGE, pg("1"), PAGE, pg("first"), PAGE, CHIP, PAGE)
         ok("EXCEPTION" not in log and v[0].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[0], "the Activity page shows fifty events and a pager", (v, log))
+        flat, log = browse("activity.html", "(() => { const r = [...document.querySelectorAll('#tl .ev')].map((e) => e.getBoundingClientRect()), l = document.querySelector('#tl').parentElement.getBoundingClientRect(); return r.length + ' / ' + r.every((x) => x.height < 60 && x.width > l.width - 8 && x.bottom <= l.bottom) })()")
+        ok(flat == ["50 / true"], "every event is a flat row as wide as its card", (flat, log))
         ok(v[2].startswith("50 / row 51 / 51–100 of 130") and v[4].startswith("30 / row 101 / 101–130 of 130"), "Older goes through the pages to the last one", v)
         ok(v[6].startswith("50 / row 1 / 1–50 of 130"), "Newest goes back to the first", v)
         ok(v[8].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[8], "a filter starts again from its first page", v)
+
+    if section("claude and codex page"):
+        v, log = browse("pairs.html", "document.querySelector('#pv').textContent")
+        ok("EXCEPTION" not in log and v[:1] and "in the same folder" in v[0], "with no pair the page says how to get one", (v, log[-300:]))
+        CX = "eeeeeeee-0000-0000-0000-0000000000f7"
+        post("/hook", {"input": dict(hook_event_name="SessionStart", session_id=CX, cwd="/tmp/clickproj", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
+        for i in range(4):
+            sql("insert into messages (from_session, from_name, to_session, body, delivered_at) values ('%s', 'x', '%s', 'The <b>total</b> is wrong, %d', now())" % ((CX, SID, i) if i % 2 else (SID, CX, i)))
+        mid = sql("select min(id) from messages where from_session='%s'" % CX)
+        for i, (by, out, changed) in enumerate([("codex", "right", "fixed <b>it</b>"), ("codex", "right", ""), ("codex", "wrong", ""), ("codex", "open", ""), ("claude", "partly", "redone")]):
+            sql("insert into points (claude, codex, folder, by_agent, kind, what, outcome, checked, changed, effect, msg, reply, at) values ('%s', '%s', '/tmp/clickproj', '%s', 'bug', 'point <b>%d</b>', '%s', true, '%s', '', %s, 0, now() - interval '%d days')" % (SID, CX, by, i, out, changed, mid, 10 * i))
+        sql("insert into point_tests values ('%s', '%s', '/tmp/clickproj', 'codex', 7, 8, %s, now())" % (SID, CX, mid))
+        NUM = "(() => [...document.querySelectorAll('.pv-card')].map((c) => c.dataset.side + ' ' + [...c.querySelectorAll('.pv-n b')].map((b) => b.textContent).join(',') + ' ' + [...c.querySelectorAll('.pv-key b')].map((b) => b.textContent).join(',')).join(' | '))()"
+        ROWS = "(() => [...document.querySelectorAll('.pv-r')].map((r) => r.querySelector('.pill').textContent + ':' + r.querySelector('.w').textContent).join(' | '))()"
+        v, log = browse("pairs.html", NUM, ROWS, "(() => { document.querySelector('#chips [data-o=no]').click(); return 'clicked'; })()", ROWS, "(() => { document.querySelector('[data-by=claude]').click(); document.querySelector('#chips [data-o=\"\"]').click(); return 'clicked'; })()", ROWS,
+                        "(() => { document.querySelector('.pv-r').click(); return 'clicked'; })()", "document.querySelector('.pv-msgs').textContent", "(() => { document.querySelector('#range [data-r=\"7\"]').click(); return 'clicked'; })()", NUM)
+        ok("EXCEPTION" not in log and v[:1] == ["codex 1,67%,3,7 of 8 1,1,1,1 | claude 1,100%,1 1,0,0,0"], "it counts what each found, how often it was right and the hidden checks", (v, log[-400:]))
+        ok(v[1:2] == ["Improved:point <b>0</b> | Right:point <b>1</b> | Wrong:point <b>2</b> | No answer:point <b>3</b> | Partly right:point <b>4</b>"], "every point is listed with what came of it", v)
+        ok(v[3:4] == ["Wrong:point <b>2</b>"] and v[5:6] == ["Partly right:point <b>4</b>"], "the list can be narrowed", v)
+        ok(v[7:8] and "The <b>total</b> is wrong" in v[7], "a click shows the messages it is from", v)
+        ok(v[9:10] == ["codex 1,100%,1,7 of 8 1,0,0,0 | claude 0,–,0 0,0,0,0"], "7 days leaves the older ones out", v)
+        for size in ((1440, 900), (390, 844)):
+            v, log = browse("pairs.html", "document.documentElement.scrollWidth <= innerWidth", size=size)
+            ok(v == [True], "nothing runs off the page at %d px" % size[0], v)
 
     if section("folders"):
         post("/hook", {"input": dict(hook_event_name="SessionStart", session_id="eeeeeeee-0000-0000-0000-0000000000c5", cwd="/tmp/clickproj", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
@@ -376,7 +402,7 @@ try:
         sql("insert into rule_checks values ('%s', %s, 'broken', 'It left <b>a.py</b> uncommitted.'), ('%s', %s, 'none', 'No occasion.')" % (SID, ids[0], SID, ids[1]))
         post("/op", {"op": "rule_add", "args": {"text": "Read what Claude wrote", "agent": "codex"}})
         only = sql("select id from rules where agent='codex'"); ids.append(only)
-        SQUARES = "(() => [...document.querySelectorAll('.rl[data-rule]')].map((r) => r.querySelector('.rl-n').textContent + ':' + [...r.querySelectorAll('.tls .tl')].map((t) => t.closest('[data-v]') ? t.closest('[data-v]').dataset.v : 'not for it').join(',')).join(' | '))()"
+        SQUARES = "(() => [...document.querySelectorAll('.rl[data-rule]')].map((r) => r.querySelector('.rl-n').textContent + ':' + [...r.querySelectorAll('.tls .vt')].map((t) => t.closest('[data-v]') ? t.closest('[data-v]').dataset.v : 'not for it').join(',')).join(' | '))()"
         v, log = browse("rules.html", SQUARES, "document.querySelector('.rl-s .bad').textContent", "(() => { document.querySelector('[data-open]').click(); return document.querySelector('.rl-why').textContent; })()",
                         "(() => { document.querySelector('[data-tell]').click(); return document.querySelector('#sd-body').value; })()")
         ok("EXCEPTION" not in log and v[:1] and [x.split(":")[0] for x in v[0].split(" | ")] == ids and "broken" in v[0].split(" | ")[0] and "none" in v[0].split(" | ")[1] and "not for it" in v[0].split(" | ")[2], "a square per agent says who follows which rule, and whose it is not", (v, log[-300:]))

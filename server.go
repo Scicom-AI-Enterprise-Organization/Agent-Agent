@@ -57,6 +57,10 @@ type Server struct {
 	ruleOne  sync.Mutex   // checks nobody asked for run one at a time
 	ruleNext time.Time    // …and not before this, after one failed
 	ruleErr  atomic.Value // why the last one failed
+	pairBusy sync.Map     // pairs of Claude Code and Codex being read (pairs.go)
+	pairWait sync.Map     // …and the ones in line for it
+	pairNext atomic.Int64 // not before this, in unix seconds
+	pairErr  atomic.Value // why the last one failed
 	ruleGo   sync.Map     // sessions told since their last prompt that a rule answers their question (asks.go)
 	swap     swapWatch    // how fast the accounts in use fill up (swap.go)
 	swapMu   sync.Mutex

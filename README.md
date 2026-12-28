@@ -86,10 +86,20 @@ sequenceDiagram
 - **Messages** by name or number (`#17`). A note to everyone wakes nobody.
 - **Claims** on GPUs, nodes, ports or rate-limited services, with a line to wait in.
 - **Limits** on a link's speed or a service's requests, with how much each session uses and what is left.
-- **Rules** you write once and every session follows: *commit and push when the work is done, no need to ask*.
+- **Rules** you write once and every session follows, or only Claude or only Codex: *commit and push when the work is done, no need to ask*. The dashboard shows who follows them, and a session that stops to ask what a rule already answers is sent back to work.
 - **A board** of tasks and shared facts.
 - **Same folder:** sessions are warned when they change the same file.
+- **Claude and Codex check each other:** put both in one folder, and see how much each improved the other's work and how often it was right.
 - **Remote boxes:** every session is told to use `claude-ping`, which comes with it: one SSH connection that stays open, and jobs that outlive your laptop. [How](docs/claude-ping.md)
+
+## Accounts: switch before one runs out
+
+You are told when the Claude or Codex account in use is running low and which other one has the most left, on the dashboard, the menu bar and Telegram, with a **Switch** button. It never switches by itself.
+
+- **Claude:** install [claude-swap](https://github.com/realiti4/claude-swap) (`cswap`) and add your accounts there. They show up in the top bar.
+- **Codex:** built in. `agent-agent codex add` logs in to another account, `agent-agent codex switch <email>` changes to it. Open Codex terminals carry on.
+
+[How it decides](docs/reference.md#claude-accounts)
 
 ## The dashboard
 
@@ -98,6 +108,7 @@ sequenceDiagram
 | ![Timeline](docs/images/timeline.png) **Timeline**: who is busy, who stopped, who needs you | ![Columns](docs/images/columns.png) **Columns**: sessions side by side by what they need |
 | ![Goals](docs/images/goals.png) **Goals**: what each session did, every nudge and wake-up | ![Messages](docs/images/messages.png) **Messages**: who writes to whom |
 | ![Board](docs/images/board.png) **Board**: tasks and goals as a kanban | ![Resources](docs/images/resources.png) **Resources**: who holds which GPU, and until when |
+| ![Rules](docs/images/rules.png) **Rules**: one square per agent, who follows what | ![Claude and Codex](docs/images/pairs.png) **Claude and Codex**: what each found in the other's work |
 
 Also: metrics, a daily digest, the full event log, and a phone layout (`agent-agent phone`). To try the pages without installing anything, clone the repo and open `redesign/index.html`.
 

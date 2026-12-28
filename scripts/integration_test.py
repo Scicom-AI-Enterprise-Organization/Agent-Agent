@@ -22,7 +22,7 @@ subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
 
 TOKEN = "123456789:" + "A" * 35
 base = dict(os.environ, HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT),
-            AA_JUDGE="none", AA_RESTORE="0", AA_AUTO_RESUME="0", AA_RULE_CHECK="0", AA_TICK="2s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h",
+            AA_JUDGE="none", AA_RESTORE="0", AA_AUTO_RESUME="0", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_TICK="2s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h",
             AA_DIGEST_AT="", AA_TELEGRAM_API="http://127.0.0.1:7791")
 procs = []
 os.makedirs(os.path.join(WORK, "sshbin"), exist_ok=True)
@@ -735,7 +735,7 @@ try:
         def tm(*a):
             return subprocess.run(["tmux"] + list(a), env=tenv, capture_output=True, text=True).stdout
         base.pop("TMUX", None)
-        start("smart", 7796, {"AA_JUDGE": "claude", "AA_TICK": "1s", "AA_IDLE_WAKE": "4s", "AA_RECHECK": "10m", "AA_WAKE_MAX": "2h",
+        start("smart", 7796, {"AA_JUDGE": "claude", "AA_PAIR_READ": "1h", "AA_TICK": "1s", "AA_IDLE_WAKE": "4s", "AA_RECHECK": "10m", "AA_WAKE_MAX": "2h",
                               "PATH": fakebin + os.pathsep + os.environ["PATH"], "TMUX_TMPDIR": tmuxdir, "AA_JUDGE_LOG": JLOG,
                               "AA_CODEX_LOG": os.path.join(WORK, "codex.log")})
         time.sleep(2.5)
@@ -1155,6 +1155,41 @@ try:
         op(7796, "rule_set", {"id": rid, "text": "Never push."})
         ok(verdicts() == {}, "a rule that changed has to be checked again", verdicts())
         op(7796, "rule_remove", {"id": rid})
+
+        print("Claude Code and Codex on each other's work")
+        CL, CX, CX2 = "77777777-0000-0000-0000-0000000000e1", "01a28896-0000-7000-8000-0000000000e2", "01a28896-0000-7000-8000-0000000000e3"
+        for sid, agent in ((CL, ""), (CX, "codex"), (CX2, "codex")):
+            post(7796, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=sid, cwd="/tmp/duo", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": agent})
+        def wrote(a, b, body, ago="5 hours", fyi="false"):
+            return sql("insert into messages (from_session, from_name, to_session, body, created_at, delivered_at, fyi) values ('%s', 'x', '%s', '%s', now() - interval '%s', now(), %s) returning id" % (a, b, body, ago, fyi)).split()[0]
+        pairs = lambda: get(7796, "/api/pairs")
+        def until(want, secs=30):
+            end = time.time() + secs
+            while time.time() < end:
+                x = pairs()
+                if want(x):
+                    return x
+                time.sleep(0.3)
+            return pairs()
+        wrote(CL, CX2, "hello"); wrote(CX2, CL, "[[POINT]] nobody reads two messages")
+        m1 = wrote(CX, CL, "[[POINT]] the totals are counted twice"); m2 = wrote(CL, CX, "[[FIXED]] you are right")
+        wrote(CL, CX, "[[POINT]] your clip list is old [[TEST]]"); wrote(CX, CL, "[[POINT]] a note", fyi="true"); m4 = wrote(CX, CL, "[[POINT]] seed is not set")
+        x = until(lambda x: x["points"] and not x["busy"])
+        P = {p["what"]: p for p in x["points"]}
+        ok(set(P) == {"the totals are counted twice", "your clip list is old [[TEST]]", "seed is not set"}, "a pair that has gone quiet is read by itself; a note, two lines of talk and what no message bears out are left out", x)
+        p = P.get("the totals are counted twice", {})
+        ok((p.get("by"), p.get("outcome"), p.get("checked"), p.get("changed"), str(p.get("msg")), str(p.get("reply"))) == ("codex", "right", True, "fixed it", m1, m2), "a point says who raised it, whether it was right and what changed", p)
+        ok(P.get("seed is not set", {}).get("outcome") == "open" and [(t["who"], t["passed"], t["total"]) for t in x["tests"]] == [("codex", 3, 4)], "one without an answer stays open; hidden checks are counted", x)
+        ok([(q["claude"], q["codex"], q["messages"], q["unread"]) for q in x["pairs"] if q["claude"] == CL] == [(CL, CX, 4, 0)], "the pair and how much of it was read", x["pairs"])
+        r = op(7796, "pairs_read")
+        ok(r["ok"] and "read already" in r["text"], "nothing new: no model is asked", r)
+        m5 = wrote(CL, CX, "[[FIXED]] seed set", ago="1 minute")
+        time.sleep(6)
+        ok(pairs()["points"] == x["points"] or P["seed is not set"]["outcome"] == "open", "it is not read again within the hour")
+        r = op(7796, "pairs_read"); y = until(lambda y: not y["busy"] and all(q["unread"] == 0 for q in y["pairs"]))
+        s = [p for p in y["points"] if p["what"] == "seed is not set"]
+        ok(r["ok"] and len(y["points"]) == 3 and s[0]["outcome"] == "right" and str(s[0]["reply"]) == m5, "Read now reads the rest, and a later answer settles an open point", (r, y["points"]))
+        ok([m["body"] for m in get(7796, "/api/pairmsg?id=%s&id=%s" % (m1, m2))] == ["[[POINT]] the totals are counted twice", "[[FIXED]] you are right"], "the messages of a point can be read")
 
         print("clearing storage")
         home, tmproot = base["HOME"], base["AA_CLAUDE_TMP"]
