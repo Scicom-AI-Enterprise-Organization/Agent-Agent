@@ -317,9 +317,9 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 			if t := s.rulesNews(ctx, sess); t != "" {
 				extra = append(extra, t)
 			}
-		}
-		if t := s.inbox(ctx, sess); t != "" {
-			extra = append(extra, t)
+			if t := s.inbox(ctx, sess); t != "" {
+				extra = append(extra, t)
+			}
 		}
 		return addContext("PostToolUse", strings.Join(extra, "\n\n")), nil
 
@@ -692,7 +692,7 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 		}
 		if m.WaitUntil != nil && time.Until(*m.WaitUntil) > 5*time.Second {
 			// it sits inside its tool call until then: the answer goes into its running turn
-			asks = append(asks, m.FromName)
+			asks = append(asks, fmt.Sprintf("#%d", m.FromNum))
 			fmt.Fprintf(&b, "\n--- %s ASKS, and holds its turn open for your answer for another %s ---\n%s\n", from,
 				shortDur(time.Until(*m.WaitUntil).Round(10*time.Second)), m.Body)
 			continue
@@ -700,13 +700,13 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 		fmt.Fprintf(&b, "\n--- from %s, %s ago ---\n%s\n", from, ago(m.CreatedAt), m.Body)
 	}
 	if len(asks) > 0 {
-		fmt.Fprintf(&b, "\nAnswer %s FIRST, before anything else you were doing: one send to its name, complete in itself. It is waiting inside a tool call "+
+		fmt.Fprintf(&b, "\nAnswer %s FIRST, before anything else you were doing: one send to that number, complete in itself. It is waiting inside a tool call "+
 			"and gets your answer in the same turn; when the answer needs longer than it waits, say so now and send the rest when you have it. Then carry on.",
 			strings.Join(asks, " and "))
 	}
 	if direct > len(asks) {
 		b.WriteString("\nAct on them. To reply, call the agent-agent send tool with to=<sender name or #number>; reply only when the sender needs an answer, not to acknowledge.")
-	} else {
+	} else if direct == 0 {
 		b.WriteString("\nNothing to do unless it changes your own work: do not reply, and carry on.")
 	}
 	if phone {

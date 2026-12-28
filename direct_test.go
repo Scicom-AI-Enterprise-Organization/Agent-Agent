@@ -21,6 +21,8 @@ func TestAskFor(t *testing.T) {
 		{"", "codex", "900", 5 * time.Minute},      // unless its config gives our tools longer
 		{"600", "codex", "900", 600 * time.Second}, //
 		{"3000", "codex", "900", 890 * time.Second},
+		{"", "codex", "15", 5 * time.Second},        // a short timeout is not waited past
+		{"3000", "codex", "3600", 30 * time.Minute}, // and a long one is no licence to wait for ever
 		{"nonsense", "claude", "", 5 * time.Minute},
 	} {
 		if got := askFor(c.arg, c.agent, c.limit); got != c.want {
@@ -52,7 +54,8 @@ func TestPartnerMode(t *testing.T) {
 	}{
 		{"claude", "bypassPermissions", "all"}, {"claude", "acceptEdits", "edit"},
 		{"claude", "default", "read"}, {"claude", "plan", "read"}, {"claude", "", "read"},
-		{"codex", "bypassPermissions", "all"}, {"codex", "", "edit"},
+		// a Codex session's record may be an older run's: with no process to ask, its partner only reads
+		{"codex", "bypassPermissions", "read"}, {"codex", "", "read"},
 	} {
 		if got := partnerMode(&Session{Agent: c.agent, Mode: c.mode}); got != c.want {
 			t.Errorf("partnerMode(%s, %q) = %q, want %q", c.agent, c.mode, got, c.want)
@@ -154,5 +157,19 @@ hide = true
 	}
 	if _, changed := withToolSecs("model = \"x\"\n", 900); changed {
 		t.Error("nothing to set it on when we are not registered")
+	}
+	// a timeout the user wrote with a comment is read, and never written a second time
+	noted := strings.Replace(cfg, "args = [\"mcp\"]", "args = [\"mcp\"]\ntool_timeout_sec = 120 # on purpose", 1)
+	if n := codexToolSecs(noted); n != 120 {
+		t.Errorf("a timeout with a comment after it: %d", n)
+	}
+	if _, changed := withToolSecs(noted, 900); changed {
+		t.Error("a second tool_timeout_sec would make the file invalid")
+	}
+	if _, changed := withToolSecs(strings.Replace(cfg, "args = [\"mcp\"]", "tool_timeout_sec = \"soon\"", 1), 900); changed {
+		t.Error("a timeout we cannot read is still one that is set")
+	}
+	if _, changed := withToolSecs(cfg+"\n[mcp_servers.agent-agent]\n", 900); changed {
+		t.Error("with our header there twice, the file is not ours to edit")
 	}
 }

@@ -408,12 +408,16 @@ func installCodex(bin string, step func(string, ...any)) {
 	} else {
 		step("Codex hooks already in %s", home(path))
 	}
+	secs := codexAskSecs // registering again starts our entry afresh: a timeout the user set is put back
+	if b, err := os.ReadFile(codexConfigPath()); err == nil && codexToolSecs(string(b)) > 0 {
+		secs = codexToolSecs(string(b))
+	}
 	_ = exec.Command(codex, "mcp", "remove", "agent-agent").Run()
 	if out, err := exec.Command(codex, "mcp", "add", "agent-agent", "--", bin, "mcp").CombinedOutput(); err != nil {
 		step("Codex MCP: could not register (%s). Run: codex mcp add agent-agent -- %s mcp", strings.TrimSpace(string(out)), bin)
 	} else {
 		step("Codex MCP tools registered")
-		if err := setCodexToolSecs(); err != nil { // without it an ask from Codex waits 45 s at most
+		if err := setCodexToolSecs(secs); err != nil { // without it an ask from Codex waits 45 s at most
 			step("Codex MCP: could not set the tool timeout (%v). Add tool_timeout_sec = %d under [mcp_servers.agent-agent] in %s", err, codexAskSecs, home(codexConfigPath()))
 		}
 	}

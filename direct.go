@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +32,8 @@ const directSchema = `
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS asked boolean NOT NULL DEFAULT false;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS answers bigint NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS wait_until timestamptz;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS partner boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS messages_asked ON messages(from_session, to_session, id) WHERE asked;
 CREATE INDEX IF NOT EXISTS messages_answers ON messages(answers) WHERE answers > 0;
 -- partners started without a terminal: one of each kind per folder
 CREATE TABLE IF NOT EXISTS partners (
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS partners (
 `
 
 const (
+	askMin     = 5 * time.Second // nothing answers faster
 	askQuiet   = 2 * time.Second // idle this long with a question waiting: woken (messages wait AA_MSG_WAKE)
 	askPoll    = 300 * time.Millisecond
 	askClaude0 = 5 * time.Minute  // how long a Claude Code session waits when it does not say
@@ -56,21 +58,22 @@ const (
 	partnerMax = 45 * time.Minute // one run of a partner
 )
 
-// askFor reads how long the caller wants to wait. A Codex session cannot wait longer than its
-// own tool timeout (limit, in seconds, from its config), or the answer would be handed to nobody.
+// askFor reads how long the caller wants to wait. A Codex session cannot wait longer than its own
+// tool timeout (limit, in seconds, from its config; 60 when it has none), or the answer would be
+// handed to nobody.
 func askFor(arg, agent, limit string) time.Duration {
 	d, top := askClaude0, askMax
 	if agent == "codex" {
-		d, top = askCodex0, askCodex0
-		if n, _ := strconv.Atoi(limit); n > 20 {
-			top = time.Duration(n-10) * time.Second
-			d = min(top, askClaude0)
+		top = askCodex0
+		if n, _ := strconv.Atoi(limit); n > 0 {
+			top = min(askMax, time.Duration(n-10)*time.Second)
 		}
+		d = min(top, askClaude0)
 	}
 	if n, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(arg), "s"))); err == nil && n > 0 {
 		d = time.Duration(n) * time.Second
 	}
-	return max(5*time.Second, min(d, top))
+	return max(askMin, min(d, top))
 }
 
 // otherKind: who "partner" means for this session.
@@ -108,39 +111,27 @@ func (st *Store) AskedOf(ctx context.Context, id string) bool {
 
 func pgInterval(d time.Duration) string { return fmt.Sprintf("%d seconds", int(d.Seconds())) }
 
-// openAsk: the newest question from one session to another that has no answer yet.
-func (st *Store) openAsk(ctx context.Context, from, to string) int64 {
-	var id int64
-	_ = st.db.QueryRow(ctx, `SELECT q.id FROM messages q WHERE q.from_session=$1 AND q.to_session=$2 AND q.asked
-		AND q.created_at > now() - $3::interval AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers=q.id)
-		ORDER BY q.id DESC LIMIT 1`, from, to, pgInterval(askOpen)).Scan(&id)
-	return id
+// unanswered: the newest question one session asked another that has no answer yet.
+const unanswered = `SELECT q.id FROM messages q WHERE q.from_session=$1 AND q.to_session=$2 AND q.asked
+	AND q.created_at > now() - $3::interval AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers=q.id AND a.answers > 0)
+	ORDER BY q.id DESC LIMIT 1`
+
+// waiting: the question one session holds its turn open for right now, asked of another.
+const waiting = `SELECT coalesce((SELECT q.id FROM messages q WHERE q.from_session=$1 AND q.to_session=$2 AND q.asked AND q.wait_until > now()
+	AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers=q.id AND a.answers > 0) ORDER BY q.id DESC LIMIT 1), 0)`
+
+// sendTo leaves a message from one session for another. When the other has a question open for
+// this one, the message is on record as its answer: an ask hands back that, and nothing else the
+// session happens to send meanwhile (a card it gives away, a resource it lets go of).
+func (st *Store) sendTo(ctx context.Context, fromID, fromName, to, body string) error {
+	return st.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, answers)
+		VALUES ($1,$2,$3,$4, coalesce((`+strings.NewReplacer("$1", "$3", "$2", "$1", "$3", "$5").Replace(unanswered)+`), 0))`,
+		fromID, fromName, to, body, pgInterval(askOpen))
 }
 
-// waitsFor: does one session hold its turn open right now for the other's answer?
-func (st *Store) waitsFor(ctx context.Context, asker, other string) bool {
-	var ok bool
-	_ = st.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM messages q WHERE q.from_session=$1 AND q.to_session=$2 AND q.asked
-		AND q.wait_until > now() AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers=q.id))`, asker, other).Scan(&ok)
-	return ok
-}
-
-// answered marks the newest message from one session to another as the answer to the question the
-// other still had open, so the time a question took can be read later. Called after every send.
-func (st *Store) answered(ctx context.Context, from, to string) {
-	q := st.openAsk(ctx, to, from)
-	if q == 0 {
-		return
-	}
-	_ = st.Exec(ctx, `UPDATE messages SET answers=$3 WHERE answers=0 AND id > $3
-		AND id=(SELECT max(id) FROM messages WHERE from_session=$1 AND to_session=$2 AND NOT fyi)`, from, to, q)
-}
-
-// takeAnswer hands over what `from` wrote to `to` since the question, and marks it read. late: it
-// was read already, by a hook of a tool call that ran next to the ask.
-func (st *Store) takeAnswer(ctx context.Context, to, from string, q int64) (text string, late bool) {
-	rows, err := st.db.Query(ctx, `UPDATE messages SET delivered_at=now() WHERE to_session=$1 AND from_session=$2 AND id > $3
-		AND delivered_at IS NULL AND NOT fyi RETURNING id, body`, to, from, q)
+// takeAnswer hands over the answer to a question and marks it read. late: it was read already.
+func (st *Store) takeAnswer(ctx context.Context, q int64) (text string, late bool) {
+	rows, err := st.db.Query(ctx, `UPDATE messages SET delivered_at=now() WHERE answers=$1 AND answers > 0 AND delivered_at IS NULL RETURNING id, body`, q)
 	if err != nil {
 		return "", false
 	}
@@ -156,9 +147,12 @@ func (st *Store) takeAnswer(ctx context.Context, to, from string, q int64) (text
 		}
 	}
 	rows.Close()
+	if rows.Err() != nil {
+		return "", false
+	}
 	if len(got) == 0 {
 		var n int
-		_ = st.db.QueryRow(ctx, `SELECT count(*) FROM messages WHERE to_session=$1 AND from_session=$2 AND id > $3 AND NOT fyi`, to, from, q).Scan(&n)
+		_ = st.db.QueryRow(ctx, `SELECT count(*) FROM messages WHERE answers=$1 AND answers > 0 AND delivered_at IS NOT NULL`, q).Scan(&n)
 		return "", n > 0
 	}
 	sort.Slice(got, func(i, j int) bool { return got[i].id < got[j].id })
@@ -167,6 +161,13 @@ func (st *Store) takeAnswer(ctx context.Context, to, from string, q int64) (text
 		parts = append(parts, m.body)
 	}
 	return strings.Join(parts, "\n\n"), false
+}
+
+// isPartner: a session started without a terminal to answer questions.
+func (st *Store) isPartner(ctx context.Context, id string) bool {
+	var ok bool
+	_ = st.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM partners WHERE session_id=$1)`, id).Scan(&ok)
+	return ok
 }
 
 // askOp is the ask tool.
@@ -179,29 +180,21 @@ func (s *Server) askOp(ctx context.Context, req opReq) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !live(me) {
+		return "", errors.New("this session has closed: only a running session can ask")
+	}
 	body := strings.TrimSpace(a["message"])
 	if body == "" {
 		return "", errors.New("message is empty: say what you ask, complete in itself")
 	}
 	wait := askFor(a["wait"], me.Agent, a["_limit"])
-	if p := st.partnerOf(ctx, me.ID); p != "" {
-		return "", fmt.Errorf("you are answering a question right now, and whoever asked it waits inside its tool call for your last message. " +
+	if a["_partner"] != "" || st.partnerOf(ctx, me.ID) != "" {
+		return "", errors.New("you are answering a question right now, and whoever asked it waits inside its tool call for your last message. " +
 			"Put what you need to know into that answer: it will come back to you")
 	}
 	var t *Session
 	kind := askKind(a["to"], me)
-	if kind != "" {
-		var found []*Session
-		for _, o := range s.mates(ctx, me) {
-			if o.Agent == kind && live(o) {
-				found = append(found, o)
-			}
-		}
-		if len(found) == 0 {
-			return s.partnerAsk(ctx, me, kind, body, wait)
-		}
-		t = found[0] // the one seen last
-	} else {
+	if kind == "" {
 		list, err := st.Resolve(ctx, a["to"])
 		if err != nil {
 			return "", err
@@ -209,7 +202,23 @@ func (s *Server) askOp(ctx context.Context, req opReq) (string, error) {
 		if len(list) != 1 || a["to"] == "all" || a["to"] == "*" {
 			return "", errors.New("ask one session: its name or #number, or codex / claude for the one in your folder")
 		}
-		t = list[0]
+		if t = list[0]; st.isPartner(ctx, t.ID) {
+			if !sameDir(t.Cwd, me.Cwd) {
+				return "", fmt.Errorf("%s is the partner of the sessions in %s and answers only them. Ask to=%s for one in your own folder", t.Tag(), home(t.Cwd), t.Agent)
+			}
+			kind, t = t.Agent, nil // its questions go through the supervisor, one at a time
+		}
+	}
+	if kind != "" {
+		for _, o := range s.mates(ctx, me) {
+			if o.Agent == kind && live(o) && !st.isPartner(ctx, o.ID) {
+				t = o // the one seen last
+				break
+			}
+		}
+		if t == nil {
+			return s.partnerAsk(ctx, me, kind, body, wait)
+		}
 	}
 	if t.ID == me.ID {
 		return "", errors.New("you cannot ask yourself")
@@ -218,28 +227,60 @@ func (s *Server) askOp(ctx context.Context, req opReq) (string, error) {
 		return "", fmt.Errorf("#%d %s has closed, so nobody would answer. Ask to=%s for a partner in your folder, or send it a message it reads when it is opened again",
 			t.Num, t.Name, otherKind(me))
 	}
-	// it waits inside its own ask for me: this is my answer, or we would both wait for nothing
-	if st.waitsFor(ctx, t.ID, me.ID) {
-		if err := st.Send(ctx, me.ID, me.Name, []*Session{t}, body); err != nil {
+	// One at a time between two sessions, decided under a lock on the pair: two that ask each other
+	// at the same moment, also through two supervisors, must not both end up waiting.
+	tx, err := st.db.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	pair := me.ID + "|" + t.ID
+	if t.ID < me.ID {
+		pair = t.ID + "|" + me.ID
+	}
+	var mine, theirs, q int64
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, pair); err != nil {
+		return "", err
+	}
+	if err := tx.QueryRow(ctx, `SELECT (`+waiting+`), (`+strings.NewReplacer("$1", "$2", "$2", "$1").Replace(waiting)+`)`, me.ID, t.ID).Scan(&mine, &theirs); err != nil {
+		return "", err
+	}
+	if mine != 0 {
+		return "", fmt.Errorf("you already hold a turn open for %s's answer to an earlier question. One question at a time: put both into one", t.Tag())
+	}
+	if theirs != 0 {
+		// it waits inside its own ask for me: this is my answer, or we would both wait for nothing
+		if _, err := tx.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, answers) VALUES ($1,$2,$3,$4,$5)`, me.ID, me.Name, t.ID, body, theirs); err != nil {
 			return "", err
 		}
-		st.answered(ctx, me.ID, t.ID)
+		if err := tx.Commit(ctx); err != nil {
+			return "", err
+		}
 		st.Event(ctx, t.ID, "message", "from "+me.Name+": "+head(body, 120))
 		return fmt.Sprintf("%s holds its turn open for your answer to its own question, so this went to it as your answer. What it says next reaches you as a message.", t.Tag()), nil
 	}
-	var q int64
-	if err := st.db.QueryRow(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, asked, wait_until)
+	if err := tx.QueryRow(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, asked, wait_until)
 		VALUES ($1,$2,$3,$4,true, now() + $5::interval) RETURNING id`, me.ID, me.Name, t.ID, body, pgInterval(wait)).Scan(&q); err != nil {
 		return "", err
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	// however this ends, nobody waits any more: an answer after that is an ordinary message
+	defer func() {
+		_ = st.Exec(context.WithoutCancel(ctx), `UPDATE messages SET wait_until=now() WHERE id=$1 AND wait_until > now()`, q)
+	}()
 	st.Event(ctx, t.ID, "message", "from "+me.Name+" (waits for the answer): "+head(body, 120))
 	st.Event(ctx, me.ID, "ask", fmt.Sprintf("%s: %s", t.Name, head(body, 120)))
 	start := time.Now()
 	tick := time.NewTicker(askPoll)
 	defer tick.Stop()
 	for n := 0; ; n++ {
-		if text, late := st.takeAnswer(ctx, me.ID, t.ID, q); text != "" || late {
-			st.answered(ctx, t.ID, me.ID)
+		if text, late := st.takeAnswer(ctx, q); text != "" || late {
+			if ctx.Err() != nil && !late { // the caller went away while it was taken: it goes to its inbox
+				_ = st.Exec(context.WithoutCancel(ctx), `UPDATE messages SET delivered_at=NULL WHERE answers=$1 AND answers > 0`, q)
+				return "", ctx.Err()
+			}
 			st.Event(ctx, me.ID, "answer", fmt.Sprintf("%s, after %s", t.Name, shortDur(time.Since(start).Round(time.Second))))
 			if late {
 				return fmt.Sprintf("%s answered; its message reached you already with another tool call's result (above).", t.Tag()), nil
@@ -288,11 +329,17 @@ func (s *Server) askWake(ctx context.Context, id string) {
 func (s *Server) owed(ctx context.Context, sess *Session) string {
 	rows, err := s.st.db.Query(ctx, `SELECT q.id, q.from_name, coalesce(f.num, 0) FROM messages q LEFT JOIN sessions f ON f.id=q.from_session
 		WHERE q.to_session=$1 AND q.asked AND q.delivered_at IS NOT NULL AND q.wait_until > now()
-		AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers=q.id) ORDER BY q.id`, sess.ID)
+		AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.answers=q.id AND a.answers > 0) ORDER BY q.id`, sess.ID)
 	if err != nil {
 		return ""
 	}
 	defer rows.Close()
+	s.owedSaid.Range(func(k, at any) bool { // a question is waited for askMax at the longest
+		if time.Since(at.(time.Time)) > 2*askMax {
+			s.owedSaid.Delete(k)
+		}
+		return true
+	})
 	var who []string
 	for rows.Next() {
 		var id int64
@@ -301,14 +348,14 @@ func (s *Server) owed(ctx context.Context, sess *Session) string {
 		if rows.Scan(&id, &name, &num) != nil {
 			continue
 		}
-		if _, said := s.owedSaid.LoadOrStore(id, true); !said {
-			who = append(who, fmt.Sprintf("`%s` (#%d)", name, num))
+		if _, said := s.owedSaid.LoadOrStore(id, time.Now()); !said {
+			who = append(who, fmt.Sprintf("#%d `%s`", num, name))
 		}
 	}
 	if len(who) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s %s asked you something and still holds its turn open for your answer. Answer now with the send tool (to=its name), "+
+	return fmt.Sprintf("%s %s asked you something and still holds its turn open for your answer. Answer now with the send tool (to=its #number), "+
 		"in one message complete in itself, even when the answer is \"not yet, because ...\". Then stop.", fromAA, strings.Join(who, " and "))
 }
 
@@ -325,9 +372,8 @@ var directEdges = []float64{30, 120, 600, 1800}
 
 func (st *Store) directStats(ctx context.Context, since, until time.Time) (directStats, error) {
 	out := directStats{Buckets: make([]int, len(directEdges)+1)}
-	rows, err := st.db.Query(ctx, `SELECT extract(epoch FROM a.created_at - q.created_at)::float8,
-		coalesce(EXISTS(SELECT 1 FROM partners p WHERE p.session_id=a.from_session), false)
-		FROM messages q LEFT JOIN LATERAL (SELECT created_at, from_session FROM messages a WHERE a.answers=q.id ORDER BY a.id LIMIT 1) a ON true
+	rows, err := st.db.Query(ctx, `SELECT extract(epoch FROM a.created_at - q.created_at)::float8, q.partner
+		FROM messages q LEFT JOIN LATERAL (SELECT created_at FROM messages a WHERE a.answers=q.id AND a.answers > 0 ORDER BY a.id LIMIT 1) a ON true
 		WHERE q.asked AND q.created_at BETWEEN $1 AND $2`, since, until)
 	if err != nil {
 		return out, err
@@ -364,12 +410,21 @@ func (st *Store) partnerOf(ctx context.Context, id string) string {
 	return by
 }
 
-// partnerMode: what a partner may do, from what its asker may. Never more than the asker.
+// partnerMode: what a partner may do, from what its asker may right now. Never more than the asker,
+// and only reading when that is not known. A Codex session's record can be an older run's, so its
+// own process is asked.
 func partnerMode(asker *Session) string {
-	switch {
-	case asker.Mode == "bypassPermissions":
+	mode := asker.Mode
+	if asker.Agent == "codex" {
+		mode = ""
+		if codexAlive(asker.PID) {
+			mode = codexMode(asker.PID)
+		}
+	}
+	switch mode {
+	case "bypassPermissions":
 		return "all"
-	case asker.Mode == "acceptEdits", asker.Agent == "codex": // Codex changes its folder's files without asking
+	case "acceptEdits":
 		return "edit"
 	}
 	return "read"
@@ -387,6 +442,7 @@ func partnerCmd(ctx context.Context, kind, mode, cwd, thread, last string) (*exe
 		if thread != "" {
 			args = append(args, "resume", thread)
 		}
+		args = append(args, "-c", `mcp_servers.agent-agent.env.AA_PARTNER="1"`) // Codex hands its tools only what its config names
 		switch mode {
 		case "all":
 			args = append(args, codexYolo)
@@ -408,8 +464,8 @@ func partnerCmd(ctx context.Context, kind, mode, cwd, thread, last string) (*exe
 		cmd = exec.CommandContext(ctx, claudeBin(), args...)
 	}
 	cmd.Dir = cwd
-	cmd.Env = os.Environ()
-	if p := loginPath(ctx); p != "" { // the supervisor's own PATH is launchd's: too short for what a partner runs
+	cmd.Env = append(os.Environ(), "AA_PARTNER=1") // its ask tool refuses: a partner does not start partners
+	if p := loginPath(ctx); p != "" {              // the supervisor's own PATH is launchd's: too short for what a partner runs
 		cmd.Env = append(cmd.Env, "PATH="+p)
 	}
 	cmd.WaitDelay = 5 * time.Second
@@ -523,15 +579,45 @@ func (s *Server) partnerAsk(ctx context.Context, me *Session, kind, body string,
 // records the question and the answer as messages between the two sessions.
 func (s *Server) partnerRun(ctx context.Context, me *Session, kind, body string, job *partnerJob) {
 	st := s.st
-	cwd := realPath(me.Cwd)
-	lock, _ := s.partnerMu.LoadOrStore(kind+"|"+cwd, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
+	ctx, cancel := context.WithTimeout(ctx, partnerMax+5*time.Minute) // the whole of it, waiting in line included
+	defer cancel()
+	cwd, name := realPath(me.Cwd), map[string]string{"codex": "Codex", "claude": "Claude Code"}[kind]
+	// deliver hands the answer to the asker if it still waits, and otherwise leaves it as a message
+	deliver := func(partner *Session, q int64, answer string, ok bool) {
+		waits := job.finish()
+		var err error
+		switch {
+		case partner != nil && q != 0:
+			// a run that failed is no answer to the question; read already when the asker still waits
+			_, err = st.db.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, answers, delivered_at)
+				VALUES ($1,$2,$3,$4, CASE WHEN $6 THEN $5::bigint ELSE 0 END, CASE WHEN $7 THEN now() END)`, partner.ID, partner.Name, me.ID, answer, q, ok, waits)
+			if ok {
+				st.Event(ctx, me.ID, "answer", fmt.Sprintf("%s, a partner without a terminal", partner.Name))
+			}
+		case !waits:
+			err = errors.New("no session to come from")
+		}
+		if err != nil && !waits { // nobody holds a turn open for it, and it is not on record: say it as the supervisor
+			_ = st.Send(context.WithoutCancel(ctx), aaSender, aaSender, []*Session{me}, fmt.Sprintf("Your %s partner answers:\n\n%s", name, answer))
+		}
+		job.finished <- answer
+	}
+	lock, _ := s.partnerMu.LoadOrStore(kind+"|"+cwd, make(chan struct{}, 1))
+	select {
+	case lock.(chan struct{}) <- struct{}{}:
+		defer func() { <-lock.(chan struct{}) }()
+	case <-ctx.Done():
+		deliver(nil, 0, fmt.Sprintf("The %s partner of this folder was busy with earlier questions for %s and never got to yours.", name, shortDur(partnerMax)), false)
+		return
+	}
 	s.partnerUp.Store(kind+"|"+cwd, true)
 	defer s.partnerUp.Delete(kind + "|" + cwd)
 
 	var thread string
 	_ = st.db.QueryRow(ctx, `SELECT session_id FROM partners WHERE machine=$1 AND cwd=$2 AND agent=$3`, st.Machine, cwd, kind).Scan(&thread)
+	if thread != "" { // known before it starts: its own ask is refused from its first moment
+		_ = st.Exec(ctx, `UPDATE partners SET by_session=$2 WHERE session_id=$1 AND machine=$3`, thread, me.ID, st.Machine)
+	}
 	mode := partnerMode(me)
 	var q int64
 	var partner *Session
@@ -553,8 +639,8 @@ func (s *Server) partnerRun(ctx context.Context, me *Session, kind, body string,
 		_ = st.Exec(ctx, `INSERT INTO partners (machine, cwd, agent, session_id, by_session) VALUES ($1,$2,$3,$4,$5)
 			ON CONFLICT (machine, cwd, agent) DO UPDATE SET session_id=excluded.session_id, by_session=excluded.by_session, at=now()`,
 			st.Machine, cwd, kind, id, me.ID)
-		_ = st.db.QueryRow(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, asked, delivered_at)
-			VALUES ($1,$2,$3,$4,true,now()) RETURNING id`, me.ID, me.Name, id, body).Scan(&q)
+		_ = st.db.QueryRow(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, asked, partner, delivered_at)
+			VALUES ($1,$2,$3,$4,true,true,now()) RETURNING id`, me.ID, me.Name, id, body).Scan(&q)
 	}
 	run := func(resume string) (string, error) {
 		rctx, cancel := context.WithTimeout(ctx, partnerMax)
@@ -608,7 +694,8 @@ func (s *Server) partnerRun(ctx context.Context, me *Session, kind, body string,
 		return answer, nil
 	}
 	answer, err := run(thread)
-	if err != nil && thread != "" && q == 0 { // the conversation kept from before is gone: start a new one
+	if err != nil && thread != "" && q == 0 && ctx.Err() == nil { // the conversation kept from before is gone: start a new one
+		_ = st.Exec(ctx, `UPDATE partners SET by_session='' WHERE session_id=$1 AND machine=$2`, thread, st.Machine)
 		thread = ""
 		answer, err = run("")
 	}
@@ -617,59 +704,63 @@ func (s *Server) partnerRun(ctx context.Context, me *Session, kind, body string,
 	}
 	if err != nil {
 		st.Event(ctx, me.ID, "ask_failed", kind+" partner: "+head(err.Error(), 200))
-		answer = strings.TrimSpace(fmt.Sprintf("The %s partner could not answer: %v\n\n%s", kind, err, answer))
+		answer = strings.TrimSpace(fmt.Sprintf("The %s partner could not answer: %v\n\n%s", name, err, answer))
 	}
-	if partner != nil {
+	if thread != "" {
 		// over until it is asked again: nobody types into it, and nothing wakes it
-		_ = st.Exec(ctx, `UPDATE sessions SET status='ended', pid=0, idle_since=now() WHERE id=$1`, partner.ID)
-		_ = st.Exec(ctx, `UPDATE partners SET by_session='' WHERE session_id=$1 AND machine=$2`, partner.ID, st.Machine)
+		_ = st.Exec(context.WithoutCancel(ctx), `UPDATE partners SET by_session='' WHERE session_id=$1 AND machine=$2`, thread, st.Machine)
+		_ = st.Exec(context.WithoutCancel(ctx), `UPDATE sessions SET status='ended', pid=0, idle_since=now() WHERE id=$1
+			AND EXISTS (SELECT 1 FROM partners WHERE session_id=$1)`, thread)
 	}
-	waits := job.finish()
-	if partner != nil && q != 0 {
-		// read already when the asker still waits; otherwise it reaches it as any message does
-		_ = st.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, answers, delivered_at)
-			VALUES ($1,$2,$3,$4,$5, CASE WHEN $6 THEN now() END)`, partner.ID, partner.Name, me.ID, answer, q, waits)
-		st.Event(ctx, me.ID, "answer", fmt.Sprintf("%s, a partner without a terminal", partner.Name))
-	} else if !waits {
-		log.Printf("partner of %s: its answer has no session to come from, and nobody waits for it: %s", me.Name, head(answer, 200))
-	}
-	job.finished <- answer
+	deliver(partner, q, answer, err == nil)
 }
 
 // ---------------- Codex's tool timeout ----------------
 
-// codexToolSecs reads how long Codex lets one of our tool calls run (0: not set, Codex's own 60 s).
-func codexToolSecs(config string) int {
-	in := false
-	for _, l := range strings.Split(config, "\n") {
+// ourToolSecs finds our entry in Codex's config: its header's line (-1: not there, or more than
+// once), and its tool timeout (0: not set). set says that the key is there in any form, also one
+// this does not read, so that it is never written twice.
+func ourToolSecs(config string) (header, secs int, set bool) {
+	header = -1
+	in, headers := false, 0
+	for i, l := range strings.Split(config, "\n") {
 		l = strings.TrimSpace(l)
 		if strings.HasPrefix(l, "[") {
-			in = l == "[mcp_servers.agent-agent]"
+			if in = l == "[mcp_servers.agent-agent]"; in {
+				header = i
+				headers++
+			}
 			continue
 		}
 		if k, v, ok := strings.Cut(l, "="); in && ok && strings.TrimSpace(k) == "tool_timeout_sec" {
+			v, _, _ = strings.Cut(v, "#") // a comment after the number
 			n, _ := strconv.ParseFloat(strings.TrimSpace(v), 64)
-			return int(n)
+			secs, set = int(n), true
 		}
 	}
-	return 0
+	if headers != 1 {
+		header = -1
+	}
+	return
+}
+
+// codexToolSecs reads how long Codex lets one of our tool calls run (0: not set, Codex's own 60 s).
+func codexToolSecs(config string) int {
+	_, secs, _ := ourToolSecs(config)
+	return secs
 }
 
 // withToolSecs gives our entry in Codex's config a tool timeout when it has none, so that an ask can
 // wait for its answer. The rest of the file is left as it is.
 func withToolSecs(config string, secs int) (string, bool) {
-	if codexToolSecs(config) > 0 {
+	header, _, set := ourToolSecs(config)
+	if set || header < 0 || secs <= 0 {
 		return config, false
 	}
 	lines := strings.Split(config, "\n")
-	for i, l := range lines {
-		if strings.TrimSpace(l) == "[mcp_servers.agent-agent]" {
-			out := append([]string{}, lines[:i+1]...)
-			out = append(out, fmt.Sprintf("tool_timeout_sec = %d", secs))
-			return strings.Join(append(out, lines[i+1:]...), "\n"), true
-		}
-	}
-	return config, false
+	out := append([]string{}, lines[:header+1]...)
+	out = append(out, fmt.Sprintf("tool_timeout_sec = %d", secs))
+	return strings.Join(append(out, lines[header+1:]...), "\n"), true
 }
 
 const codexAskSecs = 900 // what install sets
@@ -677,13 +768,13 @@ const codexAskSecs = 900 // what install sets
 func codexConfigPath() string { return filepath.Join(codexHome(), "config.toml") }
 
 // setCodexToolSecs is the install step.
-func setCodexToolSecs() error {
+func setCodexToolSecs(secs int) error {
 	path := codexConfigPath()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	out, changed := withToolSecs(string(b), codexAskSecs)
+	out, changed := withToolSecs(string(b), secs)
 	if !changed {
 		return nil
 	}

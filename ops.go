@@ -169,6 +169,12 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		fyi := from != "user" && (a["to"] == "all" || a["to"] == "*")
 		if from == "user" && a["via"] == "telegram" && len(to) == 1 {
 			err = st.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, tg) VALUES ('user','user',$1,$2,1)`, to[0].ID, body)
+		} else if from != "user" && !fyi {
+			for _, t := range to { // what a session sends another may be the answer that one waits for
+				if err = st.sendTo(ctx, from, fromName, t.ID, body); err != nil {
+					break
+				}
+			}
 		} else {
 			err = st.send(ctx, from, fromName, to, body, fyi)
 		}
@@ -176,9 +182,6 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return "", err
 		}
 		for _, t := range to {
-			if from != "user" && !fyi {
-				st.answered(ctx, from, t.ID) // it may be the answer to a question that one still waits for
-			}
 			st.Event(ctx, t.ID, "message", "from "+fromName+": "+head(body, 120))
 			if from == "user" {
 				if g, _ := st.ReopenGoal(ctx, t.ID); g != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,9 +20,19 @@ import (
 func homeDir() (string, error) { return os.UserHomeDir() }
 
 func post(cfg Config, path string, body any, timeout time.Duration, out any) error {
+	return postCtx(context.Background(), cfg, path, body, timeout, out)
+}
+
+// postCtx is post that can be called off: the daemon sees the request go away.
+func postCtx(ctx context.Context, cfg Config, path string, body any, timeout time.Duration, out any) error {
 	b, _ := json.Marshal(body)
 	c := &http.Client{Timeout: timeout}
-	resp, err := c.Post("http://"+dialAddr(cfg.Addr)+path, "application/json", bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://"+dialAddr(cfg.Addr)+path, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Do(req)
 	if err != nil {
 		return err
 	}
@@ -427,6 +438,7 @@ func runMCP(cfg Config) error {
 	in.Buffer(make([]byte, 1<<20), 32<<20)
 	enc := json.NewEncoder(os.Stdout)
 	var out sync.Mutex // an ask answers later than the calls that came after it
+	var asks sync.Map  // request id -> how to call off the ask that waits under it
 	reply := func(id json.RawMessage, result any) {
 		out.Lock()
 		defer out.Unlock()
@@ -443,6 +455,16 @@ func runMCP(cfg Config) error {
 			continue
 		}
 		if len(m.ID) == 0 { // notification
+			if m.Method == "notifications/cancelled" { // the session gave up on a call: an ask stops waiting for it
+				var p struct {
+					ID json.RawMessage `json:"requestId"`
+				}
+				if json.Unmarshal(m.Params, &p) == nil {
+					if stop, ok := asks.LoadAndDelete(string(bytes.TrimSpace(p.ID))); ok {
+						stop.(context.CancelFunc)()
+					}
+				}
+			}
 			continue
 		}
 		switch m.Method {
@@ -496,10 +518,13 @@ func runMCP(cfg Config) error {
 					}
 				}
 			}
-			call := func(timeout time.Duration) {
+			call := func(ctx context.Context, timeout time.Duration) {
 				if !isMCPTool(p.Name) {
 					resp = opResp{OK: false, Text: "agent-agent has no tool " + p.Name}
-				} else if err = post(cfg, "/op", opReq{Op: p.Name, PID: pid, Agent: agent, Cwd: cwd, Threads: threads, Args: args}, timeout, &resp); err != nil {
+				} else if err = postCtx(ctx, cfg, "/op", opReq{Op: p.Name, PID: pid, Agent: agent, Cwd: cwd, Threads: threads, Args: args}, timeout, &resp); err != nil {
+					if ctx.Err() != nil {
+						return // called off: nobody reads an answer to it
+					}
 					resp = opResp{OK: false, Text: "agent-agent daemon unreachable: " + err.Error()}
 				}
 				reply(m.ID, map[string]any{
@@ -514,10 +539,20 @@ func runMCP(cfg Config) error {
 					b, _ := os.ReadFile(codexConfigPath())
 					args["_limit"] = strconv.Itoa(codexToolSecs(string(b)))
 				}
-				go call(askMax + time.Minute)
+				delete(args, "_partner") // only we say so
+				if os.Getenv("AA_PARTNER") != "" {
+					args["_partner"] = "1"
+				}
+				ctx, stop := context.WithCancel(context.Background())
+				id := string(bytes.TrimSpace(m.ID))
+				asks.Store(id, stop)
+				go func() {
+					defer func() { asks.Delete(id); stop() }()
+					call(ctx, askMax+time.Minute)
+				}()
 				continue
 			}
-			call(30 * time.Second)
+			call(context.Background(), 30*time.Second)
 		default:
 			fail(m.ID, -32601, "method not found: "+m.Method)
 		}

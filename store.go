@@ -920,8 +920,10 @@ func (st *Store) send(ctx context.Context, fromID, fromName string, to []*Sessio
 
 // TakeUnread returns unread messages and marks them delivered.
 func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, error) {
-	rows, err := st.db.Query(ctx, `UPDATE messages SET delivered_at=now()
+	// not the answer to a question this session still holds a turn open for: its ask hands that over
+	rows, err := st.db.Query(ctx, `UPDATE messages m SET delivered_at=now()
 		WHERE to_session=$1 AND delivered_at IS NULL
+		AND NOT (answers > 0 AND EXISTS (SELECT 1 FROM messages q WHERE q.id=m.answers AND q.wait_until > now()))
 		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), from_name, body, created_at, fyi, tg>0,
 			CASE WHEN asked THEN wait_until END`, sessionID)
 	if err != nil {

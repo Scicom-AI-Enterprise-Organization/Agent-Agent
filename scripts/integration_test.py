@@ -736,14 +736,21 @@ try:
     csend = lambda text: post(7799, "/op", {"op": "send", "pid": 0, "agent": "codex", "cwd": fold, "args": {"to": n1, "message": text}})
     th, box = asking(7799, {"to": n2, "message": "Is port 8091 free on the box?", "wait": "20"}, F1)
     c = cx("PostToolUse", tool_name="Read", tool_input={})
-    ok("ASKS, and holds its turn open for your answer" in c and "8091" in c and "Answer %s FIRST" % n1 in c, "a question reaches the other one at its next step, marked as waited for", c)
+    num1 = sql("select num from sessions where id='%s'" % F1)
+    ok("ASKS, and holds its turn open for your answer" in c and "8091" in c and "Answer #%s FIRST" % num1 in c and "do not reply" not in c, "a question reaches the other one at its next step, marked as waited for", c)
+    r = op(7799, "ask", {"to": n2, "message": "And port 8092?", "wait": "5"}, session=F1)
+    ok(not r["ok"] and "One question at a time" in r["text"], "a second question to the same session while the first is open is refused", r)
+    # what the other one sends for another reason is not the answer: a card it hands over
+    post(7799, "/op", {"op": "task_add", "pid": 0, "agent": "codex", "cwd": fold, "args": {"title": "check the firewall rule", "assign": n1}})
+    time.sleep(1)
+    ok(th.is_alive(), "a message that is not a reply does not end the wait", box)
     csend("Yes, 8091 is free.")
     th.join(15)
     r = box.get("r", {})
-    ok(r.get("ok") and "answers (" in r.get("text", "") and "Yes, 8091 is free." in r.get("text", ""), "…and the answer comes back in the asker's tool call", r)
+    ok(r.get("ok") and "answers (" in r.get("text", "") and "Yes, 8091 is free." in r.get("text", "") and "firewall" not in r.get("text", ""), "…and the answer comes back in the asker's tool call", r)
     ok(sql("select count(*) from messages a join messages q on q.id=a.answers where q.asked and a.body='Yes, 8091 is free.' and a.delivered_at is not null") == "1", "the answer is on record against its question, and read")
     c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
-    ok("8091 is free" not in c, "…so it is not delivered a second time", c)
+    ok("8091 is free" not in c and "check the firewall rule" in c, "…so it is not delivered a second time, and the other message arrives the usual way", c)
     ok(sql("select count(*) from events where session_id='%s' and kind in ('ask','answer')" % F1) == "2", "asking and the answer are in the asker's log")
     th, box = asking(7799, {"to": "codex", "message": "Which commit is deployed?", "wait": "20"}, F1)
     c = cx("PostToolUse", tool_name="Read", tool_input={})
@@ -1168,6 +1175,13 @@ try:
         e = execs()[-1]
         ok(r["ok"] and "PARTNER again: And the learning rate?" in r["text"] and e[:2] == ["exec", "resume"] and e[2] == sql("select session_id from partners where cwd='%s'" % pdir), "the next question carries on in the same conversation", (r, e))
         ok("PARTNER" not in ph("PostToolUse", tool_name="Read", tool_input={}), "answers that came back in the tool call are not delivered again")
+        pnum = sql("select s.num from partners p join sessions s on s.id=p.session_id where p.cwd='%s'" % pdir)
+        r = op(7796, "ask", {"to": "#" + pnum, "message": "Asked by number?"}, session=P1)
+        ok(r["ok"] and "PARTNER again: Asked by number?" in r["text"], "a partner asked by its number is asked the same way, one question at a time", r)
+        ok('mcp_servers.agent-agent.env.AA_PARTNER="1"' in execs()[-1], "a partner is told that it is one, so that it starts no partner of its own", execs()[-1])
+        r = subprocess.run([BIN, "mcp"], input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "ask", "arguments": {"to": "codex", "message": "nested"}}}) + "\n",
+                           capture_output=True, text=True, env=dict(base, AA_ADDR="127.0.0.1:7796", AA_PARTNER="1"), timeout=30).stdout
+        ok('"isError":true' in r, "…and its own ask is refused", r)
         r = op(7796, "ask", {"to": "codex", "message": "Run the long test, take your time.", "wait": "5"}, session=P1)
         ok(r["ok"] and "still working on it" in r["text"] and "PARTNER" not in r["text"], "a partner that needs longer than the asker waits is left to finish", r)
         end, c = time.time() + 20, ""
