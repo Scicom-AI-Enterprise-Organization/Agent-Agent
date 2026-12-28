@@ -240,6 +240,7 @@
 @media (max-width: 720px) {
   .kanban { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 10px; margin: 0 -14px; padding: 0 14px 6px; }
   .kcol { flex: 0 0 84%; scroll-snap-align: center; }
-  .kb-tools .kb-dd { width: auto; flex: 1 1 140px; }
+  .kb-tools .search { flex: 1 1 100%; }
+  .kcards { max-height: none; }
   .kb-row { grid-template-columns: 1fr; }
 }

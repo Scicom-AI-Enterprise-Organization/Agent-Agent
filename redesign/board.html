@@ -29,11 +29,11 @@
         <div class="actions"><button class="btn" id="add"><i data-icon="clipboard"></i>Post a fact</button><button class="btn primary" id="add-task"><i data-icon="plus"></i>Add a task</button></div>
       </div>
 
-      <div class="sub-head" style="margin-top:22px"><div><h3>Tasks<span class="n" id="tn">0</span></h3><p>Who is doing what, across every session. Sessions add a card per piece of work and move it as they go; drag a card to move it yourself. A session's goal shows here too, in the column where it stands.</p></div></div>
+      <div class="sub-head" style="margin-top:22px"><div><h3>Tasks<span class="n" id="tn">0</span></h3><p>Who is doing what, across every session. Drag a card to move it; a card with a rule down its left is a session's goal, in the column where it stands.</p></div></div>
       <div class="toolbar kb-tools">
-        <span id="kb-proj"></span>
-        <label class="kb-sw" title="Show each session's goal as a card"><span class="switch"><input type="checkbox" id="kb-goals" checked><span></span></span>Session goals</label>
+        <div class="kb-projs" id="kb-proj" role="group" aria-label="Project"></div>
         <label class="search"><i data-icon="search"></i><input class="input" id="kb-q" placeholder="Search tasks"></label>
+        <label class="kb-sw" title="Show each session's goal as a card"><span class="switch"><input type="checkbox" id="kb-goals" checked><span></span></span>Session goals</label>
       </div>
       <div class="kanban" id="kanban"></div>
 
@@ -70,7 +70,7 @@
   $("#kb-goals").checked = showGoals;
   // where a session's goal stands, as a card in one of the four columns
   function goalCard(g, s) {
-    if (g.status === "done") return { col: "done", pill: ["good", "Done"], at: g.updated_at };
+    if (g.status === "done") return { col: "done", pill: ["good", ""], at: g.updated_at };
     if (g.status === "paused") return { col: "todo", pill: ["", "Paused"], at: g.updated_at };
     if (g.status === "blocked") return { col: "blocked", pill: ["warn", "Needs you"], at: g.updated_at };
     if (g.status === "stalled") return { col: "blocked", pill: ["bad", "Stalled"], at: g.updated_at };
@@ -96,25 +96,32 @@
     }
     return out;
   }
+  // how long a card has sat in its column. A day blocked, or three in progress, is worth a second look.
+  const DAY = 864e5, short = (t) => rel(t).replace(/ ago$/, "");
+  function stay(col, since) {
+    const ms = Date.now() - new Date(since), late = (col === "blocked" && ms > DAY) || (col === "doing" && ms > 3 * DAY);
+    const d = ms >= DAY ? Math.floor(ms / DAY) + " d" : ms >= 36e5 ? Math.floor(ms / 36e5) + " h" : Math.max(1, Math.floor(ms / 6e4)) + " min";
+    return { late, text: late ? d + (col === "blocked" ? " blocked" : " in progress") : short(since) };
+  }
+  const folderTag = (f) => (f ? `<span class="kc-f" title="${esc(home(f))}">${icon("folder")}<b>${esc(base(f))}</b></span>` : "");
   function taskCard(t) {
     const note = (t.note || "").split("\n").filter(Boolean).pop() || "";
-    const who = t.owner ? `<a class="tag${t.owner_up ? "" : " gone"}" href="session.html?id=${esc(t.session_id)}" title="${t.owner_up ? "On it" : "Its session is not running"}">${esc(t.owner)}</a>` : '<span class="kc-nobody">nobody yet</span>';
+    const who = t.owner ? `<a class="kc-who${t.owner_up ? "" : " gone"}" href="session.html?id=${esc(t.session_id)}" title="${esc(t.owner)}${t.owner_up ? " is on it" : ": its session is not running"}"><b>${esc(t.owner)}</b></a>` : '<span class="kc-nobody">Nobody yet</span>';
     const moves = COLS.filter((c) => c[0] !== t.status).map((c) => `<button data-mv="${t.id}" data-to="${c[0]}">${icon(c[2])}Move to ${c[1].toLowerCase()}</button>`).join("");
-    const at = t.status === "done" ? t.done_at || t.updated_at : t.updated_at;
+    const at = t.status === "done" ? t.done_at || t.updated_at : t.since || t.updated_at, s = stay(t.status, at);
     return `<article class="kc" draggable="true" data-task="${t.id}" id="t-${t.id}">
-      <div class="kc-top"><span class="kc-id">#${t.id}</span><div class="kc-t" title="${esc(t.title)}">${esc(t.title)}</div>
-        <div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Task actions">${icon("ellipsis")}</button><div class="menu" hidden style="right:0;top:calc(100% + 4px)">${moves}<button data-tedit="${t.id}">${icon("pencil")}Change</button><button class="danger" data-trm="${t.id}">${icon("trash-2")}Remove</button></div></div></div>
+      <div class="kc-t" title="${esc(t.title)}">${esc(t.title)}</div>
       ${note ? `<div class="kc-note" title="${esc(t.note)}">${esc(note)}</div>` : ""}
-      <div class="kc-meta">${who}${t.folder ? `<span class="kc-f" title="${esc(home(t.folder))}">${icon("folder")}${esc(base(t.folder))}</span>` : ""}<time title="${esc((t.status === "done" ? "done " : "updated ") + clock(at))}">${rel(at)}</time></div>
+      <div class="kc-meta">${who}${folderTag(t.folder)}<time class="${s.late ? "late" : ""}" title="${esc((t.status === "done" ? "Done " : "Here since ") + clock(at))}">${s.text}</time><span class="kc-id">#${t.id}</span></div>
+      <div class="pop-anchor"><button class="btn sm icon-only ghost" data-menu-toggle aria-label="Task actions">${icon("ellipsis")}</button><div class="menu" hidden style="right:0;top:calc(100% + 4px)">${moves}<button data-tedit="${t.id}">${icon("pencil")}Change</button><button class="danger" data-trm="${t.id}">${icon("trash-2")}Remove</button></div></div>
     </article>`;
   }
   function goalCardHTML(c) {
-    const { g, s, w } = c, lastLine = (g.note || "").split("\n").filter(Boolean).pop() || "";
-    return `<a class="kc goal" href="session.html?id=${esc(g.session_id)}" title="Open the session">
-      <div class="kc-top"><span class="kc-kind">${icon("target")}Goal</span><span class="pill ${w.pill[0]}">${esc(w.pill[1])}</span></div>
-      <div class="kc-t" title="${esc(g.text)}">${esc(g.text)}</div>
+    const { g, s, w } = c, lastLine = (g.note || "").split("\n").filter(Boolean).pop() || "", tone = w.pill[0].split(" ")[0], up = s && s.status !== "dead" && s.status !== "ended";
+    return `<a class="kc goal ${tone}" href="session.html?id=${esc(g.session_id)}" title="A session's goal. Open the session">
+      <div class="kc-t" title="${esc(g.text)}">${icon("target")}${esc(g.text)}</div>
       ${lastLine ? `<div class="kc-note" title="${esc(g.note)}">${esc(lastLine)}</div>` : ""}
-      <div class="kc-meta"><span class="tag${s && s.status !== "dead" && s.status !== "ended" ? "" : " gone"}">${esc(g.session)}</span>${s && s.cwd ? `<span class="kc-f" title="${esc(home(s.cwd))}">${icon("folder")}${esc(base(s.cwd))}</span>` : ""}<time title="${esc(clock(c.at))}">${rel(c.at)}</time></div>
+      <div class="kc-meta">${w.pill[1] ? `<span class="kc-st${w.pill[0].includes("pulse") ? " pulse" : ""}">${esc(w.pill[1])}</span>` : ""}<span class="kc-who${up ? "" : " gone"}" title="${esc(g.session)}${up ? "" : ": not running"}"><b>${esc(g.session)}</b></span>${w.pill[1] ? "" : folderTag(s && s.cwd)}<time title="${esc(clock(c.at))}">${short(c.at)}</time></div>
     </a>`;
   }
   function drawKanban(st) {
@@ -123,7 +130,14 @@
     const folders = [...new Set(all.map((c) => c.folder).filter(Boolean))].sort((a, b) => base(a).localeCompare(base(b)));
     if (proj && !folders.includes(proj)) folders.push(proj);
     const dup = (f) => folders.filter((x) => base(x) === base(f)).length > 1;
-    $("#kb-proj").innerHTML = dropdown({ attrs: 'id="kb-p"', value: proj, label: "Project", cls: "kb-dd", options: [["", "All projects"], ...folders.map((f) => [f, dup(f) ? home(f) : base(f)])] });
+    // projects as chips, the ones with the most open cards first
+    const open = (f) => all.filter((c) => c.col !== "done" && (!f || c.folder === f)).length;
+    folders.sort((a, b) => open(b) - open(a) || base(a).localeCompare(base(b)));
+    const label = (f) => (dup(f) ? home(f) : base(f));
+    const top = folders.filter((f, i) => f === proj || (i < 6 && open(f) > 0)), rest = folders.filter((f) => !top.includes(f));
+    $("#kb-proj").innerHTML = [["", "All projects"], ...top.map((f) => [f, label(f)])].map(([f, name]) =>
+      `<button class="kb-p" data-proj="${esc(f)}" aria-pressed="${f === proj}" title="${esc(f ? home(f) : "Every project")}: ${open(f)} open">${esc(name)}<span class="n">${open(f)}</span></button>`).join("") +
+      (rest.length ? dropdown({ attrs: 'id="kb-p"', value: "", label: "More projects", cls: "kb-dd", options: [["", `${rest.length} more`], ...rest.map((f) => [f, label(f) + (open(f) ? "  " + open(f) : "")])] }) : "");
     const shown = all.filter((c) => (!proj || c.folder === proj) && (!kq || c.text.toLowerCase().includes(kq)));
     $("#tn").textContent = (st.tasks || []).filter((t) => t.status !== "done").length;
     const by = Object.fromEntries(COLS.map((c) => [c[0], []]));
@@ -131,12 +145,13 @@
     by.todo.sort((a, b) => (a.kind === "task" ? a.t.id : 1e12) - (b.kind === "task" ? b.t.id : 1e12));
     ["doing", "blocked", "done"].forEach((k) => by[k].sort((a, b) => new Date(b.at) - new Date(a.at)));
     const any = all.length > 0;
+    $("#kanban").classList.toggle("one", !!proj);
     $("#kanban").innerHTML = COLS.map(([k, name, ic, tone, say]) => {
       let list = by[k], more = "";
       if (k === "done" && !moreDone && list.length > 8) { more = `<button class="btn sm ghost kb-more" id="kb-more">Show ${list.length - 8} more</button>`; list = list.slice(0, 8); }
       return `<section class="kcol ${tone}" data-col="${k}" aria-label="${name}">
-        <header><span class="kh">${icon(ic)}${name}</span><span class="n">${by[k].length}</span><span class="s">${say}</span></header>
-        <div class="kcards">${list.map((c) => (c.kind === "task" ? taskCard(c.t) : goalCardHTML(c))).join("") || `<div class="kempty">${k === "todo" && !any ? "No tasks yet. Add one, or let the sessions add theirs." : "Nothing here"}</div>`}${more}</div>
+        <header title="${say}"><span class="kh">${icon(ic)}${name}</span><span class="n">${by[k].length}</span>${k === "done" ? "" : `<button class="btn sm icon-only ghost" data-add="${k}" aria-label="Add a task to ${name.toLowerCase()}" title="Add a task here">${icon("plus")}</button>`}</header>
+        <div class="kcards">${list.map((c) => (c.kind === "task" ? taskCard(c.t) : goalCardHTML(c))).join("") || `<div class="kempty">${k === "todo" && !any ? "No tasks yet. Add one, or let the sessions add theirs." : say}</div>`}${more}</div>
       </section>`;
     }).join("");
   }
@@ -170,12 +185,16 @@
   $("#add-task").addEventListener("click", () => taskDialog(null));
   $("#kb-goals").addEventListener("change", (e) => { showGoals = e.target.checked; try { localStorage.setItem("aa-kb-goals", showGoals ? "1" : "0"); } catch (x) {} if (last) drawKanban(last); });
   $("#kb-q").addEventListener("input", (e) => { kq = e.target.value.trim().toLowerCase(); if (last) drawKanban(last); });
-  $("#kb-proj").addEventListener("change", (e) => { proj = e.target.value; const u = new URL(location.href); proj ? u.searchParams.set("project", proj) : u.searchParams.delete("project"); history.replaceState(null, "", u); if (last) drawKanban(last); });
+  const pick = (p) => { proj = p; const u = new URL(location.href); proj ? u.searchParams.set("project", proj) : u.searchParams.delete("project"); history.replaceState(null, "", u); if (last) drawKanban(last); };
+  $("#kb-proj").addEventListener("click", (e) => { const b = e.target.closest("[data-proj]"); if (b) pick(b.dataset.proj); });
+  $("#kb-proj").addEventListener("change", (e) => { if (e.target.value) pick(e.target.value); });
   const kb = $("#kanban");
   kb.addEventListener("click", (e) => {
     const st = UI.state(); if (!st) return;
     const mv = e.target.closest("[data-mv]"), ed = e.target.closest("[data-tedit]"), rm = e.target.closest("[data-trm]");
     if (e.target.closest("#kb-more")) { moreDone = true; return drawKanban(st); }
+    const add = e.target.closest("[data-add]");
+    if (add) return taskDialog(null, add.dataset.add);
     if (mv) return move(mv.dataset.mv, mv.dataset.to);
     if (ed) return taskDialog((st.tasks || []).find((t) => String(t.id) === ed.dataset.tedit));
     if (rm) { const t = (st.tasks || []).find((x) => String(x.id) === rm.dataset.trm); return confirm({ title: `Remove task #${rm.dataset.trm}?`, body: esc(t ? t.title : ""), action: "Remove", danger: true, onConfirm: () => run(null, "task_delete", { id: rm.dataset.trm }, "Task removed", "trash-2") }); }
