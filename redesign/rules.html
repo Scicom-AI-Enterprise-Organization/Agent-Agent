@@ -23,19 +23,20 @@
     <main class="page">
       <div class="page-head">
         <div>
-          <div class="page-title"><h1>Rules for every agent</h1></div>
+          <div class="page-title"><h1>Rules</h1></div>
           <div class="facts" id="facts"></div>
         </div>
+        <div class="actions"><button class="btn" id="check"></button></div>
       </div>
+      <div id="err"></div>
 
       <div class="card" style="margin-top:18px"><div id="rules"></div>
         <div class="rl-new">
-          <div class="rl-add"><textarea class="input" id="rt" rows="1" maxlength="600" aria-label="Add a rule" placeholder="Add a rule: commit and push when the work is done, no need to ask."></textarea><button class="btn primary" id="add"><i data-icon="plus"></i>Add</button></div>
-          <p class="hint">Every Claude Code and Codex session gets it at its next step, new ones when they start. Nobody is woken for it. What you tell a session directly, and a project's own CLAUDE.md, AGENTS.md or notes, come first.</p>
+          <div class="rl-add"><textarea class="input" id="rt" rows="1" maxlength="600" aria-label="Add a rule" placeholder="Add a rule: commit and push when the work is done, no need to ask."></textarea><span id="rf"></span><button class="btn primary" id="add"><i data-icon="plus"></i>Add</button></div>
+          <p class="hint">Agents get it at their next step, nobody is woken. A rule for Codex or Claude only is never shown to the others. What you tell a session directly, and a project's own notes, come first.</p>
         </div>
       </div>
-
-      <div id="who"></div>
+      <div id="key"></div>
     </main>
   </div>
 </div>
@@ -46,84 +47,112 @@
 <script>
 (function () {
   const { $, esc, icon, rel, clock, modal, confirm, run } = UI;
-  let R = [];
+  let R = [], open = new Set();
 
-  // what the check found, worst first: icon, tone, the word in the table, the word in a count
-  const V = { broken: ["x", "bad", "broken", "broken by"], unsure: ["circle-help", "warn", "can't tell", "can't tell for"], followed: ["check", "good", "followed", "followed by"], none: ["minus", "", "no occasion", ""] };
-  const open = new Set();
-  const cell = (v, short) => short && v === "none" ? `<span class="rv" role="img" aria-label="no occasion">${icon("minus", "sm")}</span>` : v ? `<span class="rv ${V[v][1]}">${icon(V[v][0], "sm")}<span>${V[v][2]}</span></span>` : `<span class="rv"><span>not checked</span></span>`;
+  // what the check found: icon, tone, the word for it
+  const V = { broken: ["x", "bad", "broke it"], unsure: ["circle-help", "warn", "can't tell"], followed: ["check", "good", "follow it"], none: ["", "none", "never came up"], new: ["", "new", "not checked yet"] };
+  const GLYPH = { broken: "x", followed: "check" };
+  const WHO = [["", "All"], ["claude", "Claude"], ["codex", "Codex"]], ONLY = { claude: "Claude only", codex: "Codex only" };
+  const kind = (s) => s.agent || "claude", forIt = (r, s) => !r.agent || r.agent === kind(s);
+  const tile = (v) => `<i class="tl ${V[v][1]}">${v === "unsure" ? "?" : GLYPH[v] ? icon(GLYPH[v]) : ""}</i>`;
+  const seg = (v, id) => `<span class="seg rl-for" role="group" aria-label="Who it is for" ${id ? `id="${id}"` : ""}>${WHO.map(([k, l]) => `<button type="button" data-for="${k}" aria-pressed="${k === (v || "")}">${l}</button>`).join("")}</span>`;
+  const segVal = (el) => $('[aria-pressed="true"]', el).dataset.for;
+  const segSet = (el, v) => el.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.for === v)));
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-  function who(st, L, behind) {
-    if (!R.length || !L.length) return "";
+  function draw(st) {
+    const L = UI.live(st).slice().sort((a, b) => kind(a).localeCompare(kind(b)) || (a.num || 0) - (b.num || 0));
     const C = new Map((st.rule_checks || []).map((c) => [c.session_id + " " + c.rule_id, c])), of = (s, r) => C.get(s.id + " " + r.id);
-    const job = st.rule_check || {}, busy = new Set(job.busy || []), every = (st.settings || {}).AA_RULE_CHECK || "";
-    const worst = (s) => ["broken", "unsure", "followed", "none"].findIndex((v) => R.some((r) => (of(s, r) || {}).verdict === v));
-    const rank = (s) => { const w = worst(s); return w < 0 ? 9 : w; };
-    const rows = L.slice().sort((a, b) => rank(a) - rank(b) || (a.num || 0) - (b.num || 0)).map((s) => {
-      const seen = R.map((r) => of(s, r)).filter(Boolean), at = seen.map((c) => c.at).sort().pop();
-      const main = `<tr data-click data-who="${s.id}" class="${open.has(s.id) ? "open" : ""}"><td class="exp">${icon("chevron-right", "sm")}</td>
-        <td><button class="linkish t" aria-expanded="${open.has(s.id)}">${s.num ? `<span class="rl-num">#${s.num}</span> ` : ""}${esc(s.name)}</button><span class="s">${busy.has(s.id) ? "being checked…" : behind.has(s.id) ? "has not read them yet" : at ? `checked ${rel(at)}` : "not checked yet"}</span></td>
-        ${R.map((r) => { const c = of(s, r); return `<td data-label="${r.id}. ${esc(r.text)}" title="${esc(c ? c.why : "")}">${cell(c && c.verdict, true)}</td>`; }).join("")}</tr>`;
-      return main + (open.has(s.id) ? `<tr class="detail"><td></td><td colspan="${R.length + 1}"><ul class="rl-why">${R.map((r) => { const c = of(s, r); return `<li><span class="rl-n">${r.id}</span>${cell(c && c.verdict)}<span>${c ? esc(c.why) : "Not checked yet."}</span></li>`; }).join("")}</ul></td></tr>` : "");
-    }).join("");
-    const bad = L.flatMap((s) => R.map((r) => ({ s, r, c: of(s, r) })).filter((x) => x.c && x.c.verdict === "broken"));
-    return `<div class="sec-head rl-head"><div><h2>Who follows them</h2><p>Claude reads what each agent did since a rule was made: its commands, edits and replies, what git says, and the papers it worked on.${every && every !== "0s" ? ` It does so after the agent stops, at most every ${esc(every)}.` : ""} A dash: it never came up. It can be wrong, so click an agent for the reasons.</p></div>
-        <button class="btn" id="check" ${busy.size ? "disabled" : ""}>${icon("rotate-cw")}${busy.size ? `Checking ${busy.size}…` : "Check now"}</button></div>
-      ${job.error ? `<p class="hint rl-err">${icon("triangle-alert", "sm")}The last check failed. ${esc(job.error)}</p>` : ""}
-      ${bad.map(({ s, r, c }) => `<div class="rl-bad">${icon("triangle-alert")}<div><b>${esc(s.name)}</b> broke rule ${r.id}, <i>${esc(r.text)}</i><div class="hint">${esc(c.why)}</div></div><button class="btn sm" data-tell="${s.id}" data-r="${r.id}">${icon("send", "sm")}Tell it</button></div>`).join("")}
-      <div class="tbl-card rl-tbl"><table class="tbl"><thead><tr><th></th><th>Agent</th>${R.map((r) => `<th title="${esc(r.text)}"><span class="rl-n">${r.id}</span><span class="rl-h">${esc(r.text)}</span></th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    const verdict = (s, r) => (of(s, r) || { verdict: "new" }).verdict, busy = new Set((st.rule_check || {}).busy || []), late = new Set(st.rules_unread || []);
+    const groups = ["claude", "codex"].map((k) => [k, L.filter((s) => kind(s) === k)]).filter((g) => g[1].length);
+    const size = L.length <= 20 ? "" : L.length <= 34 ? "mid" : "small";
+    const at = (s) => R.map((r) => (of(s, r) || {}).at).filter(Boolean).sort().pop();
+    const head = !L.length ? "" : `<div class="rl rl-h"><span></span><span></span><div class="tls">${groups.map(([k, l]) => `<div class="tg"><span class="tg-l">${k === "codex" ? "Codex" : "Claude"}</span>${l.map((s) => `<a class="tn ${busy.has(s.id) ? "busy" : ""}" href="session.html?id=${esc(s.id)}" aria-label="${esc(s.name)}" data-tip="${esc(s.name)}" data-sub="${esc(busy.has(s.id) ? "being checked…" : (at(s) ? "checked " + rel(at(s)) : "not checked yet") + (late.has(s.id) ? ", has not read the newest rules" : ""))}">${s.num || ""}</a>`).join("")}</div>`).join("")}</div><span></span></div>`;
+    return `<div class="rls ${size}">` + head + R.map((r) => {
+      const mine = L.filter((s) => forIt(r, s)), by = (v) => mine.filter((s) => verdict(s, r) === v);
+      const bad = by("broken"), isOpen = open.has(r.id);
+      const line = (s, v) => { const c = of(s, r); return `<li>${tile(v)}<a href="session.html?id=${esc(s.id)}">${esc(s.name)}</a><span>${c ? esc(c.why) : ""}</span>${v === "broken" ? `<button class="btn sm" data-tell="${esc(s.id)}" data-r="${r.id}">${icon("send", "sm")}Tell it again</button>` : ""}</li>`; };
+      const names = (v) => { const l = by(v); return l.length ? `<li class="more">${tile(v)}<span><b>${V[v][2]}:</b> ${l.map((s) => esc(s.name)).join(", ")}</span></li>` : ""; };
+      const sums = [["broken", (n) => `${n} broke it`], ["unsure", (n) => `can't tell for ${n}`], ["followed", (n) => count(n, "follows it", "follow it")]].map(([v, f]) => { const n = by(v).length; return n ? `<span class="${V[v][1]}">${f(n)}</span>` : ""; }).filter(Boolean);
+      return `<div class="rl ${isOpen ? "open" : ""}" data-rule="${r.id}"><span class="rl-n">${r.id}</span>
+        <div><button class="rl-t" data-open="${r.id}" aria-expanded="${isOpen}">${esc(r.text)}</button>
+          <div class="rl-s">${r.agent ? `<span class="chip">${icon("code")}${ONLY[r.agent] || esc(r.agent)}</span>` : ""}${sums.join("")}<span title="${esc(clock(r.updated_at))}">${r.by === "you" ? "by you" : `written down by <b>${esc(r.by)}</b>`}, ${rel(r.updated_at)}</span></div></div>
+        <div class="tls" data-open="${r.id}">${groups.map(([, l]) => `<div class="tg">${l.map((s) => { const v = verdict(s, r), c = of(s, r); return !forIt(r, s) ? `<i class="tl off"></i>` : `<span data-tip="${esc(s.name)}" data-v="${v}" data-sub="${esc(c ? c.why : "")}">${tile(v)}</span>`; }).join("")}</div>`).join("")}</div>
+        <div class="rl-b"><button class="btn sm ghost icon-only" data-edit="${r.id}" aria-label="Change rule ${r.id}" title="Change">${icon("pencil", "sm")}</button><button class="btn sm ghost icon-only" data-rm="${r.id}" aria-label="Remove rule ${r.id}" title="Remove">${icon("trash-2", "sm")}</button></div>
+        ${bad.length || isOpen ? `<ul class="rl-why">${bad.map((s) => line(s, "broken")).join("")}${isOpen ? by("unsure").map((s) => line(s, "unsure")).join("") + by("followed").map((s) => line(s, "followed")).join("") + names("none") + names("new") : ""}</ul>` : ""}</div>`;
+    }).join("") + "</div>";
+  }
+
+  function paint(st) {
+    const html = R.length ? draw(st) : `<div class="empty" style="border:0"><div class="ic">${icon("scale")}</div><h3>No rules yet</h3><p>Write down what you keep telling every agent, one rule at a time. A rule for one project belongs in that project's CLAUDE.md or AGENTS.md.</p></div>`;
+    const el = $("#rules");
+    if (el.dataset.was === html) return;
+    const a = document.activeElement, held = a && el.contains(a) && a.dataset.open; // a redraw keeps the keyboard's place
+    el.innerHTML = html; el.dataset.was = html; tip.hidden = true;
+    if (held) { const b = $(`button[data-open="${held}"]`, el); if (b) b.focus(); }
   }
 
   UI.page((st) => {
     R = st.rules || [];
-    const behind = new Set(st.rules_unread || []), L = UI.live(st), late = L.filter((s) => behind.has(s.id)), up = new Set(L.map((s) => s.id));
-    const n = (id, v) => (st.rule_checks || []).filter((c) => c.rule_id === id && c.verdict === v && up.has(c.session_id)).length;
+    const behind = new Set(st.rules_unread || []), L = UI.live(st), late = L.filter((s) => behind.has(s.id)), job = st.rule_check || {}, busy = (job.busy || []).length, every = (st.settings || {}).AA_RULE_CHECK || "";
     $("#facts").innerHTML = `<span><b>${R.length}</b> rule${R.length === 1 ? "" : "s"}</span>` + (!L.length || (!R.length && !late.length) ? ""
       : late.length ? `<span title="${esc(late.map((s) => s.name).join(", "))}"><span>read by <b>${L.length - late.length}</b> of ${L.length} running agents, the others read ${R.length === 1 ? "it" : "them"} at their next step</span></span>`
         : `<span><span>read by all <b>${L.length}</b> running agents</span></span>`);
-    const html = R.map((r) => `<div class="rl" data-rule="${r.id}"><span class="rl-n">${r.id}</span><div><div class="rl-t">${esc(r.text)}</div>
-      <div class="hint">${r.by === "you" ? "by you" : `written down by <b>${esc(r.by)}</b>`}, <time title="${esc(clock(r.updated_at))}">${rel(r.updated_at)}</time></div></div>
-      <div class="rl-c">${["broken", "unsure", "followed"].map((v) => { const k = n(r.id, v); return k ? `<span class="rv ${V[v][1]}">${icon(V[v][0], "sm")}<span>${V[v][3]} ${k}</span></span>` : ""; }).join("")}</div>
-      <div class="rl-b"><button class="btn sm ghost" data-edit="${r.id}">${icon("pencil", "sm")}Change</button><button class="btn sm ghost" data-rm="${r.id}">${icon("trash-2", "sm")}Remove</button></div></div>`).join("")
-      || `<div class="empty" style="border:0"><div class="ic">${icon("scale")}</div><h3>No rules yet</h3><p>Write down what you keep telling every agent, one rule at a time. A rule for one project belongs in that project's CLAUDE.md or AGENTS.md.</p></div>`;
-    if ($("#rules").innerHTML !== html) $("#rules").innerHTML = html;
-    const w = who(st, L, behind);
-    if ($("#who").dataset.was !== w) { $("#who").innerHTML = w; $("#who").dataset.was = w; }
+    $("#check").hidden = !R.length || !L.length; $("#check").disabled = !!busy;
+    $("#check").innerHTML = icon("rotate-cw") + (busy ? `Checking ${busy}…` : "Check now");
+    $("#err").innerHTML = job.error ? `<p class="hint rl-err">${icon("triangle-alert", "sm")}The last check failed. ${esc(job.error)}</p>` : "";
+    $("#key").innerHTML = !R.length || !L.length ? "" : `<div class="rl-key">${[["followed", "followed"], ["broken", "broken"], ["unsure", "can't tell"], ["none", "never came up"], ["new", "not checked yet"]].map(([v, l]) => `<span>${tile(v)}${l}</span>`).join("")}</div>
+      <p class="hint">One square per agent. Click a rule for the reasons. Claude reads what each agent did after it stops${every && every !== "0s" ? `, at most every ${esc(every)}` : ""}, and can be wrong. An agent that breaks a rule is told once to put it right.</p>`;
+    paint(st);
   });
 
-  $("#who").addEventListener("click", (e) => {
-    const st = UI.state(), tell = e.target.closest("[data-tell]"), row = e.target.closest("[data-who]");
-    if (e.target.closest("#check")) return run(null, "rules_check", { session: "all" }, "Reading what they did. The table fills in as it goes", "scale");
-    if (tell) {
-      const s = st.sessions.find((x) => x.id === tell.dataset.tell), r = R.find((x) => String(x.id) === tell.dataset.r), c = (st.rule_checks || []).find((x) => x.session_id === s.id && x.rule_id === r.id);
-      $("#sd-body", UI.sendDialog(s.name)).value = `You did not follow my rule ${r.id}, "${r.text}". What was found: ${c.why} Put it right, or tell me why it is right as it is.`;
-      return;
-    }
-    if (!row) return;
-    open.has(row.dataset.who) ? open.delete(row.dataset.who) : open.add(row.dataset.who);
-    const had = document.activeElement && document.activeElement.closest("[data-who]"), id = row.dataset.who, late = new Set(st.rules_unread || []);
-    $("#who").innerHTML = $("#who").dataset.was = who(st, UI.live(st), late);
-    if (had) $(`[data-who="${id}"] button`).focus();
+  // one tip for all squares: who, what was found, why
+  const tip = document.createElement("div");
+  tip.className = "rl-tip"; tip.hidden = true; document.body.appendChild(tip);
+  $("#rules").addEventListener("mouseover", (e) => {
+    const t = e.target.closest("[data-tip]");
+    if (!t) { tip.hidden = true; return; }
+    const v = V[t.dataset.v];
+    tip.innerHTML = `<b>${esc(t.dataset.tip)}</b>${v ? `<span class="rv ${v[1]}">${tile(t.dataset.v)}${{ followed: "followed", broken: "broken" }[t.dataset.v] || v[2]}</span>` : ""}${t.dataset.sub ? `<span>${esc(t.dataset.sub)}</span>` : ""}`;
+    tip.hidden = false;
+    const b = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, b.left + b.width / 2 - w / 2)) + "px";
+    tip.style.top = (b.top - h - 8 < 8 ? b.bottom + 8 : b.top - h - 8) + "px";
   });
+  $("#rules").addEventListener("mouseleave", () => { tip.hidden = true; });
+  addEventListener("scroll", () => { tip.hidden = true; }, true);
 
+  $("#check").addEventListener("click", () => run(null, "rules_check", { session: "all" }, "Reading what they did. The squares fill in as it goes", "scale"));
+
+  $("#rf").outerHTML = seg("", "rf");
+  let picked = false; // "if you are a codex, …" picks Codex by itself, until you pick
+  document.addEventListener("click", (e) => { const b = e.target.closest(".rl-for button"); if (b) { segSet(b.parentNode, b.dataset.for); if (b.parentNode.id === "rf") picked = true; } });
+  $("#rt").addEventListener("input", (e) => { if (picked) return; const m = /^\s*(?:if|when) you(?:'re| are) (?:an? )?(claude|codex)\b|^\s*(claude|codex)(?: code)?(?: only)?\s*:/i.exec(e.target.value); segSet($("#rf"), m ? (m[1] || m[2]).toLowerCase() : ""); });
   async function add() {
     const t = $("#rt"), b = $("#add");
     if (!t.value.trim() || b.disabled) return t.focus();
     b.disabled = true;
     t.blur(); // the page is not redrawn while a field has the focus
-    if (await run(null, "rule_add", { text: t.value.trim() }, "Rule added", "check")) t.value = "";
+    if (await run(null, "rule_add", { text: t.value.trim(), agent: segVal($("#rf")) || "all" }, "Rule added", "check")) { t.value = ""; picked = false; segSet($("#rf"), ""); }
     b.disabled = false;
   }
   $("#add").addEventListener("click", add);
   $("#rt").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); add(); } });
+
   $("#rules").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-edit], [data-rm]"); if (!b) return;
-    const r = R.find((x) => String(x.id) === (b.dataset.edit || b.dataset.rm)); if (!r) return;
+    const st = UI.state(), tell = e.target.closest("[data-tell]"), o = e.target.closest("[data-open]"), b = e.target.closest("[data-edit], [data-rm]");
+    if (tell) {
+      const s = st.sessions.find((x) => x.id === tell.dataset.tell), r = R.find((x) => String(x.id) === tell.dataset.r), c = (st.rule_checks || []).find((x) => x.session_id === s.id && x.rule_id === r.id);
+      $("#sd-body", UI.sendDialog(s.name)).value = `You did not follow my rule ${r.id}, "${r.text}". What was found: ${c.why} Put it right, or tell me why it is right as it is.`;
+      return;
+    }
+    if (o) { const id = +o.dataset.open; open.has(id) ? open.delete(id) : open.add(id); return paint(st); }
+    const r = b && R.find((x) => String(x.id) === (b.dataset.edit || b.dataset.rm)); if (!r) return;
     if (b.dataset.rm) return confirm({ title: `Remove rule ${r.id}?`, body: esc(r.text), action: "Remove", danger: true, onConfirm: () => run(null, "rule_remove", { id: String(r.id) }, "Rule removed", "trash-2") });
-    const s = modal(`<div class="modal-head"><h2>Change rule ${r.id}</h2><p>Every agent gets the new list at its next step.</p></div>
-      <div class="modal-body"><textarea class="input" id="re" rows="4" maxlength="600" aria-label="The rule">${esc(r.text)}</textarea></div>
+    const s = modal(`<div class="modal-head"><h2>Change rule ${r.id}</h2><p>Agents get the new list at their next step.</p></div>
+      <div class="modal-body"><textarea class="input" id="re" rows="4" maxlength="600" aria-label="The rule">${esc(r.text)}</textarea><div class="rl-forrow"><span>For</span>${seg(r.agent)}</div></div>
       <div class="modal-foot">${UI.errRow}<button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon("check")}Save</button></div>`);
-    $("[data-go]", s).addEventListener("click", () => run(s, "rule_set", { id: String(r.id), text: $("#re", s).value.trim() }, "Rule changed", "check"));
+    $("[data-go]", s).addEventListener("click", () => run(s, "rule_set", { id: String(r.id), text: $("#re", s).value.trim(), agent: segVal($(".rl-for", s)) || "all" }, "Rule changed", "check"));
   });
 })();
 </script>

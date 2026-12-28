@@ -5,10 +5,12 @@ package main
 // and again at its next step when they change. A change never wakes anybody.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +19,8 @@ import (
 type Rule struct {
 	ID        int64     `json:"id"`
 	Text      string    `json:"text"`
-	By        string    `json:"by"` // "you", or the session that wrote it down for the user
+	Agent     string    `json:"agent"` // "" for every agent; claude or codex, only those ever get it
+	By        string    `json:"by"`    // "you", or the session that wrote it down for the user
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -27,7 +30,7 @@ const (
 )
 
 func (st *Store) Rules(ctx context.Context) ([]Rule, error) {
-	rows, err := st.db.Query(ctx, `SELECT id, text, by_name, updated_at FROM rules ORDER BY id`)
+	rows, err := st.db.Query(ctx, `SELECT id, text, agent, by_name, updated_at FROM rules ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -35,13 +38,36 @@ func (st *Store) Rules(ctx context.Context) ([]Rule, error) {
 	out := []Rule{}
 	for rows.Next() {
 		var r Rule
-		if err := rows.Scan(&r.ID, &r.Text, &r.By, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Text, &r.Agent, &r.By, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
 }
+
+// rulesFor leaves out the rules that are not for this kind of agent. It is never shown those, so
+// it cannot act on them by mistake.
+func rulesFor(rs []Rule, agent string) []Rule {
+	if agent == "" {
+		agent = "claude"
+	}
+	out := []Rule{}
+	for _, r := range rs {
+		if r.Agent == "" || r.Agent == agent {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// RulesOf returns the rules a session has to follow.
+func (st *Store) RulesOf(ctx context.Context, sess *Session) ([]Rule, error) {
+	rs, err := st.Rules(ctx)
+	return rulesFor(rs, sess.Agent), err
+}
+
+var agentNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
 
 func rulesList(rs []Rule) string {
 	var b strings.Builder
@@ -71,7 +97,7 @@ const rulesHow = "They hold for all your work until the user changes them. What 
 
 // rulesIntro is the part of the start-up text with the rules.
 func (s *Server) rulesIntro(ctx context.Context, sess *Session) string {
-	rs, err := s.st.Rules(ctx)
+	rs, err := s.st.RulesOf(ctx, sess)
 	if err != nil {
 		return ""
 	}
@@ -84,7 +110,7 @@ func (s *Server) rulesIntro(ctx context.Context, sess *Session) string {
 
 // rulesNews gives a session the rules when they changed since it last read them.
 func (s *Server) rulesNews(ctx context.Context, sess *Session) string {
-	rs, err := s.st.Rules(ctx)
+	rs, err := s.st.RulesOf(ctx, sess)
 	if err != nil {
 		return ""
 	}
@@ -111,6 +137,14 @@ func (s *Server) ruleOp(ctx context.Context, op string, me *Session, a map[strin
 	if op == "rules" {
 		if len(rs) == 0 {
 			return "No rules yet.", nil
+		}
+		if me != nil {
+			return rulesList(rulesFor(rs, me.Agent)), nil
+		}
+		for i := range rs {
+			if n := agentNames[rs[i].Agent]; n != "" {
+				rs[i].Text = "[" + n + " only] " + rs[i].Text
+			}
 		}
 		return rulesList(rs), nil
 	}
@@ -142,8 +176,21 @@ func (s *Server) ruleOp(ctx context.Context, op string, me *Session, a map[strin
 		return fmt.Sprintf("Removed rule %d.", old.ID) + when, nil
 	}
 
-	text := oneLine(strings.TrimSpace(a["text"]))
+	text, agent := ruleAgent(oneLine(a["text"]))
+	if v, given := a["agent"]; given {
+		agent = strings.ToLower(strings.TrimSpace(v))
+		if agent == "all" {
+			agent = ""
+		}
+	} else if agent == "" && old != nil {
+		agent = old.Agent
+	}
+	if text == "" && old != nil { // only who it is for changes
+		text = old.Text
+	}
 	switch {
+	case agent != "" && agentNames[agent] == "":
+		return "", fmt.Errorf("a rule is for all, claude or codex, not %q", agent)
 	case text == "":
 		return "", errors.New("what is the rule?")
 	case len([]rune(text)) > maxRuleLen:
@@ -152,12 +199,21 @@ func (s *Server) ruleOp(ctx context.Context, op string, me *Session, a map[strin
 		return "", fmt.Errorf("there are %d rules already, and every agent carries them all: remove one first", len(rs))
 	}
 	for _, r := range rs {
-		if strings.EqualFold(r.Text, text) && (old == nil || r.ID != old.ID) {
+		if strings.EqualFold(r.Text, text) && (r.Agent == "" || agent == "" || r.Agent == agent) && (old == nil || r.ID != old.ID) {
 			return "", fmt.Errorf("rule %d says that already", r.ID)
 		}
 	}
+	const others = `DELETE FROM rule_checks c USING sessions s WHERE c.rule_id=$1 AND s.id=c.session_id AND s.agent<>$2`
+	if old != nil && old.Text == text && old.Agent == "" && agent != "" { // for fewer: what it says, and how those follow it, stays
+		if err := st.Exec(ctx, `UPDATE rules SET agent=$2 WHERE id=$1`, old.ID, agent); err != nil {
+			return "", err
+		}
+		_ = st.Exec(ctx, others, old.ID, agent)
+		st.Event(ctx, "", "rule", "only for "+agentNames[agent]+" now: "+text)
+		return fmt.Sprintf("Rule %d is only for %s now. The others drop it at their next step.", old.ID, agentNames[agent]), nil
+	}
 	if old != nil {
-		if err := st.Exec(ctx, `UPDATE rules SET text=$2, by_name=$3, updated_at=now() WHERE id=$1`, old.ID, text, who); err != nil {
+		if err := st.Exec(ctx, `UPDATE rules SET text=$2, by_name=$3, agent=$4, updated_at=now() WHERE id=$1`, old.ID, text, who, agent); err != nil {
 			return "", err
 		}
 		_ = st.Exec(ctx, `DELETE FROM rule_checks WHERE rule_id=$1`, old.ID) // it says something else now
@@ -165,12 +221,27 @@ func (s *Server) ruleOp(ctx context.Context, op string, me *Session, a map[strin
 		return fmt.Sprintf("Changed rule %d.", old.ID) + when, nil
 	}
 	var id int64
-	if err := st.db.QueryRow(ctx, `INSERT INTO rules (text, by_name) VALUES ($1,$2) RETURNING id`, text, who).Scan(&id); err != nil {
+	if err := st.db.QueryRow(ctx, `INSERT INTO rules (text, by_name, agent) VALUES ($1,$2,$3) RETURNING id`, text, who, agent).Scan(&id); err != nil {
 		return "", err
 	}
 	st.Event(ctx, sid, "rule", "added: "+text)
 	if me != nil { // it speaks for the user to everybody: they should know
-		notify(me.Name+" added a rule for all agents", text, "http://"+dialAddr(s.c().Addr)+"/rules.html")
+		notify(me.Name+" added a rule for "+cmp.Or(agentNames[agent], "all")+" agents", text, "http://"+dialAddr(s.c().Addr)+"/rules.html")
+	}
+	if agent != "" {
+		return fmt.Sprintf("Added rule %d, only for %s.", id, agentNames[agent]) + when, nil
 	}
 	return fmt.Sprintf("Added rule %d.", id) + when, nil
+}
+
+var ruleAgentRe = regexp.MustCompile(`(?i)^(claude(?: code)?|codex)(?: only)?\s*:\s*`)
+
+// ruleAgent takes "codex: ..." off a rule: who it is for, where there is only text to say it in
+// (Telegram, the command line).
+func ruleAgent(text string) (string, string) {
+	m := ruleAgentRe.FindStringSubmatch(text)
+	if m == nil {
+		return text, ""
+	}
+	return text[len(m[0]):], strings.ToLower(strings.Fields(m[1])[0])
 }

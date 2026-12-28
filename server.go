@@ -57,6 +57,7 @@ type Server struct {
 	ruleOne  sync.Mutex   // checks nobody asked for run one at a time
 	ruleNext time.Time    // …and not before this, after one failed
 	ruleErr  atomic.Value // why the last one failed
+	ruleGo   sync.Map     // sessions told since their last prompt that a rule answers their question (asks.go)
 	swap     swapWatch    // how fast the accounts in use fill up (swap.go)
 	swapMu   sync.Mutex
 	swapBusy atomic.Bool
@@ -233,6 +234,7 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		// never picks up count toward MaxWakes. A session that checks on a long job every ten
 		// minutes is waiting, not stalled.
 		_ = st.Exec(ctx, `UPDATE sessions SET tools_since_stop=0, empty_stops=0, wakes=0 WHERE id=$1`, sess.ID)
+		s.ruleGo.Delete(sess.ID)
 		var extra []string
 		p := strings.TrimSpace(in.Prompt)
 		// a finished background job arrives as a prompt too: the session is working again, so a
@@ -428,6 +430,10 @@ func (s *Server) onStop(ctx context.Context, sess *Session, in hookIn) (map[stri
 			_ = st.SetStatus(ctx, sess.ID, "busy")
 			return block(t), nil
 		}
+	}
+	if t := s.ruleAnswers(ctx, sess, in); t != "" { // it asked for a go-ahead the user's rules give
+		_ = st.SetStatus(ctx, sess.ID, "busy")
+		return block(t), nil
 	}
 	tools := sess.ToolsSinceStop
 	_ = st.Exec(ctx, `UPDATE sessions SET tools_since_stop=0 WHERE id=$1`, sess.ID)

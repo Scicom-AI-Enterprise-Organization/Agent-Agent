@@ -228,6 +228,8 @@ CREATE TABLE IF NOT EXISTS rules (
   by_name     text NOT NULL DEFAULT '',
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
+-- '' is every agent; claude or codex, only those ever get it
+ALTER TABLE rules ADD COLUMN IF NOT EXISTS agent text NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rules text NOT NULL DEFAULT '';
 -- whether it followed them, and how far its work has been read for that
 CREATE TABLE IF NOT EXISTS rule_checks (

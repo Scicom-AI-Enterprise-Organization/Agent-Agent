@@ -207,6 +207,8 @@
     { id: 1, text: "Commit and push when the work is done, no need to ask.", by: "you", updated_at: ago(2900) },
     { id: 2, text: "Never put customer names in tests, screenshots or commit messages.", by: "you", updated_at: ago(1500) },
     { id: 3, text: "Run long jobs on the lab machines, not on this laptop.", by: "search-index", updated_at: ago(130) },
+    { id: 4, text: "Do what you recommend, no need to wait for my yes.", by: "you", updated_at: ago(900) },
+    { id: 5, text: "Read what Claude changed in your folder and say what is wrong with it.", by: "you", agent: "codex", updated_at: ago(45) },
   ];
   const rc = (who, id, verdict, why, min) => ({ session_id: sid(who), rule_id: id, verdict, why, at: ago(min) });
   const ruleChecks = [
@@ -222,7 +224,15 @@
     rc("search-index", 1, "followed", "Its commits are all pushed.", 110),
     rc("search-index", 2, "none", "It works with product data only.", 110),
     rc("search-index", 3, "followed", "The index is built on lab-2.", 110),
+    rc("checkout-speed", 4, "followed", "It proposed the warm connection pool and built it.", 40),
+    rc("search-index", 4, "broken", "At 11:05 it recommended switching to the new index, then waited for a yes.", 110),
+    rc("storefront-scenarios", 5, "followed", "It read the new cart code and reported two mistakes.", 20),
   ];
+  FLEET.forEach(([, name, state], i) => { if (name !== "tax-rules") rules.forEach((r) => {
+    const s = sessions.find((x) => x.name === name), k = (i * 7 + r.id * 5) % 11;
+    if (!s || (r.agent && r.agent !== (s.agent || "claude")) || k > 8) return;
+    ruleChecks.push(rc(name, r.id, k < 4 ? "followed" : k === 8 && r.id === 1 && state !== "busy" ? "unsure" : "none", k < 4 ? "Its log shows it did." : k === 8 && r.id === 1 ? "It stopped before it said whether the work was finished." : "It never came up.", 30 + i * 3));
+  }); });
   const waiting = [{ id: 7, resource: "gpu-lab1:2", session_id: sid("checkout-tests"), who: "checkout-tests", minutes: 30, note: "ranking check on the new cache", shared: false, created_at: ago(2) }];
   const tk = (id, title, status, owner, folder, by, min, note = "", done = null) => ({ id, title, note, status, session_id: owner ? sid(owner) : null, owner: owner || "", owner_up: !!owner && owner !== "log-viewer",
     folder: folder, by, by_session: by === "you" ? null : sid(by), created_at: ago(min + 60), updated_at: ago(min), done_at: done == null ? null : ago(done) });
@@ -551,8 +561,8 @@
         else { const s = sessions.find((x) => x.id === args.session); if (s) s.judge_model = m; }
         return Promise.resolve({ ok: true, text: "Mockup: model set" });
       }
-      if (op === "rule_add") rules.push({ id: 1 + Math.max(0, ...rules.map((r) => r.id)), text: args.text, by: "you", updated_at: ago(0) });
-      if (op === "rule_set") rules.forEach((r) => { if (String(r.id) === args.id) Object.assign(r, { text: args.text, by: "you", updated_at: ago(0) }); });
+      if (op === "rule_add") rules.push({ id: 1 + Math.max(0, ...rules.map((r) => r.id)), text: args.text, agent: args.agent === "all" ? "" : args.agent, by: "you", updated_at: ago(0) });
+      if (op === "rule_set") rules.forEach((r) => { if (String(r.id) === args.id) Object.assign(r, { text: args.text, agent: args.agent === "all" ? "" : args.agent, by: "you", updated_at: ago(0) }); });
       if (op === "rule_remove") rules.splice(rules.findIndex((r) => String(r.id) === args.id), 1);
       if (op === "digest") return Promise.resolve({ ok: true, text: JSON.stringify(Object.assign({}, digestBody, { since: ago(1440), until: ago(0) })) });
       return Promise.resolve({ ok: true, text: "Mockup: " + op + " " + JSON.stringify(args || {}) });

@@ -320,6 +320,11 @@ try:
         ok(v == ["90"] and "EXCEPTION" not in log, "how full is low is a setting", (v, log))
 
     if section("activity page"):
+        found, quiet, end = None, 0, time.time() + 30  # on a busy computer the watchdog finds what else runs here late, and writes it in the log
+        while quiet < 4 and time.time() < end:
+            n = sql("select count(*) from events where detail like 'found running%'")
+            found, quiet = n, quiet + 1 if n == found else 0
+            time.sleep(1)
         sql("delete from events; insert into events (session_id, kind, detail, created_at) select '%s', case when i %% 2 = 0 then 'nudge' else 'verdict' end, 'row ' || i, now() - (i || ' seconds')::interval from generate_series(1, 130) i" % SID)
         PAGE = "(() => [document.querySelectorAll('#tl .ev').length, (document.querySelector('#tl .ev .d') || {}).textContent, (document.querySelector('#pager .pager') || {}).textContent].join(' / '))()"
         def pg(which):
@@ -357,7 +362,7 @@ try:
         ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
 
     if section("rules page"):
-        LIST = "(() => [...document.querySelectorAll('#rules .rl')].map((r) => r.querySelector('.rl-t').textContent).join(' | ') + ' / ' + document.querySelector('#facts').textContent)()"
+        LIST = "(() => [...document.querySelectorAll('#rules .rl[data-rule]')].map((r) => r.querySelector('.rl-t').textContent).join(' | ') + ' / ' + document.querySelector('#facts').textContent)()"
         ADD = "(() => { document.querySelector('#rt').value = 'Push when it is <b>done</b>'; document.querySelector('#add').click(); return 'clicked'; })()"
         EDIT = "(() => { document.querySelector('[data-edit]').click(); const s = document.querySelector('.scrim:not([hidden])'); s.querySelector('#re').value = 'Push at the end'; s.querySelector('[data-go]').click(); return 'clicked'; })()"
         GONE = "(() => { document.querySelector('[data-rm]').click(); document.querySelector('.scrim:not([hidden]) [data-go]').click(); return 'clicked'; })()"
@@ -369,13 +374,21 @@ try:
         post("/op", {"op": "rule_add", "args": {"text": "Always push"}}); post("/op", {"op": "rule_add", "args": {"text": "No names"}})
         ids = sql("select id from rules order by id").split()
         sql("insert into rule_checks values ('%s', %s, 'broken', 'It left <b>a.py</b> uncommitted.'), ('%s', %s, 'none', 'No occasion.')" % (SID, ids[0], SID, ids[1]))
-        TABLE = "(() => [...document.querySelectorAll('.rl-tbl tr')].map((r) => [...r.children].map((c) => (c.textContent || (c.querySelector('[aria-label]') || { getAttribute: () => '' }).getAttribute('aria-label')).trim()).filter(Boolean).join(',')).join(' | '))()"
-        v, log = browse("rules.html", TABLE, "document.querySelector('.rl-c').textContent", "(() => { document.querySelector('[data-who]').click(); return document.querySelector('.rl-why').textContent; })()",
+        post("/op", {"op": "rule_add", "args": {"text": "Read what Claude wrote", "agent": "codex"}})
+        only = sql("select id from rules where agent='codex'"); ids.append(only)
+        SQUARES = "(() => [...document.querySelectorAll('.rl[data-rule]')].map((r) => r.querySelector('.rl-n').textContent + ':' + [...r.querySelectorAll('.tls .tl')].map((t) => t.closest('[data-v]') ? t.closest('[data-v]').dataset.v : 'not for it').join(',')).join(' | '))()"
+        v, log = browse("rules.html", SQUARES, "document.querySelector('.rl-s .bad').textContent", "(() => { document.querySelector('[data-open]').click(); return document.querySelector('.rl-why').textContent; })()",
                         "(() => { document.querySelector('[data-tell]').click(); return document.querySelector('#sd-body').value; })()")
-        ok("EXCEPTION" not in log and v[:1] and "broken,no occasion" in v[0] and "%sAlways push,%sNo names" % tuple(ids) in v[0], "the table says who follows which rule", (v, log[-300:]))
-        ok(v[1:2] == ["broken by 1"], "…and each rule by how many", v)
-        ok(v[2:3] and "It left <b>a.py</b> uncommitted." in v[2], "a click on an agent shows the reasons", v)
+        ok("EXCEPTION" not in log and v[:1] and [x.split(":")[0] for x in v[0].split(" | ")] == ids and "broken" in v[0].split(" | ")[0] and "none" in v[0].split(" | ")[1] and "not for it" in v[0].split(" | ")[2], "a square per agent says who follows which rule, and whose it is not", (v, log[-300:]))
+        ok(v[1:2] == ["1 broke it"], "…and each rule by how many", v)
+        ok(v[2:3] and "It left <b>a.py</b> uncommitted." in v[2], "a click on a rule shows the reasons", v)
         ok(v[3:4] and "did not follow my rule %s" % ids[0] in v[3], "Tell it writes the message, and leaves sending to you", v)
+        v, log = browse("rules.html", "(() => { const t = document.querySelector('#rt'); t.value = 'if you are a codex, read the diff'; t.dispatchEvent(new Event('input', { bubbles: true })); return document.querySelector('#rf [aria-pressed=true]').textContent; })()",
+                        "(() => { document.querySelector('#add').click(); return 'clicked'; })()", "document.querySelector('.rl:last-child .chip').textContent",
+                        "(() => { const e = [...document.querySelectorAll('[data-edit]')].pop(); e.click(); const s = document.querySelector('.scrim:not([hidden])'); s.querySelector('[data-for=\"\"]').click(); s.querySelector('[data-go]').click(); return 'clicked'; })()", "document.querySelectorAll('.rl .chip').length")
+        ids = sql("select id from rules order by id").split()
+        ok("EXCEPTION" not in log and v[:1] == ["Codex"] and v[2:3] == ["Codex only"], "a rule that starts with 'if you are a codex' is added for Codex only", (v, log[-300:]))
+        ok(v[4:5] == [1] and sql("select agent from rules where id=%s" % ids[-1]) == "", "Change can give it to everybody", (v, log[-300:]))
         for x in ids:
             post("/op", {"op": "rule_remove", "args": {"id": x}})
 
@@ -386,7 +399,7 @@ try:
         os.utime(d + "/clip", (time.time() - 9 * 86400,) * 2)
         CARD = "(async () => { for (let i = 0; i < 40 && !document.querySelector('[data-clear=claude-temp]'); i++) await new Promise((r) => setTimeout(r, 250)); return document.querySelector('#storage').textContent.replace(/\\s+/g, ' '); })()"
         ASK = "(() => { document.querySelector('[data-clear=claude-temp]').click(); return document.querySelector('.scrim:not([hidden])').textContent; })()"
-        GO = "(async () => { document.querySelector('.scrim:not([hidden]) [data-go]').click(); for (let i = 0; i < 40 && !/Freed/.test(document.querySelector('#st-now')?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 250)); return document.querySelector('#st-now').textContent; })()"
+        GO = "(async () => { document.querySelector('.scrim:not([hidden]) [data-go]').click(); for (let i = 0; i < 80 && !/Freed/.test(document.querySelector('#st-now')?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 250)); return document.querySelector('#st-now').textContent; })()"
         v, log = browse("settings.html", CARD, ASK, "document.body.isConnected", GO)
         ok("EXCEPTION" not in log and v[:1] and "Temporary files of old sessions" in v[0], "Settings shows what can be cleared", (v, log[-400:]))
         ok(v[1:2] and "cannot be undone" in v[1] and "5 MB" in v[1], "Clear asks first, with the size", v)

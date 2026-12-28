@@ -343,7 +343,8 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		return nil, err
 	}
 	behind := []string{} // live sessions that have not read the rules as they are now
-	if rows, err := st.db.Query(ctx, `SELECT id FROM sessions WHERE rules<>$1`, rulesMark(rules)); err == nil {
+	if rows, err := st.db.Query(ctx, `SELECT id FROM sessions WHERE rules <> CASE agent WHEN 'codex' THEN $2 ELSE $1 END`,
+		rulesMark(rulesFor(rules, "claude")), rulesMark(rulesFor(rules, "codex"))); err == nil {
 		for rows.Next() {
 			var id string
 			if rows.Scan(&id) == nil {

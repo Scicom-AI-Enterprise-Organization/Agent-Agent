@@ -18,6 +18,12 @@ if "WHAT THE PERSON WANTS TO SAY" in prompt:   # the Send dialog's "Write it wit
         sys.exit(1)
     print(json.dumps({"message": "Written out: " + note if note else "", "why": "took the note as it is" if note else "say what to tell it"}))
     sys.exit(0)
+if "ONE AGENT STOPPED" in prompt:   # does a rule answer what it asks
+    if "[[BOOM]]" in last:
+        sys.exit(1)
+    rid = prompt.split("THEIR RULES:", 1)[1].strip().split(".")[0]
+    print(json.dumps({"go": "[[GO]]" in last, "rule": int(rid), "what": "switch to the second"}))
+    sys.exit(0)
 if "THE RULES:" in prompt:   # does a session follow the rules
     did = prompt.split("WHAT IT DID", 1)[1]
     ids = [l.split(".")[0] for l in prompt.split("THE RULES:", 1)[1].split("WHAT COMES BEFORE", 1)[0].strip().splitlines()]
