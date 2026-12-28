@@ -267,6 +267,16 @@ CREATE TABLE IF NOT EXISTS devices (
   created_at  timestamptz NOT NULL DEFAULT now(),
   last_seen   timestamptz NOT NULL DEFAULT now()
 );
+-- how full the account in use was, every few minutes: the Metrics page draws how fast the limits fill
+CREATE TABLE IF NOT EXISTS usage_samples (
+  at       timestamptz NOT NULL,
+  machine  text NOT NULL DEFAULT '',
+  agent    text NOT NULL,           -- claude | codex
+  account  text NOT NULL DEFAULT '',
+  win      text NOT NULL,           -- 5 h | 7 days
+  pct      real NOT NULL
+);
+CREATE INDEX IF NOT EXISTS usage_samples_at ON usage_samples(at);
 `
 
 type Store struct {

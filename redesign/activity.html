@@ -32,6 +32,11 @@
         <div class="row wrap" id="chips"></div>
         <span class="totals" id="totals"></span>
       </div>
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-head"><div><h2>Events over time</h2><p id="hist-sub"></p></div>
+          <div class="seg" id="hrange" role="group" aria-label="Time range"><button data-r="24h" aria-pressed="true">24 hours</button><button data-r="7d" aria-pressed="false">7 days</button><button data-r="30d" aria-pressed="false">30 days</button></div></div>
+        <div class="card-body"><div id="hist"></div></div>
+      </div>
       <div class="card"><div class="tl" id="tl"></div><div id="pager"></div></div>
     </main>
   </div>
@@ -40,9 +45,10 @@
 <script src="assets/icons.js"></script>
 <script src="assets/data.js"></script>
 <script src="assets/shell.js"></script>
+<script src="assets/charts.js"></script>
 <script>
 (function () {
-  const { $, esc, icon, rel, clock, EVENT } = UI;
+  const { $, $$, esc, icon, rel, clock, EVENT } = UI;
   let filter = "all", q = (new URLSearchParams(location.search).get("q") || "").toLowerCase();
   $("#q").value = q;
   const GROUPS = { all: null, nudges: ["nudge", "wake", "wake_planned", "wake_failed", "verdict", "check", "stuck"], goals: ["goal_set", "goal_done", "goal_blocked", "goal_stalled", "goal_cancelled", "goal_reopened", "goal_paused", "goal_resumed", "goal_suggested", "progress"], messages: ["message", "delivered", "message_drafted"], board: ["board", "task", "claimed", "released", "claim_wait", "limit"], lifecycle: ["start", "end", "dead", "restored", "revived", "resumed", "renamed", "stop_failure", "judge_error", "judge_model", "limited", "restore_failed", "digest"], telegram: ["telegram", "telegram_sent", "telegram_received", "telegram_failed"] };
@@ -73,13 +79,42 @@
       $("#pager").innerHTML = d.total > PER ? `<div class="pager"><span><b>${n(from)}–${n(to)}</b> of <b>${n(d.total)}</b></span><span class="sp"></span><span>Page ${n(want + 1)} of ${n(pages)}</span><span class="pg-btns">${want > 1 ? `<button class="btn sm" data-pg="first" title="Back to the newest events">${icon("chevron-left", "sm")}Newest</button>` : ""}<button class="btn sm" data-pg="-1" ${want ? "" : "disabled"}>${icon("chevron-left", "sm")}Newer</button><button class="btn sm" data-pg="1" ${want < pages - 1 ? "" : "disabled"}>Older${icon("chevron-right", "sm")}</button></span></div>` : "";
     }).catch((e) => { if (mine === seq) { sig = ""; $("#tl").innerHTML = `<div class="card-empty">Activity is not available: ${esc(e.message)}</div>`; $("#pager").innerHTML = ""; } });
   }
+  /* How many events there were, per hour or per day: the ones the search and the filter above
+     leave, so a quiet night, a burst of nudges or the hour a session went wrong can be seen. */
+  let hrange = "24h", H = null, hseq = 0;
+  function drawHist() {
+    if (!H) return;
+    const hourly = H.range === "24h", kinds = GROUPS[filter];
+    const hour = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }), day = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    const count = (b) => (kinds ? kinds.reduce((a, k) => a + (b.kinds[k] || 0), 0) : Object.values(b.kinds).reduce((a, x) => a + x, 0));
+    const what = filter === "all" ? "Events" : LABEL[filter];
+    $("#hist-sub").textContent = `${what} per ${hourly ? "hour" : "day"}${q ? ` that match "${q}"` : ""}. It follows the search and the filter.`;
+    Charts.columns($("#hist"), {
+      label: `${what} per ${hourly ? "hour" : "day"}`, height: 150, whole: true,
+      series: [{ key: "n", name: what, color: "var(--series-1, var(--s-work))" }],
+      buckets: H.buckets.map((b) => ({ t: b.t, gap: false, v: { n: count(b) } })),
+      fmtX: (t) => (hourly ? hour(t) : day(t)), fmtTip: (t) => (hourly ? `${day(t)}, ${hour(t)}` : day(t)), fmtV: (v) => Math.round(v).toLocaleString("en-US"),
+      emptyText: "No events in this window.",
+    });
+  }
+  function loadHist() {
+    const mine = ++hseq;
+    AA.eventhist({ range: hrange, q }).then((d) => { if (mine === hseq) { H = d; drawHist(); } }).catch((e) => { if (mine === hseq) $("#hist").innerHTML = `<div class="chart-none">Not available: ${esc(e.message)}</div>`; });
+  }
   const again = () => { page = 0; sig = ""; load(); };
   UI.page((st) => {
     $("#facts").innerHTML = `<span><b>${st.stats.nudges_24h}</b> nudges · 24 h</span><span><b>${st.stats.wakes_24h}</b> wake-ups · 24 h</span><span>kept for <b>90</b> days</span>`;
     load();
+    loadHist();
   });
-  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); clearTimeout(timer); timer = setTimeout(again, 250); });
-  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; again(); });
+  $("#q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); clearTimeout(timer); timer = setTimeout(() => { again(); loadHist(); }, 250); });
+  $("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (!b) return; filter = b.dataset.f; again(); drawHist(); });
+  $("#hrange").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-r]"); if (!b) return;
+    hrange = b.dataset.r;
+    $$("#hrange button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    loadHist();
+  });
   $("#pager").addEventListener("click", (e) => {
     const b = e.target.closest("[data-pg]"); if (!b || b.disabled) return;
     page = b.dataset.pg === "first" ? 0 : Math.max(0, page + +b.dataset.pg); sig = "";

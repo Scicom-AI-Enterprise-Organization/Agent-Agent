@@ -42,6 +42,11 @@
         </div>
 
         <div class="card" style="margin-top:16px">
+          <div class="card-head"><div><h2>When the work happens</h2><p id="heat-sub"></p></div></div>
+          <div class="card-body"><div id="heat"></div></div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
           <div class="card-head"><div><h2>How much pushing it took</h2><p id="push-sub"></p></div></div>
           <div class="card-body"><div id="push"></div></div>
         </div>
@@ -55,6 +60,50 @@
             <div class="card-head"><div><h2>How goals ended</h2><p>Goals closed in this window, and the ones still open now.</p></div></div>
             <div class="card-body"><div id="outcomes"></div></div>
           </div>
+        </div>
+
+        <div class="mgrid">
+          <div class="card">
+            <div class="card-head"><div><h2>How long goals took</h2><p>From goal set to goal done, for the goals finished in this window.</p></div></div>
+            <div class="card-body"><div id="took"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>How much pushing a goal needed</h2><p>Nudges between setting a goal and finishing it.</p></div></div>
+            <div class="card-body"><div id="pushed"></div></div>
+          </div>
+        </div>
+
+        <div class="mgrid">
+          <div class="card">
+            <div class="card-head"><div><h2>What got in the way</h2><p>How often each happened. Pick one to see when.</p></div></div>
+            <div class="card-body"><div id="snags"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>When it happened</h2><p id="snag-sub"></p></div></div>
+            <div class="card-body"><div id="snag-t"></div></div>
+          </div>
+        </div>
+
+        <div class="mgrid">
+          <div class="card">
+            <div class="card-head"><div><h2>How long sessions waited for you</h2><p id="asks-sub"></p></div></div>
+            <div class="card-body"><div id="asks"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>Where the work went</h2><p>Working time, added up.</p></div>
+              <div class="seg" id="by" role="group" aria-label="Group the work by"><button data-by="folder" aria-pressed="true">Folder</button><button data-by="agent" aria-pressed="false">Agent</button><button data-by="machine" aria-pressed="false">Machine</button></div></div>
+            <div class="card-body"><div id="where"></div></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><div><h2>Cards on the board</h2><p id="flow-sub"></p></div></div>
+          <div class="card-body"><div id="flow"></div></div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><div><h2>How fast the limits fill</h2><p id="use-sub"></p></div></div>
+          <div class="card-body"><div id="use"></div></div>
         </div>
 
         <div class="sub-head"><div><h3>By session</h3><p>Where the agent work went. A session appears once it has worked, been pushed, or finished a goal in this window.</p></div></div>
@@ -76,7 +125,10 @@
 <script>
 (function () {
   const { $, $$, esc, icon, rel } = UI;
-  let range = "24h", M = null;
+  let range = "24h", M = null, U = null, snag = "", by = "folder";
+  // the range is in the address (?range=7d), so a view can be bookmarked
+  const asked = new URLSearchParams(location.search).get("range");
+  if (["7d", "30d"].includes(asked)) { range = asked; $$("#range button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.r === range)); }
   const hm = (min) => { min = Math.round(min); if (min < 60) return min + " min"; const h = Math.floor(min / 60), m = min % 60; return m ? `${h} h ${m} min` : `${h} h`; };
   const day = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   const hour = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -128,7 +180,7 @@
       buckets: M.pushes.map((b) => ({ t: b.t, gap: false, v: { nudges: b.nudges, wakes: b.wakes } })),
       fmtX: (x) => (short ? hour(x) : day(x)),
       fmtTip: (x) => (short ? `${day(x)}, ${hour(x)}` : day(x)),
-      fmtV: (v) => String(Math.round(v)),
+      fmtV: (v) => String(Math.round(v)), whole: true,
     });
 
     const V = M.verdicts;
@@ -154,6 +206,14 @@
       emptyText: "No goals in this window.",
     });
 
+    drawHeat();
+    drawGoals();
+    drawSnags();
+    drawAsks();
+    drawWhere();
+    drawFlow();
+    drawUse();
+
     const max = Math.max(1, ...M.sessions.map((s) => s.working_min));
     $("#rows").innerHTML = M.sessions.map((s) => `<tr data-href="session.html?id=${s.session_id}">
         <td><a class="t link-plain" href="session.html?id=${s.session_id}">${esc(s.name)}</a>${s.machine && UI.state() && UI.state().machines.length > 1 ? `<span class="s">${esc(s.machine)}</span>` : ""}</td>
@@ -164,18 +224,159 @@
     UI.hydrate();
   }
 
+  /* A cell per hour. Up to a week, a row per day; over a month the days fold into the seven
+     weekdays, so the grid stays one that can be read. */
+  const HH = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0") + ":00");
+  const one = (v) => (v >= 10 ? v.toFixed(0) : (+v.toFixed(1)).toString());
+  function drawHeat() {
+    const cells = M.hours || [], week = range === "30d", now = new Date(M.until);
+    const rows = [], at = {};
+    const put = (key, name, i, c) => {
+      let r = at[key];
+      if (!r) { r = at[key] = { name, sum: Array.from({ length: 24 }, () => ({ w: 0, m: 0, n: 0 })) }; rows.push(r); }
+      if (c) { r.sum[i].w += c.working; r.sum[i].m += c.minutes; r.sum[i].n++; }
+    };
+    if (week) ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].forEach((n, k) => put(k, n, 0, null));
+    else for (let d = new Date(new Date(M.since).setHours(0, 0, 0, 0)); d <= now; d.setDate(d.getDate() + 1)) put(d.toDateString(), d.toDateString() === now.toDateString() ? "Today" : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }), 0, null);
+    cells.forEach((c) => { const d = new Date(c.t); if (week) put((d.getDay() + 6) % 7, "", d.getHours(), c); else if (at[d.toDateString()]) put(d.toDateString(), "", d.getHours(), c); });
+    if (!week) rows.reverse(); // today on top
+    $("#heat-sub").textContent = week
+      ? "A row per weekday, a column per hour: how many sessions were working at once, on average over these 30 days."
+      : "A row per day, a column per hour: how many sessions were working at once, on average over that hour.";
+    Charts.heat($("#heat"), {
+      label: "Average number of sessions working, by hour of the day",
+      cols: HH, colEvery: 3, color: css("--s-work"), fmtV: one, rowName: week ? "Weekday" : "Day", totalName: "Agent work",
+      scaleText: (m) => `${one(m)} session${one(m) === "1" ? "" : "s"} working at once`,
+      noneText: "Not recorded",
+      emptyText: "No samples in this window yet. One is recorded every minute from now on.",
+      rows: rows.map((r) => {
+        const tot = r.sum.reduce((a, x) => a + x.w, 0);
+        return { name: r.name, total: tot ? hm(tot) : "", cells: r.sum.map((x, i) => {
+          const head = `${r.name}, ${HH[i]}–${i === 23 ? "24:00" : HH[i + 1]}`;
+          if (!x.m) return { v: null, head, note: "Nothing recorded: the supervisor was not running, or it has not happened yet" };
+          const part = x.m < 60 * x.n ? `${x.m} of ${60 * x.n} minutes recorded` : "";
+          return { v: x.w / x.m, head, note: part, lines: [[one(x.w / x.m), "sessions working at once"], [hm(x.w), week && x.n > 1 ? `of agent work, over ${x.n} days` : "of agent work"]] };
+        }) };
+      }),
+    });
+  }
+
+  function drawGoals() {
+    const T = M.done_times || [], N = M.done_nudges || [];
+    Charts.hbars($("#took"), { keep: true, color: css("--s-work"), emptyText: "No goal finished in this window.",
+      rows: ["Under 15 min", "15 to 60 min", "1 to 3 h", "3 to 8 h", "8 to 24 h", "Over a day"].map((name, i) => ({ name, value: T[i] || 0 })) });
+    Charts.hbars($("#pushed"), { keep: true, color: css("--s-nudge"), emptyText: "No goal finished in this window.",
+      rows: ["None", "1 or 2", "3 to 5", "6 to 10", "11 to 20", "Over 20"].map((name, i) => ({ name, value: N[i] || 0 })) });
+  }
+
+  const SNAGS = [["limit", "Usage limit", "a session hit its account's usage limit"], ["error", "Stopped by an error", "the API or the network failed in the middle of a turn"], ["died", "Session died", "its process went away without being closed"],
+    ["wake", "Wake-up failed", "an idle session could not be typed into, or never answered"], ["stalled", "Goal stalled", "the supervisor stopped pushing: out of nudges, or going in circles"], ["other", "Other errors", "a goal check, a restore, a restart or a Telegram message failed"]];
+  const BAD = "var(--bad-fill, var(--bad))";
+  function drawSnags() {
+    const short = range === "24h", tot = M.trouble_totals || {}, name = Object.fromEntries(SNAGS.map((x) => [x[1], x[0]]));
+    if (snag && !tot[snag]) snag = "";
+    const cur = SNAGS.find((x) => x[0] === snag);
+    Charts.hbars($("#snags"), { color: BAD, emptyText: "Nothing got in the way in this window.",
+      rows: SNAGS.map(([k, n, note]) => ({ name: n, value: tot[k] || 0, note })),
+      picked: cur ? cur[1] : "", onPick: (n) => { snag = n ? name[n] : ""; drawSnags(); } });
+    $("#snag-sub").textContent = (cur ? cur[1] + ": " + cur[2] : "Everything on the left, added up") + (short ? ", per hour." : ", per day.");
+    Charts.columns($("#snag-t"), {
+      label: (cur ? cur[1] : "Everything that got in the way") + " over time", height: 190, whole: true,
+      series: [{ key: "n", name: cur ? cur[1] : "All of them", color: BAD }],
+      buckets: (M.trouble || []).map((b) => ({ t: b.t, gap: false, v: { n: cur ? b.v[snag] || 0 : Object.values(b.v).reduce((a, x) => a + x, 0) } })),
+      fmtX: (x) => (short ? hour(x) : day(x)), fmtTip: (x) => (short ? `${day(x)}, ${hour(x)}` : day(x)), fmtV: (v) => String(Math.round(v)),
+    });
+  }
+
+  function drawAsks() {
+    const A = M.asks || { buckets: [], open: 0, median_min: -1, waited_min: 0 }, n = A.buckets.reduce((a, x) => a + x, 0);
+    $("#asks-sub").textContent = n || A.open
+      ? (A.median_min >= 0 ? `Half were answered within ${hm(A.median_min)}. ` : "") + `${hm(A.waited_min)} of waiting in all, from "needs you" to your answer.`
+      : "From a session saying it needs you to your answer.";
+    Charts.hbars($("#asks"), { keep: true, color: css("--s-held"), emptyText: "No session needed you in this window.",
+      rows: ["Under 5 min", "5 to 30 min", "30 min to 2 h", "2 to 8 h", "Over 8 h"].map((name, i) => ({ name, value: A.buckets[i] || 0 }))
+        .concat([{ name: "Still waiting", value: A.open, color: "var(--warn-fill, var(--warn))", note: "not answered yet" }]) });
+  }
+
+  function drawWhere() {
+    const key = { folder: (s) => (s.cwd || "").replace(/\/+$/, "").split("/").pop() || "No folder", agent: (s) => (s.agent === "codex" ? "Codex" : "Claude Code"), machine: (s) => s.machine || "This machine" }[by];
+    const sum = {};
+    M.sessions.forEach((s) => { if (s.working_min) sum[key(s)] = (sum[key(s)] || 0) + s.working_min; });
+    const all = Object.entries(sum).sort((a, b) => b[1] - a[1]), top = all.length > 9 ? all.slice(0, 8) : all, rest = all.slice(top.length);
+    const rows = top.map(([name, value]) => ({ name, value }));
+    if (rest.length) rows.push({ name: `${rest.length} others`, value: rest.reduce((a, x) => a + x[1], 0), color: "var(--s-off)", note: rest.map((x) => x[0]).join(", ") });
+    Charts.hbars($("#where"), { keep: true, color: css("--s-work"), fmtV: hm, rows, emptyText: "No working time recorded in this window." });
+  }
+
+  /* The task cards of the Board: how many were open at each moment, and how many have been
+     finished since the window began. Finished cards are kept for two weeks, so that is as far
+     back as this can be drawn. Session goals are not counted: they are not cards. */
+  function drawFlow() {
+    const st = UI.state();
+    if (!st) return;
+    const T = st.tasks || [], now = +new Date(M.until), hourly = range === "24h", n = hourly ? 24 : range === "7d" ? 7 : 14;
+    const t0 = new Date(now);
+    if (hourly) t0.setHours(t0.getHours() - (n - 1), 0, 0, 0); else { t0.setHours(0, 0, 0, 0); t0.setDate(t0.getDate() - (n - 1)); }
+    const made = (t) => +new Date(t.created_at), done = (t) => (t.status === "done" && t.done_at ? +new Date(t.done_at) : Infinity);
+    const open = [], fin = [];
+    for (let i = 0; i < n; i++) {
+      const end = new Date(t0); if (hourly) end.setHours(end.getHours() + i + 1); else end.setDate(end.getDate() + i + 1);
+      const at = Math.min(+end, now);
+      open.push({ t: at, v: T.filter((t) => made(t) <= at && done(t) > at).length });
+      fin.push({ t: at, v: T.filter((t) => done(t) <= at && done(t) >= +t0).length });
+    }
+    const from = hourly ? hour(t0) : day(t0);
+    $("#flow-sub").textContent = `Task cards open at the end of each ${hourly ? "hour" : "day"}, and cards finished since ${from}.` + (range === "30d" ? " Two weeks only: finished cards are kept that long." : "");
+    Charts.lines($("#flow"), {
+      label: "Task cards open, and task cards finished, over time", height: 190, whole: true,
+      series: [{ key: "open", name: "Open", color: "var(--series-1, var(--s-work))", points: open }, { key: "done", name: "Finished", color: "var(--series-3, var(--s-held))", points: fin }],
+      since: +t0 + (hourly ? 36e5 : 864e5) / 2, until: now, fmtV: (v) => String(Math.round(v)), timeHead: "At the end of",
+      fmtTip: (t) => (t === now ? "Now" : hourly ? `${day(t - 1)}, ${hour(t - 36e5)}–${hour(t)}` : new Date(t - 1).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })),
+      emptyText: "No task cards yet.",
+    });
+  }
+
+  // The account in use, Claude's and Codex's: how full its 5-hour and weekly limits were.
+  function drawUse() {
+    const box = $("#use");
+    if (!U) return;
+    const agents = ["claude", "codex"].filter((a) => U.series.some((s) => s.agent === a && s.points.length));
+    $("#use-sub").textContent = `How full the limits of the account in use were, written down every ${U.every_min} minutes. A drop to zero is a limit that reset; a jump is a change of account.`;
+    if (!agents.length) { box.innerHTML = `<div class="chart-none">Nothing recorded yet. It starts by itself once claude-swap (for Claude) or Codex is installed.</div>`; return; }
+    box.innerHTML = `<div class="mgrid" style="margin-top:0">${agents.map((a) => `<div><div class="chart-foot" style="margin:0 0 8px"><b>${a === "codex" ? "Codex" : "Claude"}</b></div><div id="use-${a}"></div></div>`).join("")}</div>`;
+    const gap = { "24h": 20, "7d": 100, "30d": 300 }[U.range] * 6e4;
+    agents.forEach((a) => {
+      const got = (w) => U.series.find((s) => s.agent === a && s.win === w) || { points: [] };
+      const of = (w) => got(w).points.map((p) => ({ t: p.t, v: p.pct, note: p.account }));
+      Charts.lines($("#use-" + a), {
+        label: `How full the 5-hour and weekly limits of the ${a === "codex" ? "Codex" : "Claude"} account in use were`,
+        series: [{ key: "5h", name: got("5 h").peak ? "5 hours, highest of the day" : "5 hours", color: "var(--series-1, var(--s-work))", points: of("5 h") }, { key: "7d", name: "7 days", color: "var(--series-2, var(--s-idle))", points: of("7 days") }].filter((s) => s.points.length),
+        since: U.since, until: U.until, max: 100, unit: "%", fmtV: (v) => String(Math.round(v)), gap: got("5 h").peak ? 36 * 36e5 : gap, height: 210,
+        ref: { v: U.low_at, name: "Low at" },
+      });
+    });
+  }
+
   async function load() {
     $("#body").style.opacity = M ? ".55" : "1"; // hold the previous render while it reloads
+    AA.usage(range).then((u) => { U = u; if (M) drawUse(); }).catch(() => {});
     try { M = await AA.metrics(range); } catch (e) { if (!M) $("#body").innerHTML = `<div class="notice bad">${icon("triangle-alert")}<div><strong>Metrics are not available.</strong> ${esc(e.message)}</div></div>`; }
     $("#body").style.opacity = "1";
     draw();
   }
-  UI.page(() => {});
+  UI.page(() => { if (M) drawFlow(); });
   $("#range").addEventListener("click", (e) => {
     const b = e.target.closest("[data-r]"); if (!b) return;
     range = b.dataset.r;
     $$("#range button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    history.replaceState(null, "", range === "24h" ? location.pathname : "?range=" + range);
     load();
+  });
+  $("#by").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-by]"); if (!b) return;
+    by = b.dataset.by;
+    $$("#by button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    drawWhere();
   });
   $("#rows").addEventListener("click", (e) => { if (e.target.closest("a")) return; const tr = e.target.closest("tr[data-href]"); if (tr) location.href = tr.dataset.href; });
   load();

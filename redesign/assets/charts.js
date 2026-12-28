@@ -1,6 +1,5 @@
 /* Agent-Agent — charts for the Metrics page. Plain SVG and DOM, no library.
-   Rules they follow: one y-axis; thin columns (24px cap) with a 4px rounded top and a square
-   baseline; a 2px surface gap between stacked segments; solid hairline grid; text in text tokens,
+   Rules they follow: one y-axis; thin square columns (24px cap); a 2px surface gap between stacked segments; solid hairline grid; text in text tokens,
    never the series colour; a legend for two or more series; a tooltip that lists every series at
    the hovered column, reachable with the arrow keys too; and a table twin for every chart.
    Series colours are the --s-* tokens in agent.css, validated for both themes. */
@@ -19,11 +18,12 @@
     return n;
   };
 
-  // 0, step, 2·step … up to a round maximum that covers max.
-  function ticks(max) {
+  // 0, step, 2·step … up to a round maximum that covers max. whole: the values are counts, so no half steps.
+  function ticks(max, whole) {
     if (!(max > 0)) return [0, 1];
     const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
-    const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) || raw; // never 2.5: counts would round to 3, 5, 8
+    let step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) || raw; // never 2.5: counts would round to 3, 5, 8
+    if (whole) step = Math.max(1, step);
     const out = [];
     for (let v = 0; v < max + step * 0.999; v += step) out.push(+v.toFixed(6));
     return out;
@@ -48,7 +48,7 @@
 
   /* Stacked columns over time.
      opt: { label, series:[{key,name,color}], buckets:[{t, gap, v:{key:number}}], fmtX(t), fmtTip(t),
-            fmtV(n), unit, gapText, emptyText } */
+            fmtV(n), unit, whole (the values are counts), height, gapText, emptyText } */
   function columns(host, opt) {
     host.textContent = "";
     host.classList.add("chart-host");
@@ -67,8 +67,8 @@
     const H = opt.height ? Math.max(84, opt.height) : narrow ? 210 : 250, L = narrow ? 30 : 40, R = narrow ? 4 : 10, T = 12, B = 26, pw = W - L - R, ph = H - T - B;
     const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label, tabindex: has ? 0 : -1 });
     host.appendChild(svg);
-    let tk = ticks(Math.max(0, ...buckets.map(total)));
-    if (H < 180 && tk.length > 3) { const top = tk[tk.length - 1]; tk = [0, top / 2, top]; } // a short chart has room for three
+    let tk = ticks(Math.max(0, ...buckets.map(total)), opt.whole);
+    if (H < 180 && tk.length > 3) { const top = tk[tk.length - 1]; tk = opt.whole && top % 2 ? [0, top] : [0, top / 2, top]; } // a short chart has room for three
     const top = tk[tk.length - 1];
     const y = (v) => T + ph - (v / top) * ph;
     tk.forEach((v) => {
@@ -95,14 +95,10 @@
         live.forEach((s, k) => {
           const v = b.v[s.key], y1 = y(acc + v), y0 = y(acc);
           acc += v;
-          const isTop = k === live.length - 1;
           const hgt = y0 - y1 - (k > 0 ? 2 : 0); // 2px surface gap between segments
           if (hgt < 0.75) return;
-          const yy = y1, x = cx - bw / 2, r = isTop ? Math.min(4, hgt, bw / 2) : 0;
-          const d = r
-            ? `M${x},${yy + hgt}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + bw - r}Q${x + bw},${yy} ${x + bw},${yy + r}V${yy + hgt}Z`
-            : `M${x},${yy + hgt}V${yy}H${x + bw}V${yy + hgt}Z`;
-          const p = el("path", { d });
+          const yy = y1, x = cx - bw / 2;
+          const p = el("path", { d: `M${x},${yy + hgt}V${yy}H${x + bw}V${yy + hgt}Z` });
           p.style.fill = s.color;
           svg.appendChild(p);
         });
@@ -291,18 +287,18 @@
       const y = T + i * rowH + (rowH - barH) / 2, len = day.end - day.d;
       day.y = y;
       svg.appendChild(el("text", { class: "day", x: L - (narrow ? 8 : 12), y: y + barH - 3, "text-anchor": "end" }, rowName(day.d)));
-      svg.appendChild(el("rect", { class: "trk", x: L, y, width: pw, height: barH, rx: 4 }));
+      svg.appendChild(el("rect", { class: "trk", x: L, y, width: pw, height: barH }));
       day.segs.forEach((s) => {
         let x = L + (pw * (s.a - day.d)) / len, w = Math.max(1.5, (pw * (s.b - s.a)) / len);
         if (w > 6) { x += 1; w -= 2; } // the gap between neighbours
         s.x = x; s.w = w;
-        svg.appendChild(el("rect", { x, y, width: w, height: barH, rx: Math.min(3, w / 2), fill: byKey[s.state].color }));
+        svg.appendChild(el("rect", { x, y, width: w, height: barH, fill: byKey[s.state].color }));
       });
       if (+day.d === +today) { const x = L + (pw * (until - day.d)) / len; svg.appendChild(el("line", { class: "now", x1: x, x2: x, y1: y - 4, y2: y + barH + 4 })); }
       svg.appendChild(el("text", { class: day.tot[main] ? "tot" : "axis", x: W - R + (narrow ? 8 : 12), y: y + barH - 3 }, day.tot[main] ? (narrow ? short : dur)(day.tot[main]) : "—"));
     });
     days.slice().reverse().forEach((day) => day.segs.forEach((s) => flat.push(s)));
-    const hi = el("rect", { class: "seg-hi", height: barH + 4, rx: 4 });
+    const hi = el("rect", { class: "seg-hi", height: barH + 4 });
     hi.style.display = "none";
     svg.appendChild(hi);
 
@@ -446,13 +442,13 @@
         if (row.sub) svg.appendChild(el("text", { class: "axis", x: L - 14, y: by + 19, "text-anchor": "end" }, cut(row.sub, 28)));
         svg.appendChild(el("text", { class: work ? "tot" : "axis", x: W - R + 14, y: by + barH - 3 }, work ? dur(work) : "—"));
       }
-      if (b > a) svg.appendChild(el("rect", { class: "trk", x: x(a), y: by, width: Math.max(2, x(b) - x(a)), height: barH, rx: 4 }));
+      if (b > a) svg.appendChild(el("rect", { class: "trk", x: x(a), y: by, width: Math.max(2, x(b) - x(a)), height: barH }));
       (row.runs || []).forEach((r) => {
         const ra = Math.max(+new Date(r.from), t0), rb = Math.min(+new Date(r.to), now);
         if (rb <= ra || !byKey[r.state]) return;
         let sx = x(ra), w = Math.max(1.5, x(rb) - x(ra));
         if (w > 6) { sx += 1; w -= 2; } // the gap between neighbours
-        svg.appendChild(el("rect", { x: sx, y: by, width: w, height: barH, rx: Math.min(3, w / 2), fill: byKey[r.state].color }));
+        svg.appendChild(el("rect", { x: sx, y: by, width: w, height: barH, fill: byKey[r.state].color }));
         flat.push({ row, type: "seg", a: ra, b: rb, state: r.state, x: sx, w, cx: sx + w / 2 });
       });
       // pushes that would land on top of each other are drawn as one shape that says how many it stands for
@@ -480,7 +476,7 @@
     else svg.appendChild(el("line", { class: "now", x1: nx, x2: nx, y1: T - 6, y2: H - B + 2 }));
     const order = { seg: 0, mark: 0, next: 0 };
     flat.sort((p, q) => rows.indexOf(p.row) - rows.indexOf(q.row) || p.cx - q.cx || order[p.type] - order[q.type]);
-    const hi = el("rect", { class: "seg-hi", rx: 4 });
+    const hi = el("rect", { class: "seg-hi" });
     hi.style.display = "none";
     svg.appendChild(hi);
 
@@ -489,7 +485,7 @@
     function show(i) {
       cur = i;
       if (i < 0) { hi.style.display = "none"; tip.hidden = true; return; }
-      const it = flat[i], box = it.type === "seg" ? { x: it.x - 2, y: it.row.y - 2, w: it.w + 4, hh: barH + 4, r: 4 } : { x: it.cx - 8, y: it.cy - 8, w: 16, hh: 16, r: 8 };
+      const it = flat[i], box = it.type === "seg" ? { x: it.x - 2, y: it.row.y - 2, w: it.w + 4, hh: barH + 4, r: 0 } : { x: it.cx - 8, y: it.cy - 8, w: 16, hh: 16, r: 8 };
       hi.setAttribute("x", box.x); hi.setAttribute("y", box.y); hi.setAttribute("width", box.w); hi.setAttribute("height", box.hh); hi.setAttribute("rx", box.r); hi.style.display = "";
       tip.textContent = "";
       const line = (color, cls, strong, text) => { const r = h("div", "ctip-r"), key = h("i", cls); if (cls === "ring") key.style.borderColor = color; else key.style.background = color; r.append(key, h("b", "", strong), h("span", "", text)); tip.appendChild(r); };
@@ -654,7 +650,7 @@
         "aria-label": `${left ? "Messages from" : "Messages to"} ${label(nd, key, set)}: ${nd.n}` });
       const kinds = new Set(pairs.filter((p) => p[key] === nd.name).map((p) => p.kind));
       const fill = left && kinds.size === 1 ? color({ kind: [...kinds][0] }) : "var(--text-3)";
-      g.appendChild(el("rect", { x, y: nd.y, width: nodeW, height: nd.h, rx: 2, fill }));
+      g.appendChild(el("rect", { x, y: nd.y, width: nodeW, height: nd.h, fill }));
       const maxCh = Math.max(4, Math.floor((lab - 22 - String(nd.n).length * 7.5 - 6) / 6.8));
       let name = label(nd, key, set);
       if (name.length > maxCh) name = name.slice(0, maxCh - 1) + "…";
@@ -824,7 +820,7 @@
     svg.style.touchAction = "pan-y";
     host.appendChild(svg);
     groups.forEach((g) => {
-      svg.appendChild(el("rect", { class: "trk", x: L, y: g.y, width: pw, height: g.h, rx: 4 }));
+      svg.appendChild(el("rect", { class: "trk", x: L, y: g.y, width: pw, height: g.h }));
       const maxCh = Math.floor((L - (g.size > 1 ? 32 : 10)) / 6.6), name = g.name.length > maxCh ? g.name.slice(0, maxCh - 1) + "…" : g.name;
       const tx = el("text", { class: "day", x: 0, y: g.y + rh / 2 + 4 }, name);
       tx.appendChild(el("title", {}, g.name)); svg.appendChild(tx);
@@ -853,8 +849,8 @@
       const big = spans.reduce((m, s) => (s[1] - s[0] > m[1] - m[0] ? s : m), spans[0]);
       spans.forEach((s) => {
         const sy = g.y + s[0] * rh + 1, sh = (s[1] - s[0] + 1) * rh - 2, x0 = x(a), xb = x(b), xn = Math.min(xb, nx);
-        if (xn > x0) it.appendChild(el("rect", { class: "ck " + (u.open ? "live" : "held"), x: x0 + 0.5, y: sy, width: Math.max(1.5, xn - x0 - 1), height: sh, rx: Math.min(3, Math.max(0.5, (xn - x0) / 2)) }));
-        if (u.open && xb > nx) it.appendChild(el("rect", { class: "ck ahead", x: nx + 1, y: sy + 0.5, width: Math.max(1, xb - nx - 1.5), height: sh - 1, rx: 3 }));
+        if (xn > x0) it.appendChild(el("rect", { class: "ck " + (u.open ? "live" : "held"), x: x0 + 0.5, y: sy, width: Math.max(1.5, xn - x0 - 1), height: sh }));
+        if (u.open && xb > nx) it.appendChild(el("rect", { class: "ck ahead", x: nx + 1, y: sy + 0.5, width: Math.max(1, xb - nx - 1.5), height: sh - 1 }));
         if (s !== big) return;
         // the name goes where there is most room: in the part held so far, or in the part ahead
         const past = xn - x0, next = u.open ? xb - nx : 0, on = next > past, room = Math.floor((Math.max(past, next) - 8) / 6);
@@ -905,5 +901,203 @@
     host.appendChild(table(["Resource", "Session", "From", "To"], flat.slice().sort((p, q) => q.a - p.a).map((f) => [f.u.resource, f.u.holder, when(f.a), (f.u.open ? "booked to " : "") + when(f.b)]), 2));
   }
 
-  window.Charts = { columns, hbars, split, hours, lanes, sankey, shares, claims, num };
+  /* A grid of square cells, stronger for more: a row per day and a column per hour, say. One hue
+     in five steps (--chart-1 to 5). A cell that was never recorded stays blank, which is not the same as none.
+     opt: { label, cols:[text], colEvery, rows:[{name, total, cells:[{v (null: not recorded), head, lines:[[strong, text]], note}]}],
+            color, fmtV, scaleText, noneText, totalName, rowName, emptyText } */
+  function heat(host, opt) {
+    host.textContent = "";
+    host.classList.add("chart-host");
+    const rows = opt.rows || [], nc = opt.cols.length, fmtV = opt.fmtV || num;
+    const seen = rows.some((r) => r.cells.some((c) => c && c.v != null));
+    if (!seen) { host.appendChild(h("div", "chart-none", opt.emptyText || "Nothing recorded yet")); return; }
+    const max = Math.max(0, ...rows.flatMap((r) => r.cells.map((c) => (c && c.v) || 0)));
+    const STEPS = [0, 18, 36, 56, 78, 100]; // none, then the five steps; the mix is what is drawn where the tokens are missing
+    const fill = (k) => (k ? `var(--chart-${k}, color-mix(in srgb, ${opt.color || "var(--s-work)"} ${STEPS[k]}%, var(--surface-3)))` : "var(--surface-3)");
+    const stepOf = (v) => (!max || !(v > 0) ? 0 : Math.min(5, Math.max(1, Math.ceil((v / max) * 5))));
+
+    const lg = h("div", "hscale"), sw = h("span", "sw");
+    STEPS.forEach((_, k) => { const i = h("i"); i.style.background = fill(k); sw.appendChild(i); });
+    lg.append(h("span", "", "0"), sw, h("span", "", opt.scaleText ? opt.scaleText(max) : fmtV(max)));
+    const none = h("span", "none"); none.append(h("i"), document.createTextNode(opt.noneText || "Not recorded")); lg.appendChild(none);
+    host.appendChild(lg);
+
+    const W = Math.max(300, Math.round(host.clientWidth) || 920), narrow = W < 560, tot = rows.some((r) => r.total);
+    const L = narrow ? 58 : 96, R = tot ? (narrow ? 54 : 92) : 6, T = tot ? 18 : 4, B = 22, rowH = narrow ? 20 : 22, pw = W - L - R, cw = pw / nc, H = T + rows.length * rowH + B;
+    const svg = el("svg", { class: "chart heat", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label, tabindex: 0 });
+    svg.style.touchAction = "pan-y";
+    host.appendChild(svg);
+    const every = narrow ? (opt.colEvery || 1) * 2 : opt.colEvery || 1;
+    opt.cols.forEach((c, i) => { if (i % every === 0) svg.appendChild(el("text", { class: "axis", x: L + i * cw + (opt.colEvery ? 0 : cw / 2), y: H - B + 16, "text-anchor": "middle" }, c)); });
+    if (tot && opt.totalName) svg.appendChild(el("text", { class: "axis", x: W - R + (narrow ? 8 : 12), y: 11 }, opt.totalName));
+    rows.forEach((r, j) => {
+      const y = T + j * rowH;
+      svg.appendChild(el("text", { class: "day", x: L - (narrow ? 8 : 12), y: y + rowH / 2 + 4, "text-anchor": "end" }, r.name));
+      r.cells.forEach((c, i) => {
+        if (!c || c.v == null) return;
+        const rc = el("rect", { x: L + i * cw + 1, y: y + 1, width: Math.max(1, cw - 2), height: rowH - 2 });
+        rc.style.fill = fill(stepOf(c.v));
+        svg.appendChild(rc);
+      });
+      if (tot) svg.appendChild(el("text", { class: r.total ? "tot" : "axis", x: W - R + (narrow ? 8 : 12), y: y + rowH / 2 + 4 }, r.total || "—"));
+    });
+    const hi = el("rect", { class: "seg-hi", width: Math.max(1, cw), height: rowH });
+    hi.style.display = "none";
+    svg.appendChild(hi);
+
+    const tip = tooltip(host);
+    let cur = null;
+    function show(j, i) {
+      const c = j >= 0 && rows[j] && rows[j].cells[i];
+      if (!c) { cur = null; hi.style.display = "none"; tip.hidden = true; return; }
+      cur = [j, i];
+      hi.setAttribute("x", L + i * cw); hi.setAttribute("y", T + j * rowH); hi.style.display = "";
+      tip.textContent = "";
+      tip.appendChild(h("div", "ctip-h", c.head || `${rows[j].name}, ${opt.cols[i]}`));
+      if (c.v == null) tip.appendChild(h("div", "ctip-note", c.note || opt.noneText || "Not recorded"));
+      else {
+        (c.lines || [[fmtV(c.v), ""]]).forEach(([b, text]) => { const row = h("div", "ctip-r"), key = h("i"); key.style.background = fill(stepOf(c.v)); row.append(key, h("b", "", b), h("span", "", text)); tip.appendChild(row); });
+        if (c.note) tip.appendChild(h("div", "ctip-note", c.note));
+      }
+      tip.hidden = false;
+      const sb = svg.getBoundingClientRect(), hb = host.getBoundingClientRect(), k = sb.width / W;
+      const px = (L + (i + 0.5) * cw) * k + (sb.left - hb.left);
+      putTip(tip, host, Math.min(Math.max(8, px - tip.offsetWidth / 2), hb.width - tip.offsetWidth - 8), sb.top - hb.top + (T + (j + 1) * rowH + 8) * k);
+    }
+    const point = (e) => {
+      const sb = svg.getBoundingClientRect();
+      const x = ((e.clientX - sb.left) / sb.width) * W, y = ((e.clientY - sb.top) / sb.height) * H;
+      const j = Math.floor((y - T) / rowH), i = Math.floor((x - L) / cw);
+      if (j < 0 || j >= rows.length || i < 0 || i >= nc) return show(-1, -1);
+      show(j, i);
+    };
+    svg.addEventListener("pointermove", point);
+    svg.addEventListener("pointerdown", point);
+    svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") show(-1, -1); });
+    svg.addEventListener("blur", () => show(-1, -1));
+    svg.addEventListener("focus", () => { if (!cur) show(0, Math.max(0, rows[0].cells.reduce((a, c, i) => (c && c.v != null ? i : a), 0))); });
+    svg.addEventListener("keydown", (e) => {
+      const d = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
+      if (e.key === "Escape") return show(-1, -1);
+      if (!d) return;
+      e.preventDefault();
+      const [j, i] = cur || [0, 0];
+      show(Math.min(rows.length - 1, Math.max(0, j + d[0])), Math.min(nc - 1, Math.max(0, i + d[1])));
+    });
+    host.appendChild(table([opt.rowName || "Row"].concat(opt.cols), rows.map((r) => [r.name].concat(r.cells.map((c) => (c && c.v != null ? fmtV(c.v) : "—"))))));
+  }
+
+  /* Lines over time on one y-axis: for a few series that are levels, not amounts to add up. A
+     hole in the readings longer than opt.gap is left open, not bridged. Each line is named at its
+     end where the ends sit apart; the legend names them always.
+     opt: { label, series:[{key,name,color,points:[{t,v,note}]}], since, until, max (the top of the axis, else from the data),
+            fmtV, unit, whole (the values are counts), ref:{v,name}, gap (ms), height, fmtTip(t), timeHead, emptyText } */
+  function lines(host, opt) {
+    host.textContent = "";
+    host.classList.add("chart-host");
+    const fmtV = opt.fmtV || num, unit = opt.unit || "";
+    const series = opt.series.map((s) => ({ ...s, pts: (s.points || []).map((p) => ({ t: +new Date(p.t), v: p.v, note: p.note })).filter((p) => Number.isFinite(p.v)).sort((a, b) => a.t - b.t) }));
+    if (!series.some((s) => s.pts.length)) { host.appendChild(h("div", "chart-none", opt.emptyText || "Nothing recorded yet")); return; }
+    if (series.length > 1 || opt.ref) { // the reference line is named here, where no line can run through its name
+      const lg = h("div", "legend");
+      series.forEach((s) => { const it = h("span"), sw = h("i"); sw.style.background = s.color; it.append(sw, document.createTextNode(s.name)); lg.appendChild(it); });
+      if (opt.ref) { const it = h("span"); it.append(h("i", "dash"), document.createTextNode(`${opt.ref.name} ${fmtV(opt.ref.v)}${unit}`)); lg.appendChild(it); }
+      host.appendChild(lg);
+    }
+    const t0 = +new Date(opt.since), t1 = +new Date(opt.until), span = Math.max(1, t1 - t0);
+    const W = Math.max(300, Math.round(host.clientWidth) || 920), narrow = W < 560;
+    const ends = series.filter((s) => s.pts.length).map((s) => ({ s, p: s.pts[s.pts.length - 1] }));
+    const endText = (e) => `${e.s.name} ${fmtV(e.p.v)}${unit}`;
+    const room = narrow ? 0 : Math.min(150, 20 + Math.max(...ends.map((e) => endText(e).length)) * 6.6);
+    const H = opt.height ? Math.max(120, opt.height) : narrow ? 200 : 230, L = narrow ? 34 : 44, R = room || 10, T = 12, B = 26, pw = W - L - R, ph = H - T - B;
+    const tk = ticks(opt.max || Math.max(0, ...series.flatMap((s) => s.pts.map((p) => p.v)), opt.ref ? opt.ref.v : 0), opt.whole), top = opt.max || tk[tk.length - 1];
+    const x = (t) => L + (pw * (Math.min(Math.max(t, t0), t1) - t0)) / span, y = (v) => T + ph - (Math.min(v, top) / top) * ph;
+    const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label, tabindex: 0 });
+    svg.style.touchAction = "pan-y";
+    host.appendChild(svg);
+    tk.filter((v) => v <= top).forEach((v) => {
+      svg.appendChild(el("line", { class: "grid" + (v ? "" : " base"), x1: L, x2: L + pw, y1: y(v), y2: y(v) }));
+      svg.appendChild(el("text", { class: "axis", x: L - 8, y: y(v) + 4, "text-anchor": "end" }, fmtV(v) + unit));
+    });
+    const tick = (t, text) => { const tx = x(t); if (tx > L + 16 && tx < L + pw - 16) svg.appendChild(el("text", { class: "axis", x: tx, y: H - 8, "text-anchor": "middle" }, text)); };
+    if (span <= 40 * 36e5) {
+      const step = narrow ? 6 : 3, d = new Date(t0); d.setMinutes(0, 0, 0);
+      for (let t = +d; t <= t1; t += 36e5) { const hr = new Date(t).getHours(); if (t >= t0 && hr % step === 0) tick(t, hr === 0 ? new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : String(hr).padStart(2, "0") + ":00"); }
+    } else {
+      const d = new Date(t0); d.setHours(24, 0, 0, 0);
+      const days = Math.round(span / 864e5), skip = Math.max(1, Math.ceil(days / (narrow ? 4 : 8)));
+      for (let i = 0; +d <= t1; d.setDate(d.getDate() + 1), i++) if (i % skip === 0) tick(+d, d.toLocaleDateString("en-GB", days > 8 ? { day: "numeric", month: "short" } : { weekday: "short", day: "numeric" }));
+    }
+    if (opt.ref) {
+      svg.appendChild(el("line", { class: "ref", x1: L, x2: L + pw, y1: y(opt.ref.v), y2: y(opt.ref.v) }));
+    }
+    const gap = opt.gap || Infinity;
+    series.forEach((s) => {
+      let d = "";
+      s.pts.forEach((p, i) => { d += (i && p.t - s.pts[i - 1].t <= gap ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1); });
+      // a reading with no neighbour would be a move and nothing drawn: give it a dot's width
+      s.pts.forEach((p, i) => { const a = i && p.t - s.pts[i - 1].t <= gap, b = i < s.pts.length - 1 && s.pts[i + 1].t - p.t <= gap; if (!a && !b) d += `M${(x(p.t) - 0.5).toFixed(1)} ${y(p.v).toFixed(1)}h1`; });
+      const path = el("path", { class: "ln", d });
+      path.style.stroke = s.color;
+      svg.appendChild(path);
+    });
+    // names at the ends, unless two would sit on each other: then the legend and the tooltip carry them
+    const apart = ends.every((a) => ends.every((b) => a === b || Math.abs(y(a.p.v) - y(b.p.v)) >= 15));
+    ends.forEach((e) => {
+      const dot = el("circle", { class: "ln-dot", cx: x(e.p.t), cy: y(e.p.v), r: 4 });
+      dot.style.fill = e.s.color;
+      svg.appendChild(dot);
+      if (room && (apart || series.length === 1)) svg.appendChild(el("text", { class: "endl", x: x(e.p.t) + 9, y: y(e.p.v) + 4 }, endText(e)));
+    });
+
+    const times = [...new Set(series.flatMap((s) => s.pts.map((p) => p.t)))].sort((a, b) => a - b);
+    const near = (s, t) => { let best = null; s.pts.forEach((p) => { if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p; }); return best && Math.abs(best.t - t) <= Math.min(gap, span / 40) ? best : null; };
+    const cross = el("line", { class: "cross", y1: T, y2: T + ph });
+    cross.style.display = "none";
+    svg.appendChild(cross);
+    const dots = series.map((s) => { const c = el("circle", { class: "ln-dot", r: 4.5 }); c.style.fill = s.color; c.style.display = "none"; svg.appendChild(c); return c; });
+    const fmtTip = opt.fmtTip || ((t) => new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
+    const tip = tooltip(host);
+    let cur = -1;
+    function show(i) {
+      cur = i;
+      if (i < 0) { cross.style.display = "none"; dots.forEach((c) => { c.style.display = "none"; }); tip.hidden = true; return; }
+      const t = times[i], tx = x(t);
+      cross.setAttribute("x1", tx); cross.setAttribute("x2", tx); cross.style.display = "";
+      tip.textContent = "";
+      tip.appendChild(h("div", "ctip-h", fmtTip(t)));
+      series.forEach((s, k) => {
+        const p = near(s, t);
+        dots[k].style.display = p ? "" : "none";
+        if (p) { dots[k].setAttribute("cx", x(p.t)); dots[k].setAttribute("cy", y(p.v)); }
+        const row = h("div", "ctip-r"), key = h("i"); key.style.background = s.color;
+        row.append(key, h("b", "", p ? fmtV(p.v) + unit : "—"), h("span", "", s.name + (p && p.note ? " · " + p.note : "")));
+        tip.appendChild(row);
+      });
+      tip.hidden = false;
+      const sb = svg.getBoundingClientRect(), hb = host.getBoundingClientRect(), px = (tx / W) * sb.width + (sb.left - hb.left);
+      putTip(tip, host, px + 12 + tip.offsetWidth > hb.width - 8 ? Math.max(8, px - 12 - tip.offsetWidth) : px + 12, sb.top - hb.top + 8);
+    }
+    const point = (e) => {
+      const sb = svg.getBoundingClientRect(), px = ((e.clientX - sb.left) / sb.width) * W;
+      if (px < L - 6 || px > L + pw + 6) return show(-1);
+      const t = t0 + ((px - L) / pw) * span;
+      let best = 0;
+      times.forEach((v, i) => { if (Math.abs(v - t) < Math.abs(times[best] - t)) best = i; });
+      show(best);
+    };
+    svg.addEventListener("pointermove", point);
+    svg.addEventListener("pointerdown", point);
+    svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") show(-1); });
+    svg.addEventListener("blur", () => show(-1));
+    svg.addEventListener("focus", () => { if (cur < 0) show(times.length - 1); });
+    svg.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") { e.preventDefault(); show(Math.max(0, (cur < 0 ? times.length : cur) - 1)); }
+      if (e.key === "ArrowRight") { e.preventDefault(); show(Math.min(times.length - 1, cur + 1)); }
+      if (e.key === "Escape") show(-1);
+    });
+    host.appendChild(table([opt.timeHead || "When"].concat(series.map((s) => s.name)), times.slice().reverse().map((t) => [fmtTip(t)].concat(series.map((s) => { const p = s.pts.find((q) => q.t === t); return p ? fmtV(p.v) + unit : "—"; })))));
+  }
+
+  window.Charts = { columns, hbars, split, hours, lanes, sankey, shares, claims, heat, lines, num };
 })();

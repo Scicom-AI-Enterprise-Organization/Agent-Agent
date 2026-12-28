@@ -31,6 +31,8 @@ type sessionMetric struct {
 	SessionID  string `json:"session_id"`
 	Name       string `json:"name"`
 	Machine    string `json:"machine"`
+	Cwd        string `json:"cwd"`
+	Agent      string `json:"agent"`
 	WorkingMin int    `json:"working_min"`
 	IdleGoal   int    `json:"idle_goal_min"`
 	Nudges     int    `json:"nudges"`
@@ -99,10 +101,19 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	pmap := map[time.Time]*pushBucket{}
 	pushes := []*pushBucket{}
+	tmap := map[time.Time]*troubleBucket{} // what went wrong, on the same clock
+	trouble := []*troubleBucket{}
+	troubleAll := map[string]int{}
+	for _, k := range troubleKinds {
+		troubleAll[k] = 0
+	}
 	for t := trunc(since); !t.After(now); {
 		b := &pushBucket{T: t}
 		pmap[t] = b
 		pushes = append(pushes, b)
+		tb := &troubleBucket{T: t, V: map[string]int{}}
+		tmap[t] = tb
+		trouble = append(trouble, tb)
 		if pushStep >= 24*time.Hour {
 			t = t.AddDate(0, 0, 1)
 		} else {
@@ -119,7 +130,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	var nudges, wakes, checksPass, checksAll int
 	rows, err = db.Query(ctx, `SELECT COALESCE(session_id,''), kind, detail, created_at FROM events
-		WHERE kind IN ('nudge','wake','verdict','check') AND created_at >= $1`, since)
+		WHERE kind IN ('nudge','wake','verdict','check','limited','stop_failure','dead','wake_failed','goal_stalled',
+			'judge_error','restore_failed','restart_failed','telegram_failed') AND created_at >= $1`, since)
 	if err != nil {
 		fail(err)
 		return
@@ -159,6 +171,13 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(detail, "pass") {
 				checksPass++
 			}
+		default:
+			if k := troubleKind(kind, detail); k != "" {
+				troubleAll[k]++
+				if b := tmap[trunc(at)]; b != nil {
+					b.V[k]++
+				}
+			}
 		}
 	}
 	rows.Close()
@@ -166,7 +185,10 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	// how goals ended in this window, and how long the finished ones took
 	outcomes := map[string]int{"done": 0, "blocked": 0, "stalled": 0, "cancelled": 0, "active": 0}
 	var doneMins []float64
-	rows, err = db.Query(ctx, `SELECT session_id, status, extract(epoch FROM (updated_at - created_at)) / 60
+	doneTimes, doneNudges := make([]int, len(doneMinEdges)+1), make([]int, len(doneNudgeEdges)+1)
+	rows, err = db.Query(ctx, `SELECT session_id, status, extract(epoch FROM (updated_at - created_at)) / 60,
+		CASE WHEN status='done' THEN (SELECT count(*) FROM events e WHERE e.session_id=goals.session_id AND e.kind='nudge'
+			AND e.created_at BETWEEN goals.created_at AND goals.updated_at) ELSE 0 END
 		FROM goals WHERE status IN ('active','paused') OR (status IN ('done','blocked','stalled','cancelled') AND updated_at >= $1)`, since)
 	if err != nil {
 		fail(err)
@@ -175,7 +197,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var sid, status string
 		var mins float64
-		if err := rows.Scan(&sid, &status, &mins); err != nil {
+		var pushed int
+		if err := rows.Scan(&sid, &status, &mins, &pushed); err != nil {
 			rows.Close()
 			fail(err)
 			return
@@ -186,17 +209,22 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		outcomes[status]++
 		if status == "done" {
 			doneMins = append(doneMins, mins)
+			doneTimes[bucketOf(doneMinEdges, mins)]++
+			doneNudges[bucketOf(doneNudgeEdges, float64(pushed))]++
 			sm(sid).Done++
 		}
 	}
 	rows.Close()
-	sort.Float64s(doneMins)
-	medianDone := -1.0
-	if n := len(doneMins); n > 0 {
-		medianDone = doneMins[n/2]
-		if n%2 == 0 {
-			medianDone = (doneMins[n/2-1] + doneMins[n/2]) / 2
-		}
+	medianDone := median(doneMins)
+	hours, err := s.workHours(ctx, since, now)
+	if err != nil {
+		fail(err)
+		return
+	}
+	asks, err := s.askStats(ctx, since, now)
+	if err != nil {
+		fail(err)
+		return
 	}
 
 	var workingMin, idleGoalMin int
@@ -233,7 +261,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		if x.WorkingMin+x.IdleGoal+x.Nudges+x.Wakes+x.Done == 0 {
 			continue
 		}
-		if err := db.QueryRow(ctx, `SELECT name, machine FROM sessions WHERE id=$1`, id).Scan(&x.Name, &x.Machine); err != nil {
+		if err := db.QueryRow(ctx, `SELECT name, machine, cwd, agent FROM sessions WHERE id=$1`, id).Scan(&x.Name, &x.Machine, &x.Cwd, &x.Agent); err != nil {
 			continue
 		}
 		sessions = append(sessions, x)
@@ -250,6 +278,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		"range": rng, "since": since, "until": now, "first_sample": first,
 		"activity_step_min": int(actStep.Minutes()), "push_step_hours": int(pushStep.Hours()),
 		"activity": activity, "pushes": pushes, "verdicts": verdicts, "outcomes": outcomes, "sessions": sessions,
+		"hours": hours, "trouble": trouble, "trouble_totals": troubleAll, "asks": asks,
+		"done_times": doneTimes, "done_nudges": doneNudges,
 		"totals": map[string]any{
 			"working_min": workingMin, "idle_goal_min": idleGoalMin, "nudges": nudges, "wakes": wakes,
 			"goals_done": outcomes["done"], "median_done_min": medianDone,

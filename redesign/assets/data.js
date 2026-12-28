@@ -248,6 +248,15 @@
     tk(39, "Add the three new currencies", "done", "search-index", "/Users/alex/code/search", "search-index", 160, "", 160),
     tk(40, "Log viewer: follow mode", "done", "log-viewer", "/Users/alex/code/log-viewer", "you", 700, "", 700),
   ];
+  // older cards, finished over the last two weeks, so the board's chart has a history
+  [["Move the price tests to the new runner", "checkout-tests", TTS, 2], ["Search: drop the old index", "search-index", "/Users/alex/code/search", 3], ["Storefront: fix the empty basket page", "storefront-scenarios", TMV, 4],
+    ["Admin: port the Orders page", "admin-redesign", "/Users/alex/code/admin", 6], ["Release notes for 2.4", "release-cli", "/Users/alex/code/release-cli", 7], ["Staging: renew the certificate", "staging-network", "/Users/alex/code/infra", 9],
+    ["Checkout: cache the tax lookup", "checkout-speed", TTS, 11]].forEach(([title, owner, folder, days], i) => {
+    const t = tk(30 - i, title, "done", owner, folder, owner, days * 1440 + 200, "", days * 1440 + 200);
+    t.created_at = ago((days + 1 + (i % 3)) * 1440 + 500);
+    tasks.push(t);
+  });
+  tasks.forEach((t, i) => { if (t.status !== "done") t.created_at = ago((1 + ((i * 2) % 9)) * 1440 + 90); }); // open cards were not all added today
   const dgSession = (name, o) => Object.assign({ session_id: sid(name), name, machine: byName[name].machine, status: byName[name].status, done: [], blocked: [], stalled: [], paused: [], active: null, progress: [], nudges: 0, wakes: 0, working_min: 0, messages: 0 }, o);
   const digestBody = {
     day: new Date(now).toISOString().slice(0, 10), since: ago(1440 + 175), until: ago(175),
@@ -292,12 +301,32 @@
     const working_min = Math.round(activity.reduce((a, b) => a + b.working * b.minutes, 0));
     const idle_goal_min = Math.round(activity.reduce((a, b) => a + b.idle_goal * b.minutes, 0));
     const share = [["checkout-speed", .31], ["storefront-scenarios", .22], ["search-index", .17], ["admin-redesign", .12], ["staging-network", .08], ["release-cli", .06], ["log-viewer", .04]];
+    // the same shape of day as a grid of hours: busy from the morning to late evening, quieter at the weekend
+    const hours = [], h0 = new Date(now - span * 60000); h0.setMinutes(0, 0, 0);
+    for (let t = h0.getTime(); t <= now; t += 3600000) {
+      const d = new Date(t), h = d.getHours(), wk = [0, 6].includes(d.getDay());
+      if (range === "24h" ? h >= 2 && h < 5 : rnd() < 0.05) continue; // the laptop was shut
+      const level = (h >= 9 && h < 19 ? 3.2 : h >= 19 ? 2.1 : h >= 7 ? 1.4 : 0.5) * (wk ? 0.45 : 1) * (0.55 + rnd() * 0.9);
+      const minutes = t + 3600000 > now ? Math.max(1, Math.round((now - t) / 60000)) : 60;
+      hours.push({ t: new Date(t).toISOString(), minutes, working: Math.round(level * minutes) });
+    }
+    const trouble = pushes.map((b) => {
+      const v = {}, tries = range === "24h" ? 1 : 6;
+      [["limit", .05], ["error", .09], ["died", .02], ["wake", .06], ["stalled", .03], ["other", .04]].forEach(([key, p]) => { let n = 0; for (let i = 0; i < tries; i++) if (rnd() < p) n++; if (n) v[key] = n; });
+      return { t: b.t, v };
+    });
+    const trouble_totals = { limit: 0, error: 0, died: 0, wake: 0, stalled: 0, other: 0 };
+    trouble.forEach((b) => Object.entries(b.v).forEach(([key, n]) => { trouble_totals[key] += n; }));
+    const spread = (n, w) => { const out = w.map((x) => Math.floor(n * x)); out[1] += n - out.reduce((a, x) => a + x, 0); return out; };
+    const done = Math.round(2 * scale), asked = Math.round(3 * scale);
     return Promise.resolve({
+      hours, trouble, trouble_totals, done_times: spread(done, [.1, .25, .3, .2, .1, .05]), done_nudges: spread(done, [.15, .3, .25, .18, .09, .03]),
+      asks: { buckets: spread(asked, [.3, .3, .2, .15, .05]), open: 1, median_min: 14, waited_min: Math.round(95 * scale) + 48 },
       range, since: new Date(now - span * 60000).toISOString(), until: new Date(now).toISOString(), first_sample: ago(60 * 24 * 9),
       activity_step_min: step, push_step_hours: pstep / 60, activity, pushes,
       verdicts: { continue: nudges, done: Math.round(2 * scale), waiting: Math.round(7 * scale), needs_user: Math.round(1.4 * scale) },
       outcomes: { done: Math.round(2 * scale), blocked: 1, stalled: Math.max(1, Math.round(0.4 * scale)), cancelled: Math.round(0.3 * scale), active: 4 },
-      sessions: share.map(([name, f], i) => ({ session_id: sid(name), name, machine: byName[name].machine, working_min: Math.round(working_min * f), idle_goal_min: Math.round(idle_goal_min * f), nudges: Math.round(nudges * f), wakes: Math.round(wakes * f), done: i < 2 ? Math.round(scale) : i === 5 ? 1 : 0 })),
+      sessions: share.map(([name, f], i) => ({ session_id: sid(name), name, machine: byName[name].machine, cwd: byName[name].cwd, agent: byName[name].agent || "claude", working_min: Math.round(working_min * f), idle_goal_min: Math.round(idle_goal_min * f), nudges: Math.round(nudges * f), wakes: Math.round(wakes * f), done: i < 2 ? Math.round(scale) : i === 5 ? 1 : 0 })),
       totals: { working_min, idle_goal_min, nudges, wakes, goals_done: Math.round(2 * scale), median_done_min: 147, checks_pass: Math.round(3 * scale), checks: Math.round(19 * scale) },
     });
   }
@@ -308,6 +337,51 @@
     pending: [{ pid: 4242, cwd: "/Users/alex/code/newsletter", started: ago(6), host: "vscode", agent: "codex" }],
     settings, sessions, goals, messages, events, machines, board, tasks, locks, limits, rules, rules_unread: [sid("log-viewer"), sid("checkout-tests")], rule_checks: ruleChecks, rule_check: { busy: [], error: "" }, waiting, digests, telegram,
     stats: { nudges_24h: 38, wakes_24h: 5, messages_24h: 6, goals_done_7d: 9, restored_last_boot: 3 },
+  };
+
+  // How full the account in use was: the 5 hours fill up and start again, the week climbs. Invented.
+  const usage = (range) => {
+    range = ["7d", "30d"].includes(range) ? range : "24h";
+    const MIN = 60000, span = { "24h": 1440, "7d": 10080, "30d": 43200 }[range], step = { "24h": 5, "7d": 30, "30d": 120 }[range];
+    const t1 = Math.floor(now / (5 * MIN)) * 5 * MIN, since = t1 - span * MIN, iso = (t) => new Date(t).toISOString();
+    const lines = (agent, account, seed, burn) => {
+      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const five = [], week = [];
+      let f = 0, w = 0, fEnd = 0, t = t1 - Math.ceil((Math.max(span, 8 * 1440) * MIN) / (step * MIN)) * step * MIN, wEnd = t + (2 + rnd() * 3) * 1440 * MIN;
+      for (; t <= t1; t += step * MIN) {
+        const h = new Date(t).getHours(), on = h >= 8 && h < 23;
+        if (fEnd && t >= fEnd) { f = 0; fEnd = 0; }
+        if (t >= wEnd) { w = 0; wEnd += 7 * 1440 * MIN; }
+        const use = Math.min(100 - f, (on ? 0.3 + rnd() * 1.4 : rnd() < 0.1 ? 0.3 : 0) * burn * step);
+        if (use && !fEnd) fEnd = t + 300 * MIN; // the five hours start with the first use
+        f += use; w = Math.min(100, w + use * 0.045);
+        if (t < since || (range === "24h" && h >= 2 && h < 5)) continue; // before the window, or the laptop was shut
+        five.push({ t: iso(t), pct: Math.round(f), account }); week.push({ t: iso(t), pct: Math.round(w), account });
+      }
+      if (range !== "30d") return [{ agent, win: "5 h", peak: false, points: five }, { agent, win: "7 days", peak: false, points: week }];
+      const top = {}; // over a month the five hours are each day's highest reading
+      five.forEach((p) => { const d = new Date(p.t).toDateString(); if (!top[d] || p.pct >= top[d].pct) top[d] = p; });
+      return [{ agent, win: "5 h", peak: true, points: Object.values(top) }, { agent, win: "7 days", peak: false, points: week }];
+    };
+    return Promise.resolve({ range, since: iso(since), until: iso(t1), low_at: 90, every_min: 5, series: lines("claude", "personal", 311, 0.2).concat(lines("codex", "me@example.com", 977, 0.27)) });
+  };
+
+  // Events per hour or per day for the Activity page: a working day's shape, thinner for a search.
+  const eventhist = (q) => {
+    const range = ["7d", "30d"].includes(q.range) ? q.range : "24h", hourly = range === "24h", n = { "24h": 24, "7d": 7, "30d": 30 }[range], step = hourly ? 3600000 : 86400000;
+    const end = new Date(now); if (hourly) end.setMinutes(0, 0, 0); else end.setHours(0, 0, 0, 0);
+    let seed = 1789; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const text = (q.q || "").toLowerCase(), one = !!q.session || (!!text && sessions.some((s) => s.name.includes(text)));
+    const MIX = [["verdict", 5], ["nudge", 3.4], ["wake", .7], ["wake_planned", .6], ["check", .8], ["progress", 1.1], ["goal_set", .25], ["goal_done", .2], ["goal_blocked", .08], ["message", 1.3], ["delivered", 1.2], ["claimed", .3], ["released", .3], ["board", .15], ["task", .4], ["start", .1], ["resumed", .08], ["restored", .05], ["limited", .04], ["telegram_sent", .25], ["telegram_received", .12]];
+    const buckets = [];
+    for (let i = n - 1; i >= 0; i--) {
+      const t = end.getTime() - i * step, d = new Date(t), h = d.getHours();
+      const level = hourly ? (h >= 2 && h < 5 ? 0 : h >= 8 && h < 23 ? 1 : 0.35) : [0, 6].includes(d.getDay()) ? 9 : 17;
+      const kinds = {};
+      MIX.forEach(([k, w]) => { const v = Math.round(level * w * (0.4 + rnd() * 1.2) * (one ? 0.12 : 1)); if (v && (!text || one || (k + " " + k.replace(/_/g, " ")).includes(text))) kinds[k] = v; });
+      buckets.push({ t: new Date(t).toISOString(), kinds });
+    }
+    return Promise.resolve({ range, since: buckets[0].t, until: new Date(now).toISOString(), step_min: step / 60000, buckets });
   };
 
   // Paged events. The mock pads each session with older history so the pager has pages.
@@ -529,6 +603,8 @@
     state: () => Promise.resolve(STATE),
     metrics,
     events: eventsPage,
+    eventhist,
+    usage,
     timeline,
     goalview,
     msgstats,

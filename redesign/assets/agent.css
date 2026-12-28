@@ -911,3 +911,17 @@ button.hb.off { opacity: .35; }
   .pv-card { padding: 16px; } .pv-f { padding: 0 16px 14px; } .pv-m { padding: 0 16px 16px; } .pv-m .row3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pv-m .f { grid-column: 1 / -1; grid-row: 1; }
   .pv-r { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; } .pv-r > span:nth-child(2) { grid-column: 1 / -1; grid-row: 2; } .pv-msgs { padding: 0 16px 14px; }
 }
+
+/* ── more charts: a heat grid and lines ── */
+.hscale { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 10px; font-size: 12px; color: var(--text-3); }
+.hscale .sw { display: flex; gap: 2px; } .hscale .sw i { display: block; width: 14px; height: 10px; }
+.hscale .none { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; } .hscale .none i { display: block; width: 14px; height: 10px; box-shadow: inset 0 0 0 1px var(--border-strong); }
+.chart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .ln-dot { stroke: var(--surface); stroke-width: 2; }
+.chart .ref { stroke: var(--text-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart .cross { stroke: var(--border-strong); stroke-width: 1; }
+.chart text.endl { font: 500 12px var(--font-sans); fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.chart-foot { margin-top: 10px; font-size: 12px; color: var(--text-3); }
+.chart-foot b { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.hb-track b { white-space: nowrap; }
+.legend i.dash { height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--text-2); }

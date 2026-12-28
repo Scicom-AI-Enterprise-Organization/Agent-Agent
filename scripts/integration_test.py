@@ -615,6 +615,13 @@ try:
     ok(d["total"] == 65 and d["all"] == 130 and d["kinds"] == {"nudge": 65, "verdict": 65} and all(e["kind"] == "nudge" for e in d["events"]), "a kind filter narrows the pages, and each kind is counted for the chips", (d["total"], d["all"], d["kinds"]))
     d = get(7799, "/api/events?q=PROJA&kinds=verdict&limit=5")
     ok(d["total"] >= 65 and get(7799, "/api/events?q=no+such+thing+100%25")["total"] == 0, "the search reads the session name too, in any case, and a % is only a %", d["total"])
+    h = get(7799, "/api/eventhist?range=24h&q=page+test+row")
+    ok(len(h["buckets"]) == 24 and sum(sum(b["kinds"].values()) for b in h["buckets"]) == 130 and {k for b in h["buckets"] for k in b["kinds"]} == {"nudge", "verdict"},
+       "events over time: an hour a column, the same search, every kind counted", [b["kinds"] for b in h["buckets"][-3:]])
+    for rng, n in (("7d", 7), ("30d", 30)):
+        h = get(7799, "/api/eventhist?range=%s&q=page+test+row" % rng)
+        ok(len(h["buckets"]) == n and sum(h["buckets"][-1]["kinds"].values()) + sum(h["buckets"][-2]["kinds"].values()) == 130, rng + ": a day a column, the newest last", len(h["buckets"]))
+    ok(sum(sum(b["kinds"].values()) for b in get(7799, "/api/eventhist?q=no+such+thing+100%25")["buckets"]) == 0, "and nothing where nothing matches")
     sql("delete from events where detail like 'page test row %'")
 
     print("digest and metrics")
@@ -626,6 +633,28 @@ try:
     ok(m["totals"]["working_min"] == 160 and m["totals"]["nudges"] >= 4, "metrics count working minutes and nudges", m["totals"])
     ok(len(m["activity"]) >= 48 and any(b["working"] > 0 for b in m["activity"]) and any(b["minutes"] == 0 for b in m["activity"]), "activity has data where there are samples and gaps where there are none")
     ok(m["outcomes"]["stalled"] == 1 and m["outcomes"]["done"] >= 1, "outcomes are counted", m["outcomes"])
+    ok(sum(c["working"] for c in m["hours"]) == 160 and all(0 < c["minutes"] <= 60 for c in m["hours"]) and 4 <= len(m["hours"]) <= 5, "the work is counted hour by hour too", m["hours"])
+    ok(sum(m["done_times"]) == m["outcomes"]["done"] == sum(m["done_nudges"]) and len(m["done_times"]) == 6, "every finished goal is in one bar of how long it took and of how much pushing", (m["done_times"], m["done_nudges"]))
+    ok(any(s["cwd"] and s["agent"] for s in m["sessions"]), "a session's folder and agent come with its numbers", m["sessions"][:2])
+    sql("insert into events (session_id, kind, detail, created_at) values ('%s','limited','hit a usage limit, chart test', now()), ('%s','limited','still at its usage limit, chart test', now()), ('%s','stop_failure','chart test', now()), "
+        "('%s','wake_failed','chart test', now()), ('chart-test-1','goal_blocked','chart test', now() - interval '45 minutes'), ('chart-test-1','goal_reopened','chart test', now() - interval '25 minutes')" % (A, A, A, A))
+    m2 = get(7799, "/api/metrics?range=24h")
+    grew = {k: m2["trouble_totals"][k] - m["trouble_totals"][k] for k in m["trouble_totals"]}
+    ok(grew == {"limit": 1, "error": 1, "died": 0, "wake": 1, "stalled": 0, "other": 0}, "what got in the way is counted by kind, a limit that is still on only once", grew)
+    ok(sum(sum(b["v"].values()) for b in m2["trouble"]) == sum(m2["trouble_totals"].values()) and m2["trouble_totals"]["stalled"] >= 1, "and laid out over time", m2["trouble_totals"])
+    ok(m2["asks"]["buckets"][1] == m["asks"]["buckets"][1] + 1 and m2["asks"]["waited_min"] >= m["asks"]["waited_min"] + 19, "a wait for the user is measured from the question to the answer", (m["asks"], m2["asks"]))
+    sql("delete from events where detail like '%chart test%'")
+    lap = sql("select machine from sessions where id='%s'" % A)
+    sql("insert into usage_samples (at, machine, agent, account, win, pct) select now() - (i * 5 || ' minutes')::interval, '%s', 'claude', 'chart@example.com', w, case when w = '5 h' then (i * 7) %% 100 else 40 end "
+        "from generate_series(0, 287) i, unnest(array['5 h','7 days']) w" % lap)
+    u = get(7799, "/api/usage?range=24h")
+    five = [s for s in u["series"] if s["agent"] == "claude" and s["win"] == "5 h"]
+    ok(len(five) == 1 and len(five[0]["points"]) >= 287 and not five[0]["peak"] and u["low_at"] == 90, "how full the account in use was: every reading of the last day", (len(u["series"]), u["low_at"]))
+    u = get(7799, "/api/usage?range=30d")
+    five = [s for s in u["series"] if s["agent"] == "claude" and s["win"] == "5 h"][0]
+    week = [s for s in u["series"] if s["agent"] == "claude" and s["win"] == "7 days"][0]
+    ok(five["peak"] and len(five["points"]) <= 2 and max(p["pct"] for p in five["points"]) >= 99 and 10 <= len(week["points"]) <= 14, "over a month the 5 hours are each day's highest, the week one reading per two hours", (len(five["points"]), len(week["points"])))
+    sql("delete from usage_samples where account='chart@example.com'")
     # last here, because an answer from the human reopens goals
     hook(7799, "UserPromptSubmit", A, proj, prompt="go on")
     op(7799, "send", {"to": "all", "message": "from the human"})

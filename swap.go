@@ -276,6 +276,7 @@ type swapWatch struct {
 	claude, codex usePace
 	claudeOut     time.Time
 	codexOut      time.Time
+	usageAt       time.Time // when the accounts' usage was last written down (insight.go)
 }
 
 func fiveHour(list []acctUse, now time.Time) (string, float64, bool) {
@@ -337,6 +338,7 @@ func (s *Server) watchAccounts(ctx context.Context) {
 		}
 		s.codexRefresh(ctx, false)
 		now := time.Now()
+		s.recordUsage(ctx, now, map[string][]acctUse{"claude": claudeUse(claude), "codex": s.codexUse()})
 		s.swapMu.Lock()
 		if k, p, ok := fiveHour(claudeUse(claude), now); ok {
 			s.swap.claudeOut = s.swap.claude.add(k, p, now)

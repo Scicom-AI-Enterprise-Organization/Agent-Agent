@@ -12,7 +12,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUPS = [["session page", "rules page"], ["send dialog", "messages page", "claude and codex page"],  # the page lists what the dialog sent
-          ["claude accounts"], ["activity page", "folders"], ["sessions page", "goals page"], ["task board", "storage", "resources page", "rename"], ["sessions map"]]
+          ["claude accounts"], ["activity page", "folders"], ["sessions page", "goals page"], ["task board", "storage", "resources page", "rename"], ["sessions map", "metrics page"]]
 if len(sys.argv) < 3:
     runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
     outs = [r.communicate()[0] for r in runs]
@@ -330,7 +330,11 @@ try:
         def pg(which):
             return "(() => { const b = document.querySelector('#pager [data-pg=\"%s\"]'); if (!b || b.disabled) return 'no button'; b.click(); return 'clicked'; })()" % which
         CHIP = "(() => { document.querySelector('#chips [data-f=\"nudges\"]').click(); return 'clicked'; })()"
-        v, log = browse("activity.html", PAGE, pg("1"), PAGE, pg("1"), PAGE, pg("first"), PAGE, CHIP, PAGE)
+        HIST = "(() => [document.querySelectorAll('#hist svg.chart').length, [...document.querySelectorAll('#hist .tview td.num')].reduce((a, x) => a + +x.textContent.replace(/,/g, ''), 0), document.querySelector('#hist-sub').textContent].join(' / '))()"
+        WEEK = "(() => { document.querySelector('#hrange [data-r=\"7d\"]').click(); return 'clicked'; })()"
+        ROWS = "(() => document.querySelectorAll('#hist .tview tbody tr').length)()"
+        v, log = browse("activity.html", PAGE, pg("1"), PAGE, pg("1"), PAGE, pg("first"), PAGE, CHIP, PAGE, HIST, WEEK, ROWS)
+        ok(v[9].startswith("1 / 130 / Nudges & checks per hour") and v[11] == 7, "the chart above the list counts the same events, follows the filter, and goes to days", v[9:])
         ok("EXCEPTION" not in log and v[0].startswith("50 / row 1 / 1–50 of 130") and "Page 1 of 3" in v[0], "the Activity page shows fifty events and a pager", (v, log))
         flat, log = browse("activity.html", "(() => { const r = [...document.querySelectorAll('#tl .ev')].map((e) => e.getBoundingClientRect()), l = document.querySelector('#tl').parentElement.getBoundingClientRect(); return r.length + ' / ' + r.every((x) => x.height < 60 && x.width > l.width - 8 && x.bottom <= l.bottom) })()")
         ok(flat == ["50 / true"], "every event is a flat row as wide as its card", (flat, log))
@@ -361,6 +365,28 @@ try:
         for size in ((1440, 900), (390, 844)):
             v, log = browse("pairs.html", "document.documentElement.scrollWidth <= innerWidth", size=size)
             ok(v == [True], "nothing runs off the page at %d px" % size[0], v)
+    if section("metrics page"):
+        mach = sql("select machine from sessions where id='%s'" % SID)
+        sql("insert into samples (at, session_id, machine, status, has_goal) select date_trunc('minute', now()) - (i || ' minutes')::interval, '%s', '%s', case when i %% 3 = 0 then 'idle' else 'busy' end, true from generate_series(1, 180) i" % (SID, mach))
+        sql("insert into events (session_id, kind, detail) values ('%s','limited','hit a usage limit, resuming at 14:00'), ('%s','stop_failure','API Error: 529'), ('%s','stop_failure','API Error: 529')" % (SID, SID, SID))
+        sql("insert into usage_samples (at, machine, agent, account, win, pct) select now() - (i * 5 || ' minutes')::interval, '%s', 'claude', 'me@example.com', w, case when w = '5 h' then (i * 7) %% 100 else 40 end from generate_series(0, 100) i, unnest(array['5 h','7 days']) w" % mach)
+        sql("insert into tasks (title, status, folder, by_name) values ('draw the charts', 'todo', '/tmp/clickproj', 'you')")
+        DRAWN = "(() => ['act', 'heat', 'push', 'snag-t', 'flow', 'use-claude'].map((k) => k + ':' + document.querySelectorAll('#' + k + ' svg.chart').length).join(' ') + ' ' + ['took', 'pushed', 'snags', 'asks', 'where'].map((k) => k + ':' + document.querySelectorAll('#' + k + ' .hbars, #' + k + ' .chart-none').length).join(' '))()"
+        CELLS = "(() => [...document.querySelectorAll('#heat svg rect')].filter((r) => !r.classList.contains('seg-hi')).length + ' cells, ' + document.querySelectorAll('#heat .tview tbody tr').length + ' days')()"
+        SNAGS = "(() => [...document.querySelectorAll('#snags .hb')].map((b) => b.querySelector('.hb-name').textContent + '=' + b.querySelector('b').textContent).slice(0, 2).join(' ') + ' / ' + document.querySelector('#snag-sub').textContent)()"
+        PICK = "(() => { const b = [...document.querySelectorAll('#snags .hb')].find((x) => x.textContent.includes('Usage limit')); if (!b) return 'no bar'; b.click(); return 'clicked'; })()"
+        WHERE = "(() => [...document.querySelectorAll('#where .hb-name')].map((x) => x.textContent).join(','))()"
+        AGENT = "(() => { document.querySelector('#by [data-by=\"agent\"]').click(); return 'clicked'; })()"
+        USE = "(() => [...document.querySelectorAll('#use-claude .legend span')].map((x) => x.textContent).join('|'))()"
+        FLOW = "(() => [...document.querySelectorAll('#flow .endl')].map((x) => x.textContent).join('|'))()"
+        v, log = browse("metrics.html", DRAWN, CELLS, SNAGS, PICK, SNAGS, WHERE, AGENT, WHERE, USE, FLOW, size=(1400, 900))
+        ok("EXCEPTION" not in log and v[0] == "act:1 heat:1 push:1 snag-t:1 flow:1 use-claude:1 took:1 pushed:1 snags:1 asks:1 where:1", "the Metrics page draws every chart", (v[:1], log[-600:]))
+        ok(re.match(r"[3-5] cells, 2 days", v[1] or ""), "a cell for every hour that was sampled, a row a day", v[1])
+        ok(v[2].startswith("Stopped by an error=2 Usage limit=1 / Everything on the left") and v[3] == "clicked" and "/ Usage limit: a session hit" in v[4], "what got in the way is ranked, and picking one shows when it happened", v[2:5])
+        ok(v[5].split(",")[0] == "clickproj" and v[7].split(",")[0] == "Claude Code", "the work is added up by folder, and by agent, the most first", v[5:8])
+        ok(v[8] == "5 hours|7 days|Low at 90%" and v[9] == "Open 1|Finished 0", "the limits of the account in use and the cards on the board are drawn as lines", v[8:])
+        v, log = browse("metrics.html?range=30d", "(() => document.querySelector('#range [aria-pressed=true]').textContent + ' / ' + document.querySelectorAll('#heat .tview tbody tr').length + ' / ' + [...document.querySelectorAll('#use-claude .legend span')].map((x) => x.textContent)[0])()")
+        ok(v == ["30 days / 7 / 5 hours, highest of the day"] and "EXCEPTION" not in log, "the range is in the address; a month is seven weekdays", (v, log[-300:]))
 
     if section("folders"):
         post("/hook", {"input": dict(hook_event_name="SessionStart", session_id="eeeeeeee-0000-0000-0000-0000000000c5", cwd="/tmp/clickproj", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})

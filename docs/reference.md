@@ -239,9 +239,9 @@ or **Open dashboard** in the menu bar.
 | **Resources** | who uses which GPU, node or service, grouped by box, who is waiting in line, and recent use |
 | **Rules** | what every agent has to follow, how many have read it, and who follows it |
 | **Claude and Codex** | how much each improved the other's work and how often it was right, by folder and by day, and every point with the messages it is from |
-| **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, nudges and wake-ups over time, how checks concluded, how goals ended, per session |
+| **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, at which hours of the day the sessions work (a grid of days and hours; over 30 days, of weekdays and hours), nudges and wake-ups over time, how checks concluded, how goals ended, how long finished goals took and how many nudges they needed, what got in the way (usage limits, errors, sessions that died, wake-ups that failed, stalled goals: pick one to see when), how long sessions waited for your answer, where the work went by folder, agent or machine, the board's cards open and finished, how fast the 5-hour and weekly limits of the account in use fill, and the numbers per session. The range is in the address (`?range=7d`) |
 | **Digest** | the daily summary, and the last 24 hours on demand |
-| **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram |
+| **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram; above it, events per hour or per day, following the search and the filter |
 | **Settings** | everything below, storage to clear, plus Telegram and the list of machines |
 
 Goals, Messages and Resources stay within about a screen and a half: long lists scroll inside their own card. On a small window or a phone the cards stack.
@@ -373,7 +373,7 @@ While the database is unreachable (the Mac is asleep, say), the other machines' 
 - **Typing into a session** is only done when it is idle at its prompt. In VS Code this goes through the extension (job files in `~/.agent-agent/send` and `~/.agent-agent/pending`); Terminal.app and iTerm are driven with AppleScript, tmux with `send-keys`.
 - **Terminal tabs** are named after their sessions (`AA_TERMINAL_TITLES`, on by default): when a session starts or is reopened, when it is renamed, and for every live session with **Name terminals** on the Sessions page or `agent-agent rename --terminals all`. VS Code can only rename the active terminal, so the extension (2.1 or later: reload VS Code windows after installing) shows the terminal for a moment, names it and puts back the one that was showing (jobs in `~/.agent-agent/title`). tmux renames the window, Terminal.app sets the tab's custom title, iTerm the session name.
 - **Mac notifications** are posted by the menu bar app, so they carry Agent-Agent's name and icon, and a click opens the session's page. macOS asks once whether Agent-Agent may show notifications; until you allow it they fall back to `osascript`, which shows Script Editor's icon.
-- **Postgres** tables: `sessions`, `goals`, `messages`, `events`, `board`, `locks`, `samples`, `notifications`, `digests`, `machines`, `commands`, `rules`, `rule_checks`, `points`, `point_tests`, `pair_reads`.
+- **Postgres** tables: `sessions`, `goals`, `messages`, `events`, `board`, `locks`, `samples`, `usage_samples`, `notifications`, `digests`, `machines`, `commands`, `rules`, `rule_checks`, `points`, `point_tests`, `pair_reads`.
 
 ### After a restart
 
@@ -433,7 +433,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 - The Telegram bot answers one chat only, the one you paired. Anyone who has your bot token can read what the bot is sent, so treat it like a password.
 - A check command is run by the supervisor with your permissions, exactly as written. Only set ones you would run yourself.
 - The goal check costs one small model call per stop of a session that has a goal. Proposing goals from history costs one `sonnet` call per session.
-- Metrics start when you install this version: activity is sampled from then on, not reconstructed.
+- Metrics start when you install this version: activity is sampled from then on, not reconstructed. How full the accounts were is written down every five minutes from then on too, for the account in use on that machine, and kept for 35 days.
 - With FileVault on you still have to log in after a reboot. Restore runs at login.
 - Restored sessions open as separate terminals or windows. Old tabs, splits and positions are not kept.
 
@@ -483,7 +483,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `ping/`, `cmd/claude-ping` | claude-ping: remote boxes over one lasting SSH connection; the second is the binary by itself |
 | `telegram.go`, `telegram_chat.go`, `digest.go` | the bot, notifications, the daily digest |
 | `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
-| `metrics.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |
+| `metrics.go`, `insight.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |
 | `ops.go`, `client.go` | the operations behind the MCP tools, CLI, dashboard, menu bar and Telegram |
 | `store.go` | Postgres schema and queries |
 | `install.go` | installer, launchd, extension packaging, menu bar build |
