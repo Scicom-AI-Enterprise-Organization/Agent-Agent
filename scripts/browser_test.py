@@ -259,20 +259,20 @@ try:
         fits("goals.html")
 
     if section("messages page"):
-        MSG = "(() => [document.querySelectorAll('#tiles .stat').length, (document.querySelector('#tiles .stat .v') || {}).textContent, document.querySelectorAll('#perday svg.chart').length, [...document.querySelectorAll('#pairs .sk-node')].map((x) => x.textContent).join(','), (document.querySelector('#feed .msg .hd') || {}).textContent.includes('read after')].join(' / '))()"
+        MSG = "(() => [document.querySelectorAll('#tiles .stat').length, (document.querySelector('#tiles .stat .v') || {}).textContent, document.querySelectorAll('#perday svg.chart').length, [...document.querySelectorAll('#pairs .ml')].map((x) => x.title).join(','), (document.querySelector('#feed .msg .hd') || {}).textContent.includes('read after')].join(' / '))()"
         sql("update messages set delivered_at = created_at + interval '5 seconds'")
         v, log = browse("messages.html", MSG)
-        ok("EXCEPTION" not in log and v[:1] == ["4 / 1 / 1 / you1,%s1 / true" % name], "the Messages page has its tiles, the per-day chart and who writes to whom", (v, log))
+        ok("EXCEPTION" not in log and v[:1] == ["3 / 1 / 1 / you to %s: 1. %s to you: 0. / true" % (name, name)], "the Messages page has its tiles, the per-day chart and the busiest lines", (v, log))
 
         sql("insert into messages (from_session, from_name, to_session, body, created_at, delivered_at) select '%s', '%s', '%s', 'note ' || i, now() - (i || ' minutes')::interval, now() from generate_series(1, 30) i" % (SID, name, SID))
         PAGE = "(() => [document.querySelector('#totals').textContent, (document.querySelector('#pager .pager') || {}).textContent || 'no pager', document.querySelectorAll('#feed .msg').length].join(' / '))()"
         OLDER = "(() => { document.querySelector('#pager [data-pg=\"1\"]').click(); return 'clicked'; })()"
         WAIT = "new Promise((r) => setTimeout(r, 800)).then(() => 1)"
-        NODE = "(() => { const g = [...document.querySelectorAll('#pairs .sk-node')].find((x) => x.textContent.startsWith('you')); if (!g) return 'no node'; g.dispatchEvent(new MouseEvent('click', { bubbles: true })); return 'clicked'; })()"
+        NODE = "(() => { const g = [...document.querySelectorAll('#pairs .ml')].find((x) => x.dataset.a === 'you'); if (!g) return 'no line'; g.click(); return 'clicked'; })()"
         v, log = browse("messages.html", PAGE, OLDER, WAIT, PAGE, NODE, WAIT, "location.search", PAGE)
         ok("EXCEPTION" not in log and v[:1] == ["31 of 31 messages / 1\u201325 of 31Page 1 of 2NewerOlder / 25"], "the message list comes 25 at a time, with a pager", (v, log))
         ok(v[3:4] == ["31 of 31 messages / 26\u201331 of 31Page 2 of 2NewerOlder / 6"], "Older shows the rest", v)
-        ok(v[6:8] == ["?from=you", "1 of 31 messages / no pager / 1"], "picking a sender in who-writes-to-whom shows only theirs, and says so in the address", v)
+        ok(v[6:8] == ["?from=you&to=%s&both=1" % name, "1 of 31 messages / no pager / 1"], "picking a line shows only what those two wrote, and says so in the address", v)
         v, log = browse("messages.html?from=%s&to=%s" % (name, name), PAGE)
         READ = "(() => { document.querySelector('#feed .bd').click(); return [...document.querySelectorAll('#reads .hb-track b')].map((x) => x.textContent).join(',') + ' / ' + document.querySelectorAll('#feed .msg.open').length; })()"
         r, rlog = browse("messages.html", READ)
@@ -446,6 +446,11 @@ try:
         ok(v[2:3] == ["todo: | doing:label the new speakers | blocked: | done:"] and sql("select status from tasks where title='label the new speakers'") == "doing", "Move to in progress moves it", v)
         ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
         ok(re.match(r"All projects(\|.+)? / Nobody yet.*#\d+ / 3$", v[5] or ""), "projects are chips, a card says who is on it and since when, and a lane can be added to", v[5:])
+        REP = "(() => { document.querySelector('#kb-view [data-v=\"reports\"]').click(); return 'clicked'; })()"
+        RWAIT = "new Promise((r) => setTimeout(r, 900)).then(() => 1)"
+        RSEE = "(() => [document.querySelector('#kanban').hidden, [...document.querySelectorAll('#rp-tiles .v')].slice(0, 3).map((x) => x.textContent).join(','), document.querySelectorAll('#rp-burn svg.chart .ln').length, document.querySelectorAll('#rp-flow svg.chart .ar').length, document.querySelectorAll('#rp-vel svg.chart').length, document.querySelector('#rp-lead-sub').textContent.includes('the 0 cards finished in this sprint'), document.querySelectorAll('#rp-who tbody tr').length, document.querySelectorAll('#rp-old tbody tr').length, location.search].join(' / '))()"
+        v, log = browse("board.html", REP, RWAIT, RSEE)
+        ok("EXCEPTION" not in log and re.match(r"true / 2,0,2 / [12] / 4 / 1 / true / 1 / 2 / \?view=reports$", (v[2:3] or [""])[0]), "Reports shows the cards as a sprint: tiles, burndown, flow, velocity, who holds what and the oldest cards", (v, log))
 
     if section("rules page"):
         LIST = "(() => [...document.querySelectorAll('#rules .rl[data-rule]')].map((r) => r.querySelector('.rl-t').textContent).join(' | ') + ' / ' + document.querySelector('#facts').textContent)()"

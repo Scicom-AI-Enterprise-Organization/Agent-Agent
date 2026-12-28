@@ -32,33 +32,31 @@
         </div>
       </div>
 
-      <div class="stats slim" id="tiles"></div>
+      <div class="stats slim m3" id="tiles"></div>
 
       <div class="fitgrid m-main">
-        <div class="fitcol">
-          <div class="card grow">
-            <div class="card-head"><div><h2><i data-icon="arrow-right"></i>Who writes to whom</h2><p>Pick a band or a name to see only those messages.</p></div></div>
-            <div class="card-body pane" id="pairs-pane"><div id="pairs"></div></div>
-          </div>
-          <div class="fitgrid m-low">
-            <div class="card">
-              <div class="card-head"><h2><i data-icon="chart-column"></i>Messages a day</h2></div>
-              <div class="card-body pane" id="perday-pane"><div id="perday"></div></div>
-            </div>
-            <div class="card">
-              <div class="card-head"><h2><i data-icon="timer"></i>How long until they are read</h2></div>
-              <div class="card-body pane"><div id="reads"></div></div>
-            </div>
-          </div>
-        </div>
         <div class="card inbox">
           <div class="inbox-top">
-            <div class="row"><label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search text or session"></label><span class="totals" id="totals"></span></div>
-            <div class="mfilter" id="who"></div>
-            <div class="row wrap" id="chips"></div>
+            <div class="row wrap"><label class="search"><i data-icon="search"></i><input class="input" id="q" placeholder="Search text or session"></label><div class="row" id="chips"></div></div>
+            <div class="row wrap"><div class="mfilter" id="who"></div><span class="totals" id="totals"></span></div>
           </div>
           <div class="thread pane" id="feed"></div>
           <div id="pager"></div>
+        </div>
+        <div class="card m-lines">
+          <div class="card-head"><div><h2>Busiest lines</h2><p>Who writes to whom most. Pick a line to read it.</p></div></div>
+          <div class="pane" id="pairs"></div>
+          <div class="m-more" id="pairs-foot" hidden></div>
+        </div>
+      </div>
+      <div class="fitgrid m-low">
+        <div class="card">
+          <div class="card-head"><h2>Messages a day</h2></div>
+          <div class="card-body pane" id="perday-pane"><div id="perday"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>How long until they are read</h2></div>
+          <div class="card-body pane"><div id="reads"></div></div>
         </div>
       </div>
     </main>
@@ -74,7 +72,7 @@
   const { $, $$, esc, icon, rel, clock, sendDialog } = UI;
   const url = new URLSearchParams(location.search);
   let show = "all", q = "", days = 14, S = null, statsAt = 0, drawn = "", page = 0, P = null, shown = "";
-  let sel = { from: url.get("from") || "", to: url.get("to") || "" };
+  let sel = { from: url.get("from") || "", to: url.get("to") || "", both: url.get("both") === "1" };
   const PER = matchMedia("(max-width: 720px)").matches ? 10 : 25;
   const opened = new Set(); // messages shown in full
   const FILTERS = [["all", "All"], ["pending", "Not read yet"], ["you", "From you"], ["agents", "Between sessions"]];
@@ -83,39 +81,36 @@
   const day = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   const css = (v) => `var(${v})`;
   const KINDS = [{ key: "you", name: "From you", color: css("--s-work") }, { key: "agents", name: "Between sessions", color: css("--s-held") }];
-  const want = () => ({ offset: page * PER, limit: PER, show, q, from: sel.from, to: sel.to });
+  const both = () => sel.both && !!sel.from && !!sel.to;
+  const want = () => ({ offset: page * PER, limit: PER, show, q, from: sel.from, to: sel.to, both: both() ? "1" : "" });
 
   // The from/to pick is shared by the chart and the list, and kept in the address so it can be shared.
   function pick(next) {
-    sel = { from: next.from || "", to: next.to || "" };
+    sel = { from: next.from || "", to: next.to || "", both: !!next.both };
     page = 0;
     const u = new URLSearchParams();
     if (sel.from) u.set("from", sel.from);
     if (sel.to) u.set("to", sel.to);
+    if (both()) u.set("both", "1");
     history.replaceState(null, "", location.pathname + (u.toString() ? "?" + u : ""));
     drawn = ""; draw(); feed();
   }
 
   function draw() {
     if (!S) return;
-    const t = S.totals, top = S.pairs[0];
+    const t = S.totals;
     const T = [
       ["Messages", "messages-square", t.messages, t.messages ? `${t.from_you} from you, ${t.between} between sessions, since ${day(S.since)}` : "none in this window"],
       ["Not read yet", "clock", t.unread, t.unread ? "read at its next tool call, or when woken" : "everything sent was read"],
       ["Read after", "timer", t.median_read_sec >= 0 ? took(t.median_read_sec) : "—", t.median_read_sec >= 0 ? "typical time from sent to read" : "nothing was read in this window"],
-      ["Busiest line", "arrow-right", top ? `<span title="${esc(top.from)} to ${esc(top.to)}">${esc(top.from)} <small>to</small> ${esc(top.to)}</span>` : "—", top ? `${top.n} message${top.n === 1 ? "" : "s"}` : "nobody has written yet"],
     ];
     // the tiles first: the charts are drawn into the height they leave
-    $("#tiles").innerHTML = T.map(([k, ic, v, s]) => `<div class="stat"><div class="k">${icon(ic, "sm")}${k}</div><div class="v${k === "Busiest line" && top ? " names" : ""}">${v}</div><div class="s">${s}</div></div>`).join("");
-    const fit = UI.fits(), hp = fit ? $("#pairs-pane").clientHeight - 62 : 0, hd = fit ? $("#perday-pane").clientHeight - 62 : 190;
-    const sig = JSON.stringify([S, sel, hp, hd, $("#pairs").clientWidth, document.documentElement.dataset.theme]);
+    $("#tiles").innerHTML = T.map(([k, ic, v, s]) => `<div class="stat"><div class="k">${icon(ic, "sm")}${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+    const fit = UI.fits(), hd = fit ? $("#perday-pane").clientHeight - 62 : 190;
+    const sig = JSON.stringify([S, sel, hd, $("#perday").clientWidth, $("#pairs").clientHeight, document.documentElement.dataset.theme]);
     if (sig === drawn) return;
     drawn = sig;
-    Charts.sankey($("#pairs"), {
-      label: "Who writes to whom: senders on the left, recipients on the right",
-      pairs: S.pairs, kinds: KINDS, kindOf: (f) => (f === "you" ? "you" : "agents"), sel, onPick: pick, height: hp,
-      emptyText: "No messages in this window.",
-    });
+    lines();
     Charts.columns($("#perday"), {
       label: "Messages sent each day, from you and between sessions", height: hd,
       series: KINDS,
@@ -132,6 +127,39 @@
     });
     UI.hydrate();
   }
+  // Who writes to whom, as a ranked list: one row for two names, whichever way the messages went.
+  // The row's bar is split where the first name's messages end and the answers begin.
+  function lines() {
+    const TOP = UI.fits() ? Math.max(6, Math.floor($("#pairs").clientHeight / 61)) : 10; // as many as the card holds without scrolling
+    const by = new Map();
+    S.pairs.forEach((p) => {
+      const k = [p.from, p.to].sort().join("\n"), r = by.get(k) || { a: p.from, b: p.to, ab: 0, ba: 0 };
+      if (p.from === r.a) r.ab += p.n; else r.ba += p.n;
+      by.set(k, r);
+    });
+    const L = [...by.values()].map((r) => (r.ba > r.ab ? { a: r.b, b: r.a, ab: r.ba, ba: r.ab } : r)).map((r) => Object.assign(r, { n: r.ab + r.ba })).sort((x, y) => y.n - x.n || x.a.localeCompare(y.a));
+    const on = (r) => (r.a === r.b ? sel.from === r.a && sel.to === r.a : both() && ((sel.from === r.a && sel.to === r.b) || (sel.from === r.b && sel.to === r.a)));
+    const shown = L.slice(0, TOP), picked = L.find(on);
+    if (picked && !shown.includes(picked)) shown.push(picked);
+    const max = L.length ? L[0].n : 0, name = (x) => (x === "you" ? '<span class="tag you">you</span>' : `<b>${esc(x)}</b>`);
+    $("#pairs").innerHTML = shown.map((r) => {
+      const hue = css(r.a === "you" || r.b === "you" ? "--s-work" : "--s-held");
+      const self = r.a === r.b;
+      return `<button class="ml" data-a="${esc(r.a)}" data-b="${esc(r.b)}" aria-pressed="${on(r)}" title="${self ? `${esc(r.a)} to itself: ${r.n}.` : `${esc(r.a)} to ${esc(r.b)}: ${r.ab}. ${esc(r.b)} to ${esc(r.a)}: ${r.ba}.`}">
+        <span class="ml-n">${name(r.a)}${icon(r.ba ? "arrow-left-right" : "arrow-right", "sm")}${name(r.b)}<b class="ml-t">${r.n}</b></span>
+        <span class="ml-bar" aria-hidden="true"><i style="flex:${r.ab} 0 0;background:${hue}"></i>${r.ba ? `<i style="flex:${r.ba} 0 0;background:color-mix(in srgb, ${hue} 36%, var(--surface))"></i>` : ""}<s style="flex:${max - r.n} 0 0"></s></span>
+        <span class="ml-s">${self ? `${r.n} to itself` : `${r.ab} sent${r.ba ? `, ${r.ba} back` : ", no answer"}`}</span>
+      </button>`;
+    }).join("") || '<div class="chart-none">No messages in this window.</div>';
+    const rest = L.filter((r) => !shown.includes(r)), more = rest.reduce((a, r) => a + r.n, 0);
+    $("#pairs-foot").hidden = !rest.length;
+    $("#pairs-foot").textContent = rest.length ? `${rest.length} quieter line${rest.length === 1 ? "" : "s"} carry ${more} more message${more === 1 ? "" : "s"}. Find them with From and to.` : "";
+  }
+  $("#pairs").addEventListener("click", (e) => {
+    const b = e.target.closest(".ml"); if (!b) return;
+    pick(b.getAttribute("aria-pressed") === "true" ? {} : { from: b.dataset.a, to: b.dataset.b, both: true });
+  });
+
   async function load() {
     statsAt = Date.now();
     try { S = await AA.msgstats(days); } catch (e) { if (!S) $("#tiles").innerHTML = `<div class="stat"><div class="k">Charts are not available</div><div class="s">${esc(e.message)}</div></div>`; return; }
@@ -147,7 +175,7 @@
     $("#who").dataset.sig = sig;
     $("#who").innerHTML = `<span class="lbl">From</span>${UI.dropdown({ attrs: 'data-who="from"', value: sel.from, options: opts(senders, "Anyone"), label: "From" })}`
       + `<span class="lbl">to</span>${UI.dropdown({ attrs: 'data-who="to"', value: sel.to, options: opts(recips, "Any session"), label: "To" })}`
-      + (sel.from && sel.to ? `<button class="btn sm ghost" id="swap" title="Show the replies: the other way round">${icon("arrow-left-right", "sm")}Swap</button>` : "")
+      + (sel.from && sel.to && sel.from !== sel.to ? `<button class="fchip" id="both" aria-pressed="${both()}" title="Show the answers too: what ${esc(sel.to)} wrote to ${esc(sel.from)}">${icon("arrow-left-right", "sm")}Both ways</button>` : "")
       + (sel.from || sel.to ? `<button class="btn sm ghost" id="clear">${icon("x", "sm")}Clear</button>` : "");
   }
 
@@ -184,7 +212,7 @@
   $("#who").addEventListener("change", (e) => { const i = e.target.closest("[data-who]"); if (i) pick(Object.assign({}, sel, { [i.dataset.who]: i.value })); });
   $("#who").addEventListener("click", (e) => {
     if (e.target.closest("#clear")) pick({});
-    else if (e.target.closest("#swap")) pick({ from: sel.to, to: sel.from });
+    else if (e.target.closest("#both")) pick(Object.assign({}, sel, { both: !both() }));
   });
   $("#pager").addEventListener("click", (e) => {
     const b = e.target.closest("[data-pg]"); if (!b || b.disabled) return;

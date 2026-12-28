@@ -31,11 +31,59 @@
 
       <div class="sub-head" style="margin-top:22px"><div><h3>Tasks<span class="n" id="tn">0</span></h3><p>Who is doing what, across every session. Drag a card to move it; a card with a rule down its left is a session's goal, in the column where it stands.</p></div></div>
       <div class="toolbar kb-tools">
+        <div class="seg kb-view" id="kb-view" role="group" aria-label="The cards, or the figures about them"><button data-v="board" aria-pressed="true">Board</button><button data-v="reports" aria-pressed="false">Reports</button></div>
         <div class="kb-projs" id="kb-proj" role="group" aria-label="Project"></div>
-        <label class="search"><i data-icon="search"></i><input class="input" id="kb-q" placeholder="Search tasks"></label>
-        <label class="kb-sw" title="Show each session's goal as a card"><span class="switch"><input type="checkbox" id="kb-goals" checked><span></span></span>Session goals</label>
+        <label class="search" data-board><i data-icon="search"></i><input class="input" id="kb-q" placeholder="Search tasks"></label>
+        <label class="kb-sw" data-board title="Show each session's goal as a card"><span class="switch"><input type="checkbox" id="kb-goals" checked><span></span></span>Session goals</label>
       </div>
       <div class="kanban" id="kanban"></div>
+
+      <div id="reports" hidden>
+        <div class="rp-head">
+          <div class="seg" id="rp-weeks" role="group" aria-label="Length of the sprint"><button data-w="1">1 week</button><button data-w="2">2 weeks</button><button data-w="4">4 weeks</button></div>
+          <span class="when" id="rp-when"></span>
+          <span class="left" id="rp-left"></span>
+        </div>
+        <div id="rp-none" class="tbl-card rp-none" hidden></div>
+        <div id="rp-body">
+          <div class="stats" id="rp-tiles"></div>
+          <div class="card" style="margin-top:16px">
+            <div class="card-head"><div><h2>Burndown</h2><p id="rp-burn-sub"></p></div></div>
+            <div class="card-body"><div id="rp-burn"></div><p class="chart-foot" id="rp-burn-foot"></p></div>
+          </div>
+          <div class="mgrid">
+            <div class="card">
+              <div class="card-head"><div><h2>Cumulative flow</h2><p>Cards in each column through the sprint. A band that keeps widening is where work piles up.</p></div></div>
+              <div class="card-body"><div id="rp-flow"></div></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div><h2>Velocity</h2><p id="rp-vel-sub"></p></div></div>
+              <div class="card-body"><div id="rp-vel"></div><p class="chart-foot" id="rp-vel-foot"></p></div>
+            </div>
+          </div>
+          <div class="mgrid">
+            <div class="card">
+              <div class="card-head"><div><h2>Lead time</h2><p id="rp-lead-sub"></p></div></div>
+              <div class="card-body"><div id="rp-lead"></div><p class="chart-foot" id="rp-lead-foot"></p></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div><h2>Workload</h2><p>Open cards each session holds now, and the cards it finished in this sprint.</p></div></div>
+              <div id="rp-who"></div>
+            </div>
+          </div>
+          <div class="mgrid" id="rp-last">
+            <div class="card" id="rp-proj-card">
+              <div class="card-head"><div><h2>By project</h2><p>The sprint in each folder. Pick a row to see that project alone.</p></div></div>
+              <div id="rp-proj"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div><h2>Oldest open cards</h2><p>Added longest ago and still not done.</p></div></div>
+              <div id="rp-old"></div>
+            </div>
+          </div>
+          <p class="hint" style="margin-top:12px">A sprint here is a run of whole weeks that ends on Sunday night, and the unit is one card. Session goals are not counted: they are not cards.</p>
+        </div>
+      </div>
 
       <div class="sub-head"><div><h3>Facts<span class="n" id="fn">0</span></h3><p>What one session found out and another will need: an endpoint, a path, a result, a decision. Sessions read these before asking each other, or you.</p></div></div>
       <div class="tbl-card">
@@ -52,6 +100,7 @@
 <script src="assets/icons.js"></script>
 <script src="assets/data.js"></script>
 <script src="assets/shell.js"></script>
+<script src="assets/charts.js"></script>
 <script>
 (function () {
   const { $, $$, esc, icon, rel, clock, modal, confirm, run, dropdown, home } = UI;
@@ -125,7 +174,7 @@
     </a>`;
   }
   function drawKanban(st) {
-    const all = cards(st);
+    const every = cards(st), all = view === "reports" ? every.filter((c) => c.kind === "task") : every;
     // the project menu: every folder a card belongs to
     const folders = [...new Set(all.map((c) => c.folder).filter(Boolean))].sort((a, b) => base(a).localeCompare(base(b)));
     if (proj && !folders.includes(proj)) folders.push(proj);
@@ -185,7 +234,7 @@
   $("#add-task").addEventListener("click", () => taskDialog(null));
   $("#kb-goals").addEventListener("change", (e) => { showGoals = e.target.checked; try { localStorage.setItem("aa-kb-goals", showGoals ? "1" : "0"); } catch (x) {} if (last) drawKanban(last); });
   $("#kb-q").addEventListener("input", (e) => { kq = e.target.value.trim().toLowerCase(); if (last) drawKanban(last); });
-  const pick = (p) => { proj = p; const u = new URL(location.href); proj ? u.searchParams.set("project", proj) : u.searchParams.delete("project"); history.replaceState(null, "", u); if (last) drawKanban(last); };
+  const pick = (p) => { proj = p; const u = new URL(location.href); proj ? u.searchParams.set("project", proj) : u.searchParams.delete("project"); history.replaceState(null, "", u); if (last) drawKanban(last); if (view === "reports") loadReport(true); };
   $("#kb-proj").addEventListener("click", (e) => { const b = e.target.closest("[data-proj]"); if (b) pick(b.dataset.proj); });
   $("#kb-proj").addEventListener("change", (e) => { if (e.target.value) pick(e.target.value); });
   const kb = $("#kanban");
@@ -212,6 +261,127 @@
     dragging = false; col.classList.remove("over");
     if (t && t.status !== col.dataset.col) { t.status = col.dataset.col; if (last) drawKanban(last); move(id, col.dataset.col); }
   });
+  // ---- reports: the board's cards as a sprint, the way a scrum board reports one ----
+  const TONE = { todo: "var(--series-4, var(--s-nudge))", doing: "var(--series-1, var(--s-work))", blocked: "var(--series-2, var(--s-idle))", done: "var(--series-3, var(--s-held))" };
+  const dm = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" }), wdm = (t) => new Date(t).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  function dur(min) {
+    if (!(min >= 0)) return "—";
+    if (min < 60) return Math.max(1, Math.round(min)) + " min";
+    if (min < 1440) { const h = Math.floor(min / 60), m = Math.round(min % 60); return m ? `${h} h ${m} min` : `${h} h`; }
+    const d = Math.floor(min / 1440), h = Math.round((min % 1440) / 60);
+    return h ? `${d} d ${h} h` : `${d} d`;
+  }
+  let view = new URLSearchParams(location.search).get("view") === "reports" ? "reports" : "board", weeks = 2, R = null, rFor = "", rKey = "", rAt = 0;
+  try { const w = +localStorage.getItem("aa-kb-weeks"); if ([1, 2, 4].includes(w)) weeks = w; } catch (e) {}
+  function loadReport(force) {
+    const key = weeks + "|" + proj;
+    if (!force && key === rKey && Date.now() - rAt < 60e3) return;
+    rKey = key; rAt = Date.now();
+    AA.sprint(weeks, proj).then((r) => { if (key !== rKey) return; R = r; rFor = key; drawReport(); })
+      .catch(() => { if (key !== rKey) return; rAt = 0; if (R && rFor === key) return; R = null; $("#rp-when").textContent = ""; $("#rp-left").textContent = ""; $("#rp-body").hidden = true; $("#rp-none").hidden = false; $("#rp-none").textContent = "The report could not be loaded. It is tried again shortly."; });
+  }
+  function showView() {
+    $$("#kb-view button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === view)));
+    $$("#rp-weeks button").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.w === weeks)));
+    $("#kanban").hidden = view !== "board"; $("#reports").hidden = view !== "reports";
+    $$("[data-board]").forEach((x) => { x.hidden = view !== "board"; });
+    if (last) drawKanban(last); // the project chips count goals on the board, cards alone here
+    if (view === "reports") loadReport(true);
+  }
+  $("#kb-view").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-v]"); if (!b || b.dataset.v === view) return;
+    view = b.dataset.v;
+    const u = new URL(location.href); view === "reports" ? u.searchParams.set("view", "reports") : u.searchParams.delete("view"); history.replaceState(null, "", u);
+    showView();
+  });
+  $("#rp-weeks").addEventListener("click", (e) => { const b = e.target.closest("[data-w]"); if (!b) return; weeks = +b.dataset.w; try { localStorage.setItem("aa-kb-weeks", String(weeks)); } catch (x) {} showView(); });
+  function drawReport() {
+    if (!R || view !== "reports") return;
+    const t0 = +new Date(R.start), t1 = +new Date(R.end), now = +new Date(R.now), S = R.samples, lastS = S[S.length - 1] || { todo: 0, doing: 0, blocked: 0, done: 0 };
+    const open = R.open.todo + R.open.doing + R.open.blocked, days = (now - t0) / 864e5, mid = (t) => new Date(t).setHours(0, 0, 0, 0), left = Math.max(0, Math.round((mid(t1 - 1) - mid(now)) / 864e5)); // days after today, by the calendar
+    $("#rp-when").innerHTML = `<b>${wdm(t0)} – ${wdm(t1 - 1)}</b>${proj ? " · " + esc(base(proj)) : ""}`;
+    $("#rp-left").textContent = left < 1 ? "Ends tonight" : `${plural(left, "day")} left`;
+    const none = !open && !R.open_at_start && !R.added && !R.finished && R.sprints.every((x) => !x.added && !x.finished);
+    $("#rp-none").hidden = !none; $("#rp-body").hidden = none;
+    if (none) { $("#rp-none").textContent = proj ? `No task cards in ${base(proj)} in this sprint or the ones before it.` : "No task cards yet. Add one, or let the sessions add theirs: the figures start with the first card."; return; }
+
+    const scope = lastS.done + open, first = R.sprints.length < 2;
+    const tiles = [
+      ["Open now", "circle-dashed", open, `${R.open.todo} to do, ${R.open.doing} in progress, ${R.open.blocked} blocked`],
+      ["Finished", "circle-check", R.finished, first ? "The first sprint on record" : `${R.prev.finished} in the sprint before`],
+      ["Added", "plus", R.added, `${R.open_at_start} open when the sprint began`],
+      ["Done", "target", scope ? Math.round((lastS.done / scope) * 100) + "%" : "—", scope ? `${lastS.done} of the sprint's ${plural(scope, "card")}` : "No card is open or done in it"],
+      ["Lead time", "clock", R.lead.n ? dur(R.lead.median_min) : "—", R.lead.n ? "Median, from added to done" : "No card finished yet"],
+    ];
+    $("#rp-tiles").innerHTML = tiles.map(([k, ic, v, sub]) => `<div class="stat"><div class="k">${icon(ic, "sm")}${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`).join("");
+
+    // burndown: open cards against a straight line from what was open at the start to none at the end
+    const step = R.step_hours * 36e5, guide = [];
+    if (R.open_at_start > 0) { for (let t = t0; t < t1; t += step) guide.push({ t, v: R.open_at_start * (1 - (t - t0) / (t1 - t0)) }); guide.push({ t: t1, v: 0 }, { t: now, v: R.open_at_start * (1 - (now - t0) / (t1 - t0)) }); }
+    $("#rp-burn-sub").textContent = R.open_at_start > 0
+      ? `Cards still open, against a steady pace from the ${R.open_at_start} open on ${dm(t0)} to none by ${wdm(t1 - 1)}. The line climbs when cards are added.`
+      : `Cards still open through the sprint. Nothing was open on ${dm(t0)}, so there is no guideline to hold it against.`;
+    const tipT = (t) => (t === now ? "Now" : new Date(t).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
+    Charts.lines($("#rp-burn"), {
+      label: "Open task cards through the sprint, against a steady pace to none", height: 250, whole: true, step: true, exact: true, since: t0, until: t1, fmtTip: tipT, timeHead: "At",
+      series: [{ key: "open", name: "Open cards", color: TONE.doing, points: S.map((x) => ({ t: x.t, v: x.todo + x.doing + x.blocked })) }].concat(guide.length ? [{ key: "guide", name: "Guideline", dash: true, color: "var(--text-3)", points: guide }] : []),
+      fmtV: (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)), emptyText: "No cards in this sprint yet.",
+    });
+    const foot = [];
+    if (days >= 1) {
+      const fin = R.finished / days, add = R.added / days, burn = (R.open_at_start - open) / days;
+      foot.push(`Since ${dm(t0)}: <b>${fin.toFixed(1)}</b> finished and <b>${add.toFixed(1)}</b> added a day.`);
+      if (!open) foot.push("Nothing is open.");
+      else if (burn > 0) { const eta = now + (open / burn) * 864e5, late = Math.max(1, Math.ceil((eta - t1) / 864e5)); foot.push(`At this pace the ${plural(open, "open card")} ${open === 1 ? "is" : "are"} done ${eta < t1 ? `by <b>${wdm(eta)}</b>, inside the sprint` : `<b>${plural(late, "day")}</b> after the sprint ends`}.`); }
+      else foot.push(burn < 0 ? `There are ${plural(open - R.open_at_start, "more open card")} than on ${dm(t0)}: at this pace the pile does not shrink.` : `As many cards are open as on ${dm(t0)}: at this pace the pile does not shrink.`);
+    } else foot.push(`Since ${dm(t0)}: <b>${R.finished}</b> finished and <b>${R.added}</b> added. A pace shows after the first day.`);
+    if (R.open_at_start > 0) { const d = Math.round(open - R.open_at_start * (1 - (now - t0) / (t1 - t0))); foot.push(d === 0 ? "On the guideline." : `<b>${plural(Math.abs(d), "card")}</b> ${d > 0 ? "behind" : "ahead of"} the guideline.`); }
+    $("#rp-burn-foot").innerHTML = foot.join(" ");
+
+    Charts.lines($("#rp-flow"), {
+      label: "Task cards finished, blocked, in progress and to do through the sprint", height: 220, whole: true, stack: true, since: t0, until: now, fmtTip: tipT, timeHead: "At",
+      series: [["done", "Finished"], ["blocked", "Blocked"], ["doing", "In progress"], ["todo", "To do"]].map(([k, name]) => ({ key: k, name, color: TONE[k], points: S.map((x) => ({ t: x.t, v: x[k] })) })),
+      fmtV: (v) => String(Math.round(v)), emptyText: "No cards in this sprint yet.",
+    });
+
+    const SP = R.sprints, past = SP.slice(0, -1), span = (x) => `${dm(x.start)} – ${dm(+new Date(x.end) - 1)}`;
+    $("#rp-vel-sub").textContent = `Cards finished in each sprint of ${R.weeks === 1 ? "a week" : R.weeks + " weeks"}, this one last.`;
+    Charts.columns($("#rp-vel"), {
+      label: "Task cards finished in each sprint", height: 220, whole: true, timeHead: "Sprint",
+      series: [{ key: "finished", name: "Finished", color: TONE.done }],
+      buckets: SP.map((x) => ({ t: x.start, v: { finished: x.finished } })),
+      fmtX: (t, i) => dm(SP[i].start), fmtTip: (t, i) => `${span(SP[i])}${i === SP.length - 1 ? ", so far" : ""} · ${SP[i].added} added`,
+      emptyText: "No card finished yet.",
+    });
+    const avg = past.length ? past.reduce((a, x) => a + x.finished, 0) / past.length : 0;
+    $("#rp-vel-foot").innerHTML = past.length
+      ? `<b>${(+avg.toFixed(1)).toString()}</b> a sprint over the ${past.length === 1 ? "sprint" : past.length + " sprints"} before this one; <b>${R.finished}</b> so far in this one.`
+      : "This is the first sprint on record. The pace to hold it against comes once it has ended.";
+
+    $("#rp-lead-sub").textContent = `From a card being added to it being done, for the ${plural(R.lead.n, "card")} finished in this sprint.`;
+    Charts.hbars($("#rp-lead"), { keep: true, color: "var(--chart-3, var(--s-work))", fmtV: (v) => String(v), emptyText: "No card finished in this sprint yet.", rows: R.lead.buckets.map((b) => ({ name: b.label, value: b.n })) });
+    $("#rp-lead-foot").innerHTML = R.lead.n
+      ? `Median <b>${dur(R.lead.median_min)}</b>; 85 in 100 took <b>${dur(R.lead.p85_min)}</b> or less.` + (R.cycle.n ? ` The ${R.cycle.n} that passed through In progress took a median <b>${dur(R.cycle.median_min)}</b> from there to done.` : "")
+      : "";
+
+    const zero = (n) => (n ? String(n) : '<span class="muted">0</span>'), maxF = Math.max(1, ...R.sessions.map((x) => x.finished));
+    $("#rp-who").innerHTML = R.sessions.length ? `<table class="tbl rp-tbl"><thead><tr><th>Session</th><th class="r">To do</th><th class="r">In progress</th><th class="r">Blocked</th><th class="r">Finished</th></tr></thead><tbody>${R.sessions.map((x) =>
+      `<tr><td><span class="t">${x.name ? esc(x.name) : '<span class="muted">Nobody</span>'}</span></td><td class="num">${zero(x.todo)}</td><td class="num">${zero(x.doing)}</td><td class="num">${zero(x.blocked)}</td><td class="num"><span class="rp-bar" aria-hidden="true"><i style="width:${(x.finished / maxF) * 100}%"></i></span>${zero(x.finished)}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="rp-none">No session holds a card or finished one in this sprint.</div>';
+
+    $("#rp-proj-card").hidden = !!proj; $("#rp-last").style.gridTemplateColumns = proj ? "minmax(0, 1fr)" : "";
+    $("#rp-proj").innerHTML = R.projects.length ? `<table class="tbl rp-tbl"><thead><tr><th>Project</th><th class="r">At start</th><th class="r">Added</th><th class="r">Finished</th><th class="r">Open</th><th class="r">Lead time</th></tr></thead><tbody>${R.projects.map((x) =>
+      `<tr${x.folder ? ` data-proj="${esc(x.folder)}" title="${esc(home(x.folder))}"` : ""}><td><span class="t">${x.folder ? esc(base(x.folder)) : '<span class="muted">No project</span>'}</span></td><td class="num">${zero(x.open_at_start)}</td><td class="num">${zero(x.added)}</td><td class="num">${zero(x.finished)}</td><td class="num">${zero(x.open)}</td><td class="num">${x.median_lead_min >= 0 ? dur(x.median_lead_min) : "—"}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="rp-none">No project had a card in this sprint.</div>';
+    $("#rp-old").innerHTML = R.oldest.length ? `<table class="tbl rp-tbl"><thead><tr><th>Card</th><th>Column</th><th class="r">Age</th></tr></thead><tbody>${R.oldest.map((x) =>
+      `<tr><td><span class="t" title="${esc(x.title)}">${esc(x.title)}</span><span class="s">#${x.id}${x.owner ? " · " + esc(x.owner) : ""}${!proj && x.folder ? " · " + esc(base(x.folder)) : ""}</span></td><td style="white-space:nowrap">${COL[x.status] ? COL[x.status][1] : esc(x.status)}</td><td class="num">${dur(x.minutes)}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="rp-none">Nothing is open.</div>';
+  }
+  $("#rp-proj").addEventListener("click", (e) => { const r = e.target.closest("tr[data-proj]"); if (r) pick(r.dataset.proj); });
+  let rz = 0;
+  addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(drawReport, 150); });
+  showView();
   const errRow = '<div class="hint" data-err style="color:var(--bad);display:flex;gap:6px;align-items:flex-start;margin-right:auto;text-align:left"></div>';
   function factDialog(f) {
     const s = modal(`<div class="modal-head"><h2>${f ? "Change a fact" : "Post a fact"}</h2><p>Every session can read it. Posting to a key that exists replaces its value.</p></div>
@@ -226,6 +396,7 @@
     const F = st.board || [], T = st.tasks || [];
     last = st;
     if (!dragging) drawKanban(st);
+    if (view === "reports") loadReport();
     const tc = (k) => T.filter((t) => t.status === k).length;
     $("#facts").innerHTML = `<span><b>${tc("doing")}</b> in progress</span><span><b>${tc("todo")}</b> to do</span>${tc("blocked") ? `<span><b>${tc("blocked")}</b> blocked</span>` : ""}<span><b>${F.length}</b> fact${F.length === 1 ? "" : "s"}</span>`;
     $("#fn").textContent = F.length;

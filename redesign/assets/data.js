@@ -602,7 +602,7 @@
     const who = (x) => (x.from === "user" ? "you" : x.from);
     const tally = (f) => { const c = {}; all.forEach((x) => { c[f(x)] = (c[f(x)] || 0) + 1; }); return Object.entries(c).map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)); };
     const text = (q.q || "").toLowerCase();
-    const hit = all.filter((x) => (!q.from || who(x) === q.from) && (!q.to || x.to === q.to) && (!text || (x.body + " " + x.from + " " + x.to).toLowerCase().includes(text)));
+    const hit = all.filter((x) => (((!q.from || who(x) === q.from) && (!q.to || x.to === q.to)) || (q.both === "1" && q.from && q.to && who(x) === q.to && x.to === q.from)) && (!text || (x.body + " " + x.from + " " + x.to).toLowerCase().includes(text)));
     const pass = { all: () => true, pending: (x) => !x.delivered_at, you: (x) => x.from === "user", agents: (x) => x.from !== "user" };
     const counts = {}; Object.keys(pass).forEach((k) => { counts[k] = hit.filter(pass[k]).length; });
     const show = pass[q.show] ? q.show : "all", rows = hit.filter(pass[show]);
@@ -662,6 +662,54 @@
   const pairmsg = (ids) => Promise.resolve(ids.map((id) => { const x = SAID[(id - 1) >> 1], first = id % 2 === 1, by = first ? x[1] : x[1] === "codex" ? "claude" : "codex";
     return { id, from: PAIRS[x[0]][by + "_name"], at: ago(x[8] * 1440 + (first ? 30 : 5)), body: first ? x[2] + "." : (x[3] === "wrong" ? "I checked, and it is not so. " : "You are right. ") + x[5] + (x[6] ? " (" + x[6] + ")." : ".") }; }));
 
+  // The Board's sprint report, worked out from the mock cards the way the supervisor works it out
+  // from recorded moves: a card is to do from when it was added, in progress for the last part of
+  // its life, and done from done_at.
+  const sprint = (weeks, folder) => {
+    weeks = [1, 4].includes(+weeks) ? +weeks : 2;
+    const end = new Date(now); end.setHours(0, 0, 0, 0); end.setDate(end.getDate() + ((8 - end.getDay()) % 7 || 7));
+    const startOf = (k) => { const d = new Date(end); d.setDate(d.getDate() - 7 * weeks * (k + 1)); return +d; }, endOf = (k) => { const d = new Date(end); d.setDate(d.getDate() - 7 * weeks * k); return +d; };
+    const t0 = startOf(0), t1 = +end, step = weeks * 2 * 36e5, iso = (x) => new Date(x).toISOString();
+    const cards = tasks.filter((t) => !folder || t.folder === folder).map((t) => {
+      const made = +new Date(t.created_at), done = t.status === "done" && t.done_at ? +new Date(t.done_at) : Infinity, upd = +new Date(t.updated_at);
+      const began = t.status === "todo" ? Infinity : made + ((done < Infinity ? done : now) - made) * 0.55;
+      const at = (x) => (x < made ? "" : x >= done ? "done" : x >= began ? (t.status === "blocked" && x >= upd ? "blocked" : "doing") : "todo");
+      return { t, made, done, began, at };
+    });
+    const openAt = (x) => cards.filter((c) => ["todo", "doing", "blocked"].includes(c.at(x))).length, within = (v, a, b) => v >= a && v < b;
+    const times = []; for (let x = t0; x <= now; x += step) times.push(x); if (times[times.length - 1] !== now) times.push(now);
+    const samples = times.map((x) => { const o = { t: iso(x), todo: 0, doing: 0, blocked: 0, done: 0, added: 0 }; cards.forEach((c) => { const k = c.at(x); if (k === "done") { if (c.done >= t0) o.done++; } else if (k) o[k]++; if (c.made >= t0 && c.made <= x) o.added++; }); return o; });
+    const fin = cards.filter((c) => within(c.done, t0, now + 1)), lead = fin.map((c) => (c.done - c.made) / 6e4).sort((a, b) => a - b);
+    const med = (v) => (v.length ? (v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : -1);
+    const EDGES = [[15, "Under 15 min"], [60, "15 to 60 min"], [240, "1 to 4 h"], [1440, "4 to 24 h"], [4320, "1 to 3 d"], [10080, "3 to 7 d"], [Infinity, "Over 7 d"]];
+    const cyc = fin.map((c) => (c.done - c.began) / 6e4).sort((a, b) => a - b);
+    const who = {}, row = (n) => (who[n] = who[n] || { name: n, todo: 0, doing: 0, blocked: 0, finished: 0 });
+    cards.forEach((c) => { const k = c.at(now); if (k && k !== "done") row(c.t.owner)[k]++; if (within(c.done, t0, now + 1)) row(c.t.owner).finished++; });
+    const proj = {};
+    if (!folder) cards.forEach((c) => {
+      const k = c.at(now), was = c.at(t0), added = within(c.made, t0, now + 1), done = within(c.done, t0, now + 1);
+      if (!(was && was !== "done") && !added && !done && !(k && k !== "done")) return;
+      const r = (proj[c.t.folder] = proj[c.t.folder] || { folder: c.t.folder, open_at_start: 0, added: 0, finished: 0, open: 0, leads: [] });
+      r.open_at_start += was && was !== "done" ? 1 : 0; r.added += +added; r.finished += +done; r.open += k && k !== "done" ? 1 : 0; if (done) r.leads.push((c.done - c.made) / 6e4);
+    });
+    const sprints = [];
+    for (let k = 5; k >= 0; k--) { const a = startOf(k), b = Math.min(endOf(k), now + 1); sprints.push({ start: iso(a), end: iso(endOf(k)), open_at_start: openAt(a), added: cards.filter((c) => within(c.made, a, b)).length, finished: cards.filter((c) => within(c.done, a, b)).length }); }
+    const first = Math.min(...cards.map((c) => c.made));
+    while (sprints.length > 1 && +new Date(sprints[0].end) <= first) sprints.shift();
+    const openNow = { todo: 0, doing: 0, blocked: 0 }; cards.forEach((c) => { const k = c.at(now); if (k in openNow) openNow[k]++; });
+    return Promise.resolve({
+      weeks, start: iso(t0), end: iso(t1), now: iso(now), step_hours: weeks * 2, folder: folder || "",
+      open_at_start: openAt(t0), open: openNow, added: cards.filter((c) => within(c.made, t0, now + 1)).length, finished: fin.length, removed: 0, reopened: 0,
+      prev: { added: cards.filter((c) => within(c.made, startOf(1), t0)).length, finished: cards.filter((c) => within(c.done, startOf(1), t0)).length },
+      samples, sprints,
+      lead: { n: lead.length, median_min: med(lead), p85_min: lead.length ? lead[Math.max(0, Math.ceil(lead.length * 0.85) - 1)] : -1, buckets: EDGES.map(([max, label], i) => ({ label, n: lead.filter((v) => v < max && v >= (i ? EDGES[i - 1][0] : 0)).length })) },
+      cycle: { n: cyc.length, median_min: med(cyc) },
+      sessions: Object.values(who).sort((a, b) => b.finished - a.finished || (b.todo + b.doing + b.blocked) - (a.todo + a.doing + a.blocked) || a.name.localeCompare(b.name)).slice(0, 12),
+      projects: Object.values(proj).map((r) => ({ folder: r.folder, open_at_start: r.open_at_start, added: r.added, finished: r.finished, open: r.open, median_lead_min: med(r.leads.sort((a, b) => a - b)) })).sort((a, b) => b.open - a.open || b.finished - a.finished || a.folder.localeCompare(b.folder)),
+      oldest: cards.filter((c) => { const k = c.at(now); return k && k !== "done"; }).sort((a, b) => a.made - b.made).slice(0, 5).map((c) => ({ id: c.t.id, title: c.t.title, status: c.at(now), owner: c.t.owner, folder: c.t.folder, minutes: (now - c.made) / 6e4 })),
+    });
+  };
+
   window.AA = {
     live: false,
     state: () => Promise.resolve(STATE),
@@ -670,6 +718,7 @@
     eventhist,
     usage,
     history,
+    sprint,
     timeline,
     goalview,
     msgstats,

@@ -554,178 +554,6 @@
     host.appendChild(d);
   }
 
-  /* Who writes to whom: senders on the left, recipients on the right, a band for each pair as
-     wide as its message count. Bands take the sender's kind colour (from you / between sessions);
-     what is picked stays strong and the rest fades. Only the busiest names get a node of their
-     own: the rest share one "others" node on each side.
-     opt: { pairs:[{from,to,n,unread}], kinds:[{key,name,color}], kindOf(from) → key, sel:{from,to},
-            onPick({from,to}), max, label, emptyText } */
-  function sankey(host, opt) {
-    host.textContent = "";
-    host.classList.add("chart-host");
-    const OTHER = "\u0000other";
-    const sum = (arr, f) => arr.reduce((a, x) => a + f(x), 0);
-    const pairs0 = opt.pairs.filter((p) => p.n > 0);
-    if (!pairs0.length) { host.appendChild(h("div", "chart-none", opt.emptyText || "Nothing in this window")); return; }
-    const W = Math.max(300, Math.round(host.clientWidth) || 920), narrow = W < 560 && !(opt.height && W > 440), max = opt.max || (narrow ? 7 : 12);
-    const totals = (key) => { const t = {}; pairs0.forEach((p) => { t[p[key]] = (t[p[key]] || 0) + p.n; }); return Object.entries(t).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); };
-    const keep = (key) => { const t = totals(key); return new Set((t.length > max ? t.slice(0, max - 1) : t).map((x) => x[0])); };
-    const kf = keep("from"), kt = keep("to");
-    const merged = {};
-    pairs0.forEach((p) => {
-      const f = kf.has(p.from) ? p.from : OTHER, t = kt.has(p.to) ? p.to : OTHER, k = f + "\u0001" + t;
-      const m = merged[k] || (merged[k] = { from: f, to: t, n: 0, unread: 0, kind: opt.kindOf(p.from), parts: 0 });
-      m.n += p.n; m.unread += p.unread || 0; m.parts++;
-      if (m.kind !== opt.kindOf(p.from)) m.kind = "mixed";
-    });
-    const pairs = Object.values(merged);
-    const side = (key) => {
-      const t = {}; pairs.forEach((p) => { t[p[key]] = (t[p[key]] || 0) + p.n; });
-      return Object.entries(t).sort((a, b) => (a[0] === OTHER) - (b[0] === OTHER) || b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, n]) => ({ name, n }));
-    };
-    const L = side("from"), R = side("to"), total = sum(pairs, (p) => p.n);
-    const others = (key, set) => new Set(pairs0.map((p) => p[key]).filter((x) => !set.has(x))).size;
-    const label = (nd, key, set) => (nd.name === OTHER ? `${others(key, set)} others` : nd.name);
-
-    if (opt.kinds && opt.kinds.length > 1) {
-      const lg = h("div", "legend");
-      opt.kinds.forEach((k) => { const it = h("span"); const sw = h("i"); sw.style.background = k.color; it.append(sw, document.createTextNode(k.name)); lg.appendChild(it); });
-      host.appendChild(lg);
-    }
-    const tight = !!opt.height, gap = tight ? 5 : 8, nodeW = 10, lab = narrow ? 120 : W < 760 ? Math.min(200, Math.round(W * .31)) : 200, rowH = narrow ? 26 : 30;
-    const ph = tight ? Math.max(opt.height - 12, Math.max(L.length, R.length) * 21) : Math.max(narrow ? 180 : 220, Math.max(L.length, R.length) * rowH), T = 6;
-    const x0 = lab, x1 = W - lab - nodeW, mid = (x0 + nodeW + x1) / 2;
-    // every name gets at least a label's height: the small ones are spaced out and the scale shrinks
-    // to make room, so labels never pile up on each other
-    const MIN = 16;
-    const fit = (nodes) => {
-      let k = (ph - gap * (nodes.length - 1)) / total;
-      for (let i = 0; i < 6; i++) {
-        const small = nodes.filter((nd) => nd.n * k < MIN), big = sum(nodes, (nd) => (nd.n * k < MIN ? 0 : nd.n));
-        if (!big) break;
-        k = Math.max(tight ? 0.02 : 0.5, (ph - gap * (nodes.length - 1) - MIN * small.length) / big);
-      }
-      return k;
-    };
-    const k = Math.min(fit(L), fit(R));
-    const place = (nodes) => {
-      const used = sum(nodes, (nd) => Math.max(MIN, nd.n * k)) + gap * (nodes.length - 1);
-      let y = T + Math.max(0, (ph - used) / 2);
-      nodes.forEach((nd) => {
-        nd.h = Math.max(2, nd.n * k); nd.sy = y; nd.sh = Math.max(MIN, nd.h);
-        nd.y = y + (nd.sh - nd.h) / 2; nd.off = 0; y += nd.sh + gap;
-      });
-      return y - gap + T;
-    };
-    const H = Math.max(place(L), place(R), ph + T * 2);
-    const li = Object.fromEntries(L.map((nd, i) => [nd.name, i])), ri = Object.fromEntries(R.map((nd, i) => [nd.name, i]));
-    // bands leave each sender in the order of their recipients, and arrive in the order of their senders
-    pairs.forEach((p) => { p.w = Math.max(1.5, p.n * k); });
-    pairs.slice().sort((a, b) => li[a.from] - li[b.from] || ri[a.to] - ri[b.to]).forEach((p) => { const nd = L[li[p.from]]; p.y0 = nd.y + nd.off; nd.off += p.n * k; });
-    pairs.slice().sort((a, b) => ri[a.to] - ri[b.to] || li[a.from] - li[b.from]).forEach((p) => { const nd = R[ri[p.to]]; p.y1 = nd.y + nd.off; nd.off += p.n * k; });
-
-    const svg = el("svg", { class: "chart sankey", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label || "Who writes to whom" });
-    host.appendChild(svg);
-    const color = (p) => (opt.kinds.find((x) => x.key === p.kind) || { color: "var(--text-3)" }).color;
-    const sel = opt.sel || {};
-    const picked = (p) => (!sel.from || p.from === sel.from) && (!sel.to || p.to === sel.to);
-    const any = !!(sel.from || sel.to);
-    const gBands = el("g"), gHit = el("g"), gNodes = el("g");
-    svg.append(gBands, gHit, gNodes);
-    const xa = x0 + nodeW, xb = x1;
-    pairs.forEach((p) => {
-      const a = p.y0, b = p.y1, w = p.w;
-      const d = `M${xa},${a} C${mid},${a} ${mid},${b} ${xb},${b} L${xb},${b + w} C${mid},${b + w} ${mid},${a + w} ${xa},${a + w} Z`;
-      p.band = el("path", { class: "sk-band" + (any ? (picked(p) ? " on" : " off") : ""), d, fill: color(p) });
-      gBands.appendChild(p.band);
-      const c0 = a + w / 2, c1 = b + w / 2;
-      p.hit = el("path", { class: "sk-hit", d: `M${xa},${c0} C${mid},${c0} ${mid},${c1} ${xb},${c1}`, "stroke-width": Math.max(w, 10) });
-      gHit.appendChild(p.hit);
-    });
-    const nodes = [];
-    const drawNode = (nd, left) => {
-      const x = left ? x0 : x1, key = left ? "from" : "to", set = left ? kf : kt;
-      const on = any && ((left && sel.from === nd.name) || (!left && sel.to === nd.name));
-      const g = el("g", { class: "sk-node" + (nd.name === OTHER ? " other" : "") + (on ? " on" : ""), tabindex: nd.name === OTHER ? -1 : 0, role: nd.name === OTHER ? "presentation" : "button",
-        "aria-label": `${left ? "Messages from" : "Messages to"} ${label(nd, key, set)}: ${nd.n}` });
-      const kinds = new Set(pairs.filter((p) => p[key] === nd.name).map((p) => p.kind));
-      const fill = left && kinds.size === 1 ? color({ kind: [...kinds][0] }) : "var(--text-3)";
-      g.appendChild(el("rect", { x, y: nd.y, width: nodeW, height: nd.h, fill }));
-      const maxCh = Math.max(4, Math.floor((lab - 22 - String(nd.n).length * 7.5 - 6) / 6.8));
-      let name = label(nd, key, set);
-      if (name.length > maxCh) name = name.slice(0, maxCh - 1) + "…";
-      const ty = nd.y + nd.h / 2 + 4;
-      const t = el("text", { class: "sk-label", x: left ? x - 8 : x + nodeW + 8, y: ty, "text-anchor": left ? "end" : "start" });
-      const nm = el("tspan", {}, name), ct = el("tspan", { class: "sk-n", dx: 6 }, String(nd.n));
-      if (left) t.append(nm, ct); else t.append(nm, ct);
-      g.appendChild(t);
-      g.appendChild(el("rect", { class: "sk-hitbox", x: left ? 0 : x1, y: nd.sy - gap / 2, width: lab + nodeW, height: nd.sh + gap }));
-      gNodes.appendChild(g);
-      nodes.push({ g, nd, left, key });
-    };
-    L.forEach((nd) => drawNode(nd, true));
-    R.forEach((nd) => drawNode(nd, false));
-
-    const tip = tooltip(host);
-    const say = (title, lines, px, py) => {
-      tip.textContent = "";
-      tip.appendChild(h("div", "ctip-h", title));
-      lines.forEach(([b, s]) => { const row = h("div", "ctip-r"); row.append(h("i"), h("b", "", b), h("span", "", s)); tip.appendChild(row); });
-      tip.hidden = false;
-      const box = svg.getBoundingClientRect(), hb = host.getBoundingClientRect();
-      const x = (px / W) * box.width + (box.left - hb.left), y = (py / H) * box.height + (box.top - hb.top);
-      putTip(tip, host, Math.min(Math.max(8, x - tip.offsetWidth / 2), hb.width - tip.offsetWidth - 8), Math.max(0, y - tip.offsetHeight - 12));
-    };
-    const nameOf = (n, key, set) => (n === OTHER ? label({ name: OTHER }, key, set) : n);
-    const hover = (list) => { pairs.forEach((p) => { p.band.classList.toggle("hi", list.includes(p)); }); svg.classList.toggle("hovering", list.length > 0); };
-    const leave = () => { tip.hidden = true; hover([]); };
-    pairs.forEach((p) => {
-      const enter = (e) => {
-        hover([p]);
-        const box = svg.getBoundingClientRect();
-        say(`${nameOf(p.from, "from", kf)} → ${nameOf(p.to, "to", kt)}`, [[String(p.n), p.n === 1 ? "message" : "messages"], [String(p.unread), "not read yet"]],
-          ((e.clientX - box.left) / box.width) * W, ((e.clientY - box.top) / box.height) * H);
-      };
-      p.hit.addEventListener("pointermove", enter);
-      p.hit.addEventListener("pointerdown", enter);
-      p.hit.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") leave(); });
-      p.hit.addEventListener("click", () => { if (p.from !== OTHER && p.to !== OTHER && opt.onPick) opt.onPick(sel.from === p.from && sel.to === p.to ? {} : { from: p.from, to: p.to }); });
-    });
-    nodes.forEach(({ g, nd, left, key }) => {
-      const mine = pairs.filter((p) => p[key] === nd.name);
-      const enter = () => {
-        hover(mine);
-        const set = left ? kf : kt;
-        say(left ? `From ${nameOf(nd.name, key, set)}` : `To ${nameOf(nd.name, key, set)}`,
-          [[String(nd.n), nd.n === 1 ? "message" : "messages"], [String(new Set(mine.map((p) => (left ? p.to : p.from))).size), left ? "recipients" : "senders"]],
-          left ? x0 + nodeW + 40 : x1 - 40, nd.y + nd.h / 2);
-      };
-      g.addEventListener("pointerenter", enter);
-      g.addEventListener("focus", enter);
-      g.addEventListener("pointerleave", leave);
-      g.addEventListener("blur", leave);
-      const pick = () => {
-        if (nd.name === OTHER || !opt.onPick) return;
-        const cur = left ? sel.from : sel.to;
-        opt.onPick(Object.assign({}, sel, { [key]: cur === nd.name ? "" : nd.name }));
-      };
-      g.addEventListener("click", pick);
-      g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
-    });
-    svg.addEventListener("pointerleave", leave);
-
-    // the table twin: every pair, none folded
-    const d = h("details", "tview");
-    d.appendChild(h("summary", "", "Show as a table"));
-    const wrap = h("div", "tview-scroll"), t = h("table", "tbl"), hr = h("tr");
-    ["From", "To", "Messages", "Not read yet"].forEach((c, i) => hr.appendChild(h("th", i > 1 ? "r" : "", c)));
-    const thead = h("thead"); thead.appendChild(hr); t.appendChild(thead);
-    const tb = h("tbody");
-    pairs0.slice().sort((a, b) => b.n - a.n).forEach((p) => { const tr = h("tr"); tr.append(h("td", "", p.from), h("td", "", p.to), h("td", "r num", String(p.n)), h("td", "r num", String(p.unread || 0))); tb.appendChild(tr); });
-    t.appendChild(tb); wrap.appendChild(t); d.appendChild(wrap);
-    host.appendChild(d);
-  }
-
   /* Shares of a whole, a row per thing: every bar is the same length, so rows of very different
      totals can be compared; the figure beside it says how much the whole was.
      opt: { parts:[{key,name,color}], rows:[{id,name,v:{key:n},note}], main, fmtV(n), picked, onPick(row), rowName, emptyText } */
@@ -990,27 +818,35 @@
   /* Lines over time on one y-axis: for a few series that are levels, not amounts to add up. A
      hole in the readings longer than opt.gap is left open, not bridged. Each line is named at its
      end where the ends sit apart; the legend names them always.
-     opt: { label, series:[{key,name,color,points:[{t,v,note}]}], since, until, max (the top of the axis, else from the data),
-            fmtV, unit, whole (the values are counts), ref:{v,name}, gap (ms), height, fmtTip(t), timeHead, emptyText } */
+     With opt.stack the series are amounts that do add up: bands on top of each other, first series
+     at the bottom, all read at the same times. A series with dash is a guide, not a reading: drawn
+     dashed, with no name at its end.
+     opt: { label, series:[{key,name,color,dash,points:[{t,v,note}]}], since, until, max (the top of the axis, else from the data),
+            stack, step (counts: flat between readings), exact (the tooltip never borrows a neighbouring reading), fmtV, unit, whole (the values are counts), ref:{v,name}, gap (ms), height, fmtTip(t), timeHead, emptyText } */
   function lines(host, opt) {
     host.textContent = "";
     host.classList.add("chart-host");
     const fmtV = opt.fmtV || num, unit = opt.unit || "";
     const series = opt.series.map((s) => ({ ...s, pts: (s.points || []).map((p) => ({ t: +new Date(p.t), v: p.v, note: p.note })).filter((p) => Number.isFinite(p.v)).sort((a, b) => a.t - b.t) }));
     if (!series.some((s) => s.pts.length)) { host.appendChild(h("div", "chart-none", opt.emptyText || "Nothing recorded yet")); return; }
+    // stacked: each series is a band on top of the ones before it, and the top edge is their sum
+    const stack = !!opt.stack, acc = new Map();
+    if (stack) series.forEach((s) => s.pts.forEach((p) => { p.b = acc.get(p.t) || 0; acc.set(p.t, p.b + p.v); }));
+    const topOf = (p) => (stack ? p.b + p.v : p.v), shown = stack ? series.slice().reverse() : series; // named top band first, as drawn
     if (series.length > 1 || opt.ref) { // the reference line is named here, where no line can run through its name
       const lg = h("div", "legend");
-      series.forEach((s) => { const it = h("span"), sw = h("i"); sw.style.background = s.color; it.append(sw, document.createTextNode(s.name)); lg.appendChild(it); });
+      shown.forEach((s) => { const it = h("span"), sw = h("i", s.dash ? "dash" : ""); if (!s.dash) sw.style.background = s.color; it.append(sw, document.createTextNode(s.name)); lg.appendChild(it); });
       if (opt.ref) { const it = h("span"); it.append(h("i", "dash"), document.createTextNode(`${opt.ref.name} ${fmtV(opt.ref.v)}${unit}`)); lg.appendChild(it); }
       host.appendChild(lg);
     }
     const t0 = +new Date(opt.since), t1 = +new Date(opt.until), span = Math.max(1, t1 - t0);
     const W = Math.max(300, Math.round(host.clientWidth) || 920), narrow = W < 560;
-    const ends = series.filter((s) => s.pts.length).map((s) => ({ s, p: s.pts[s.pts.length - 1] }));
+    const ends = stack ? [] : series.filter((s) => s.pts.length && !s.dash).map((s) => ({ s, p: s.pts[s.pts.length - 1] }));
     const endText = (e) => `${e.s.name} ${fmtV(e.p.v)}${unit}`;
-    const room = narrow ? 0 : Math.min(150, 20 + Math.max(...ends.map((e) => endText(e).length)) * 6.6);
+    // room at the right for the names, unless every line stops well short of it (a window that runs on past now)
+    const named = !narrow && ends.length > 0, room = named && ends.some((e) => (e.p.t - t0) / span > 0.8) ? Math.min(150, 20 + Math.max(...ends.map((e) => endText(e).length)) * 6.6) : 0;
     const H = opt.height ? Math.max(120, opt.height) : narrow ? 200 : 230, L = narrow ? 34 : 44, R = room || 10, T = 12, B = 26, pw = W - L - R, ph = H - T - B;
-    const tk = ticks(opt.max || Math.max(0, ...series.flatMap((s) => s.pts.map((p) => p.v)), opt.ref ? opt.ref.v : 0), opt.whole), top = opt.max || tk[tk.length - 1];
+    const tk = ticks(opt.max || Math.max(0, ...series.flatMap((s) => s.pts.map(topOf)), opt.ref ? opt.ref.v : 0), opt.whole), top = opt.max || tk[tk.length - 1];
     const x = (t) => L + (pw * (Math.min(Math.max(t, t0), t1) - t0)) / span, y = (v) => T + ph - (Math.min(v, top) / top) * ph;
     const svg = el("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": opt.label, tabindex: 0 });
     svg.style.touchAction = "pan-y";
@@ -1032,12 +868,24 @@
       svg.appendChild(el("line", { class: "ref", x1: L, x2: L + pw, y1: y(opt.ref.v), y2: y(opt.ref.v) }));
     }
     const gap = opt.gap || Infinity;
-    series.forEach((s) => {
+    if (stack) series.forEach((s) => {
+      if (!s.pts.length) return;
+      if (s.pts.length === 1) { // one reading has no width: give it a sliver, so the first hour is not blank
+        const p = s.pts[0], r = el("rect", { class: "ar", x: x(p.t), y: y(p.b + p.v), width: 3, height: Math.max(0, y(p.b) - y(p.b + p.v)) });
+        r.style.fill = s.color; svg.appendChild(r); return;
+      }
+      const xy = (p, v) => x(p.t).toFixed(1) + " " + y(v).toFixed(1);
+      const a = el("path", { class: "ar", d: "M" + s.pts.map((p) => xy(p, p.b + p.v)).join("L") + "L" + s.pts.slice().reverse().map((p) => xy(p, p.b)).join("L") + "Z" });
+      a.style.fill = s.color;
+      svg.appendChild(a);
+    });
+    else series.forEach((s) => {
       let d = "";
-      s.pts.forEach((p, i) => { d += (i && p.t - s.pts[i - 1].t <= gap ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1); });
+      const stepped = opt.step && !s.dash; // a count holds until it changes: flat, then straight up or down
+      s.pts.forEach((p, i) => { d += i && p.t - s.pts[i - 1].t <= gap ? (stepped ? "H" + x(p.t).toFixed(1) + "V" + y(p.v).toFixed(1) : "L" + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1)) : "M" + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1); });
       // a reading with no neighbour would be a move and nothing drawn: give it a dot's width
       s.pts.forEach((p, i) => { const a = i && p.t - s.pts[i - 1].t <= gap, b = i < s.pts.length - 1 && s.pts[i + 1].t - p.t <= gap; if (!a && !b) d += `M${(x(p.t) - 0.5).toFixed(1)} ${y(p.v).toFixed(1)}h1`; });
-      const path = el("path", { class: "ln", d });
+      const path = el("path", { class: "ln" + (s.dash ? " dash" : ""), d });
       path.style.stroke = s.color;
       svg.appendChild(path);
     });
@@ -1047,11 +895,11 @@
       const dot = el("circle", { class: "ln-dot", cx: x(e.p.t), cy: y(e.p.v), r: 4 });
       dot.style.fill = e.s.color;
       svg.appendChild(dot);
-      if (room && (apart || series.length === 1)) svg.appendChild(el("text", { class: "endl", x: x(e.p.t) + 9, y: y(e.p.v) + 4 }, endText(e)));
+      if (named && (apart || ends.length === 1)) svg.appendChild(el("text", { class: "endl", x: x(e.p.t) + 9, y: y(e.p.v) + 4 }, endText(e)));
     });
 
     const times = [...new Set(series.flatMap((s) => s.pts.map((p) => p.t)))].sort((a, b) => a - b);
-    const near = (s, t) => { let best = null; s.pts.forEach((p) => { if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p; }); return best && Math.abs(best.t - t) <= Math.min(gap, span / 40) ? best : null; };
+    const near = (s, t) => { let best = null; s.pts.forEach((p) => { if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p; }); return best && Math.abs(best.t - t) <= (opt.exact ? 0 : Math.min(gap, span / 40)) ? best : null; };
     const cross = el("line", { class: "cross", y1: T, y2: T + ph });
     cross.style.display = "none";
     svg.appendChild(cross);
@@ -1066,14 +914,16 @@
       cross.setAttribute("x1", tx); cross.setAttribute("x2", tx); cross.style.display = "";
       tip.textContent = "";
       tip.appendChild(h("div", "ctip-h", fmtTip(t)));
-      series.forEach((s, k) => {
-        const p = near(s, t);
-        dots[k].style.display = p ? "" : "none";
-        if (p) { dots[k].setAttribute("cx", x(p.t)); dots[k].setAttribute("cy", y(p.v)); }
-        const row = h("div", "ctip-r"), key = h("i"); key.style.background = s.color;
+      let sum = 0;
+      shown.forEach((s) => {
+        const p = near(s, t), dot = dots[series.indexOf(s)];
+        dot.style.display = p ? "" : "none";
+        if (p) { dot.setAttribute("cx", x(p.t)); dot.setAttribute("cy", y(topOf(p))); sum += p.v; }
+        const row = h("div", "ctip-r"), key = h("i", s.dash ? "dash" : ""); if (!s.dash) key.style.background = s.color;
         row.append(key, h("b", "", p ? fmtV(p.v) + unit : "—"), h("span", "", s.name + (p && p.note ? " · " + p.note : "")));
         tip.appendChild(row);
       });
+      if (stack) { const row = h("div", "ctip-r tot"); row.append(h("i"), h("b", "", fmtV(sum) + unit), h("span", "", "Total")); tip.appendChild(row); }
       tip.hidden = false;
       const sb = svg.getBoundingClientRect(), hb = host.getBoundingClientRect(), px = (tx / W) * sb.width + (sb.left - hb.left);
       putTip(tip, host, px + 12 + tip.offsetWidth > hb.width - 8 ? Math.max(8, px - 12 - tip.offsetWidth) : px + 12, sb.top - hb.top + 8);
@@ -1099,5 +949,5 @@
     host.appendChild(table([opt.timeHead || "When"].concat(series.map((s) => s.name)), times.slice().reverse().map((t) => [fmtTip(t)].concat(series.map((s) => { const p = s.pts.find((q) => q.t === t); return p ? fmtV(p.v) + unit : "—"; })))));
   }
 
-  window.Charts = { columns, hbars, split, hours, lanes, sankey, shares, claims, heat, lines, num };
+  window.Charts = { columns, hbars, split, hours, lanes, shares, claims, heat, lines, num };
 })();

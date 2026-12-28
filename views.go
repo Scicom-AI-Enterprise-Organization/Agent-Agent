@@ -296,12 +296,15 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	const base = ` FROM messages m LEFT JOIN sessions t ON t.id = m.to_session`
 	const sender = `CASE WHEN m.from_session = 'user' THEN 'you' ELSE m.from_name END`
 	const recip = `COALESCE(t.name, m.to_session)`
-	const where = ` WHERE ($1::text = '' OR ` + sender + ` = $1::text) AND ($2::text = '' OR ` + recip + ` = $2::text)
+	// both: a line between two names, whichever way each message went
+	both := q.Get("both") == "1" && from != "" && to != ""
+	const where = ` WHERE ((($1::text = '' OR ` + sender + ` = $1::text) AND ($2::text = '' OR ` + recip + ` = $2::text))
+			OR ($4::bool AND ` + sender + ` = $2::text AND ` + recip + ` = $1::text))
 		AND ($3::text = '' OR position($3::text in lower(m.body || ' ' || m.from_name || ' ' || ` + recip + `)) > 0)`
 	counts := map[string]int{}
 	var all, pending, you int
 	if err := db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE m.delivered_at IS NULL),
-		count(*) FILTER (WHERE m.from_session = 'user')`+base+where, from, to, text).Scan(&all, &pending, &you); err != nil {
+		count(*) FILTER (WHERE m.from_session = 'user')`+base+where, from, to, text, both).Scan(&all, &pending, &you); err != nil {
 		fail(err)
 		return
 	}
@@ -311,9 +314,9 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		show, total = "all", all
 	}
 	rows, err := db.Query(ctx, `SELECT m.id, `+sender+`, `+recip+`, m.from_session, m.to_session, m.body, m.created_at, m.delivered_at`+
-		base+where+` AND ($4::text = 'all' OR ($4::text = 'pending' AND m.delivered_at IS NULL)
-		OR ($4::text = 'you' AND m.from_session = 'user') OR ($4::text = 'agents' AND m.from_session <> 'user'))
-		ORDER BY m.id DESC LIMIT $5 OFFSET $6`, from, to, text, show, limit, offset)
+		base+where+` AND ($5::text = 'all' OR ($5::text = 'pending' AND m.delivered_at IS NULL)
+		OR ($5::text = 'you' AND m.from_session = 'user') OR ($5::text = 'agents' AND m.from_session <> 'user'))
+		ORDER BY m.id DESC LIMIT $6 OFFSET $7`, from, to, text, both, show, limit, offset)
 	if err != nil {
 		fail(err)
 		return

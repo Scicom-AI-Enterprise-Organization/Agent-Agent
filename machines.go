@@ -152,7 +152,8 @@ func (s *Server) sample(ctx context.Context, alive []*Session) {
 func (s *Server) prune(ctx context.Context) {
 	_ = s.st.Exec(ctx, `DELETE FROM token_samples WHERE at < now() - interval '40 days'`)
 	_ = s.st.Exec(ctx, `DELETE FROM gpu_samples WHERE at < now() - interval '40 days'`)
-	_ = s.st.Exec(ctx, `DELETE FROM task_moves WHERE at < now() - interval '400 days'`)
+	// A card's first move stays: it says when the card was added, however old the card is.
+	_ = s.st.Exec(ctx, `DELETE FROM task_moves WHERE at < now() - interval '400 days' AND from_status <> ''`)
 	_ = s.st.Exec(ctx, `DELETE FROM rule_verdicts WHERE at < now() - interval '400 days'`)
 	_ = s.st.Exec(ctx, `DELETE FROM samples WHERE at < now() - interval '40 days'`)
 	_ = s.st.Exec(ctx, `DELETE FROM commands WHERE created_at < now() - interval '2 days'`)

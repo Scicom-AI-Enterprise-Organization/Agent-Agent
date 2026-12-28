@@ -304,6 +304,14 @@ try:
     hc = get(7799, "/api/history?range=7d")["cards"]
     ok([c["status"] for c in hc["columns"]] == ["todo", "doing", "blocked"] and [c["n"] for c in hc["columns"]] == [1, 2, 1] and hc["buckets"][-1] == dict(hc["buckets"][-1], todo=0, doing=0, blocked=0, done=1) and len(hc["buckets"]) == 7 and {c["id"] for c in hc["longest"]} == {1, 2},
        "the history counts the stays that ended, the longest ones, and the cards in each column", hc)
+    sp = get(7799, "/api/sprint?weeks=1")
+    ok(sp["weeks"] == 1 and sp["step_hours"] == 2 and (sp["added"], sp["finished"], sp["removed"], sp["reopened"]) == (2, 1, 1, 0) and sp["open"] == {"todo": 0, "doing": 0, "blocked": 0}
+       and sp["samples"][-1] == dict(sp["samples"][-1], todo=0, doing=0, blocked=0, done=1, added=2) and sp["sprints"][-1]["finished"] == 1 and sp["oldest"] == [],
+       "the sprint report counts the cards added, finished and removed this week", sp)
+    ok(sp["lead"]["n"] == 1 and sum(b["n"] for b in sp["lead"]["buckets"]) == 1 and len(sp["lead"]["buckets"]) == 7 and sp["cycle"]["n"] == 1 and [(s["name"], s["finished"]) for s in sp["sessions"]] == [(nameB, 1)],
+       "with the lead time of the finished card and who finished it", (sp["lead"], sp["cycle"], sp["sessions"]))
+    away = get(7799, "/api/sprint?weeks=9&folder=/no/such/project")
+    ok(away["weeks"] == 2 and away["added"] == 0 and away["projects"] == [] and away["sessions"] == [] and len(away["sprints"]) == 1, "a project with no cards has an empty report, and an unknown length means two weeks", away)
 
     print("agent numbers and names")
     N = "dddddddd-0000-0000-0000-00000000000%d"
@@ -897,6 +905,12 @@ try:
     ok(ms["totals"]["messages"] == before["totals"]["messages"] + 2 and ms["totals"]["from_you"] == before["totals"]["from_you"] + 2 and ms["totals"]["unread"] == before["totals"]["unread"] + 1, "message counts: all, from you, not read yet", ms["totals"])
     ok(len(pair) == 1 and pair[0]["n"] == 2 and pair[0]["unread"] == 1 and len(ms["by_day"]) == 14 and ms["by_day"][-1]["you"] >= 2 and ms["totals"]["median_read_sec"] >= 0, "who writes to whom, a bucket for each day, and how long reading took", (pair, len(ms["by_day"]), ms["totals"]))
     ok(len(get(7799, "/api/msgstats?days=30")["by_day"]) == 30 and len(get(7799, "/api/msgstats?days=7")["by_day"]) == 7, "the other ranges answer")
+    other = sql("select name from sessions where id='%s'" % A)
+    sql("insert into messages (from_session, from_name, to_session, body, delivered_at) values ('%s', '%s', '%s', 'there', now()), ('%s', '%s', '%s', 'back', now())" % (V, name, A, A, other, V))
+    line = "/api/messages?from=%s&to=%s" % (name, other)
+    both = get(7799, line + "&both=1")
+    ok(other and (get(7799, line)["total"], both["total"], get(7799, "/api/messages?from=%s&both=1" % name)["total"]) == (1, 2, 1) and [m["body"] for m in both["messages"]] == ["back", "there"], "a line between two names can be read both ways", both)
+    sql("delete from messages where body in ('there', 'back') and (from_session='%s' or from_session='%s')" % (V, A))
     sql("delete from messages where to_session='%s'" % V)
     op(7799, "goal_cancel", {"session": V})
     hook(7799, "SessionEnd", V, cwd="/tmp/viewproj")
