@@ -479,7 +479,7 @@
         return { name: "Rule " + r.id, total: n ? String(n) : "", cells: r.days.map((d) => { const seen = d.ok + d.broken + d.unknown, head = `Rule ${r.id}, ${day(d.t)}`;
           return seen ? { v: d.broken, head, note: r.text, lines: [[String(d.broken), "broke it"], [String(d.ok), "followed it"], [String(d.unknown), "could not be told"]] } : { v: null, head, note: "No session was checked against it that day" }; }) }; }),
     });
-    $("#rule-list").innerHTML = R.map((r) => `<li value="${r.id}">${esc(r.text)}</li>`).join("");
+    $("#rule-list").innerHTML = R.map((r) => `<li title="${esc(r.text)}"><b>Rule ${r.id}</b>${esc(r.text)}</li>`).join("");
   }
 
   // The account in use, Claude's and Codex's: how full its 5-hour and weekly limits were.
