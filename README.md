@@ -89,8 +89,61 @@ sequenceDiagram
 - **Rules** you write once and every session follows, or only Claude or only Codex: *commit and push when the work is done, no need to ask*. The dashboard shows who follows them, and a session that stops to ask what a rule already answers is sent back to work.
 - **A board** of tasks and shared facts.
 - **Same folder:** sessions are warned when they change the same file.
-- **Claude and Codex check each other:** put both in one folder, and see how much each improved the other's work and how often it was right.
 - **Remote boxes:** every session is told to use `claude-ping`, which comes with it: one SSH connection that stays open, and jobs that outlive your laptop. [How](docs/claude-ping.md)
+
+## Claude and Codex: one builds, the other checks
+
+A model is a poor judge of its own work. Claude Code and Codex are different models that make different mistakes, so one often catches what the other missed. Open both in the same folder:
+
+```bash
+cd ~/code/shop
+claude        # in one terminal
+codex         # in another
+```
+
+Agent-Agent tells each that the other is there and what it is working on, and carries their messages. You don't copy anything between two windows.
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant C as Claude Code<br/>builds
+  participant S as agent-agent
+  participant X as Codex<br/>checks
+  You->>C: goal: checkout under 180 ms
+  S-->>X: Claude works here too, and this is its goal
+  C->>C: writes the code, runs the tests
+  C->>S: please check my price cache
+  S->>X: delivered, Codex is woken if idle
+  X->>X: reads the code, runs its own test
+  X->>S: bug: the cache ignores the currency
+  S->>C: delivered
+  C->>C: tests the claim, fixes the bug
+  C->>S: you were right, fixed in 4f1c2ab
+  S->>X: delivered, Codex checks again
+  C->>You: done, and checked by both
+```
+
+It works the other way round too: Codex builds, Claude checks.
+
+**Make it a habit.** Once they are introduced, they write to each other when they see a reason to. To have it every time, add two lines on the **Rules** page, each for one of them:
+
+- *Claude only:* before you call work done, ask the Codex session in your folder to check it.
+- *Codex only:* when asked to check, run the code yourself and say what you measured.
+
+**Does it help?** Claude reads what the two wrote to each other and follows every point to its end. The **Claude and Codex** page adds them up for each side.
+
+```mermaid
+flowchart LR
+  P["One raises a point:<br/>a bug, a wrong claim, an idea"] --> Q{"What did the<br/>other one find?"}
+  Q -->|"right, and fixed"| I["Improved the work"]
+  Q -->|"right, nothing to change"| R["Right"]
+  Q -->|"tested, not so"| W["Wrong"]
+  Q -->|"silence"| N["No answer yet"]
+```
+
+The one who raised a point cannot mark it right. The page also shows which points were tested and which only agreed to, because two models agreeing is not proof. Sharing a folder is safe as well: each is warned when it changes a file the other one just changed.
+
+[How it is counted](docs/reference.md#between-sessions)
 
 ## Accounts: switch before one runs out
 
