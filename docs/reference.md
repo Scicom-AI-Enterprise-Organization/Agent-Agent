@@ -138,11 +138,13 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 **Asking.** With `send`, a question and its answer cost three turns and two wake-ups: the asker stops, the other one is woken, answers, and the asker is woken again. `ask` keeps the asker's tool call open until the answer is there, so it lands in the turn that asked.
 
 - The other session gets the question at its next step, marked as one that is waited for, and is told to answer first. An idle one is woken after 2 seconds, not after `AA_MSG_WAKE`.
-- It answers with a plain `send`. One that stops without answering is sent back once to answer.
+- It answers with a plain `send` to the asker's number. That message is tied to the question, and only it is handed to the asker: a card it gives away meanwhile, or a note about a resource, arrives the usual way. One that stops without answering is sent back once to answer.
+- One question is open between two sessions at a time; a second is refused until the first is answered or its wait is over.
 - `wait` is how many seconds to wait (300 unless given, 30 minutes at most). With no answer in that time the asker is told to carry on, and the answer reaches it later as a normal message.
 - Two sessions that ask each other do not wait for each other: the second question goes to the first asker as its answer.
 - `to=codex` and `to=claude` mean the session of that kind in the asker's folder (`to=partner`: the other kind than the asker). When none is open there, the supervisor starts one without a terminal, `codex exec` or `claude -p`, in that folder, and hands back its last message. It is kept: the next `ask` carries on in the same conversation (`codex exec resume`, `claude --resume`). It shows as a session named `<folder>-codex-partner` or `<folder>-claude-partner`, over between questions.
-- A partner may do what its asker may, never more: everything when the asker runs without permission prompts, change files in the folder when the asker accepts edits (or is Codex), and only read otherwise.
+- A partner may do what its asker may, never more: everything when the asker runs without permission prompts, change files in the folder when the asker accepts edits, and only read otherwise. For a Codex asker that is: everything when it runs with `--yolo` right now, only read otherwise.
+- A partner starts no partner of its own: its `ask` is refused. A Codex partner that may not do everything cannot use the agent-agent tools at all, because Codex wants each call approved and nobody is there to approve it. Its answer comes back all the same.
 - Codex ends a tool call after 60 seconds, so `install` sets `tool_timeout_sec = 900` for our tools in `~/.codex/config.toml`. Without it a Codex session waits 45 seconds at most.
 
 The Metrics page shows how fast questions got their answers.
