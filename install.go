@@ -287,7 +287,19 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	if err := out.Close(); err != nil {
 		return err
 	}
+	signFixed(tmp)
 	return os.Rename(tmp, dst) // rename: safe to replace a running binary
+}
+
+// signFixed gives the program an identity that stays the same from build to build. macOS remembers
+// by it what a program may open; without it every update is a new program, and `git`, `ssh` and
+// whatever else the supervisor runs in ~/Documents hang until the user has allowed it again.
+func signFixed(path string) {
+	if isLinux() {
+		return
+	}
+	const id = "com.scicom.agent-agent"
+	_ = exec.Command("codesign", "-s", "-", "--force", "--identifier", id, "--requirements", `=designated => identifier "`+id+`"`, path).Run()
 }
 
 func readKV(path string) map[string]string {

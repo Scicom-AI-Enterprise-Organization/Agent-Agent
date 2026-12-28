@@ -34,6 +34,8 @@ cd ~/Documents/Agent-Agent
 
 If continue-claude-code is installed, the installer takes over from it: its tracked sessions and settings are imported, and its hooks, launchd agents, menu bar app and extension are removed. Its folder `~/.claude/session-restore` is left alone.
 
+**On macOS, allow it your folders once.** With projects in Documents, Desktop or Downloads, macOS asks whether `agent-agent` may use that folder: click **Allow**. Until then `git`, `ssh` and background partners hang there. It is not asked again after an update.
+
 **Terminal target only:** approve Terminal automation once, or the macOS prompt blocks the first restore:
 
 ```bash
