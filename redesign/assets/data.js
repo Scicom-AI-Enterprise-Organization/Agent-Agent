@@ -322,6 +322,7 @@
     return Promise.resolve({
       hours, trouble, trouble_totals, done_times: spread(done, [.1, .25, .3, .2, .1, .05]), done_nudges: spread(done, [.15, .3, .25, .18, .09, .03]),
       asks: { buckets: spread(asked, [.3, .3, .2, .15, .05]), open: 1, median_min: 14, waited_min: Math.round(95 * scale) + 48 },
+      direct: { asked: Math.round(34 * scale) + 1, buckets: spread(Math.round(34 * scale), [.45, .3, .15, .07, .03]), open: 1, median_s: 41, partner: Math.round(9 * scale) },
       range, since: new Date(now - span * 60000).toISOString(), until: new Date(now).toISOString(), first_sample: ago(60 * 24 * 9),
       activity_step_min: step, push_step_hours: pstep / 60, activity, pushes,
       verdicts: { continue: nudges, done: Math.round(2 * scale), waiting: Math.round(7 * scale), needs_user: Math.round(1.4 * scale) },
@@ -364,6 +365,59 @@
       return [{ agent, win: "5 h", peak: true, points: Object.values(top) }, { agent, win: "7 days", peak: false, points: week }];
     };
     return Promise.resolve({ range, since: iso(since), until: iso(t1), low_at: 90, every_min: 5, series: lines("claude", "personal", 311, 0.2).concat(lines("codex", "me@example.com", 977, 0.27)) });
+  };
+
+  // The five histories of the Metrics page: tokens, context, GPUs, cards and rules. All invented.
+  const history = (range) => {
+    range = ["7d", "30d"].includes(range) ? range : "24h";
+    const hourly = range === "24h", n = hourly ? 24 : range === "7d" ? 7 : 30, step = hourly ? 36e5 : 864e5, iso = (x) => new Date(x).toISOString();
+    const t0 = new Date(now); if (hourly) t0.setMinutes(0, 0, 0); else t0.setHours(0, 0, 0, 0);
+    const starts = Array.from({ length: n }, (_, i) => +t0 - (n - 1 - i) * step);
+    let seed = 4242; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const busy = (t) => { const d = new Date(t), h = d.getHours(); return hourly ? (h >= 8 && h < 23 ? 1 : 0.06) : [0, 6].includes(d.getDay()) ? 0.3 : 1; };
+    const zero = () => ({ input: 0, cached: 0, cache_write: 0, output: 0 });
+    const per = sessions.filter((s) => s.status !== "ended" && s.status !== "dead").slice(0, 9).map((s) => ({ s, w: 0.3 + rnd() * 1.7, c: zero() }));
+    const buckets = starts.map((t) => {
+      const b = { t: iso(t), claude: zero(), codex: zero() };
+      per.forEach((p) => {
+        const k = busy(t) * p.w * (0.4 + rnd()) * (hourly ? 1 : 9), d = { input: k * 9000, cached: k * 420000, cache_write: k * 30000, output: k * 14000 };
+        for (const x in d) { b[p.s.agent === "codex" ? "codex" : "claude"][x] += Math.round(d[x]); p.c[x] += Math.round(d[x]); }
+      });
+      return b;
+    });
+    const who = (p) => ({ id: p.s.id, name: p.s.name, agent: p.s.agent === "codex" ? "codex" : "claude" });
+    const context = per.slice(0, 5).map((p) => {
+      const codex = p.s.agent === "codex", max = codex ? 272000 : 0, full = codex ? 250000 : 185000;
+      let v = 30000 + rnd() * 40000, compactions = 0;
+      const points = starts.map((t) => { v += (5000 + rnd() * 24000) * busy(t) * (hourly ? 1 : 3); if (v > full) { v = 24000 + rnd() * 20000; compactions++; } return { t: iso(t), pct: max ? v / max : 0, tokens: Math.round(v) }; });
+      return { ...who(p), max, compactions, peak: Math.max(...points.map((x) => x.pct)), peak_tokens: Math.max(...points.map((x) => x.tokens)), points };
+    }).sort((a, b) => b.compactions - a.compactions || b.peak_tokens - a.peak_tokens);
+    const comp = Object.fromEntries(context.map((c) => [c.id, c.compactions]));
+    const tokSessions = per.map((p) => ({ ...who(p), cwd: p.s.cwd, model: p.s.agent === "codex" ? "codex-example" : "claude-example", ...p.c, compactions: comp[p.s.id] || 0 }))
+      .sort((a, b) => b.input + b.cache_write + b.output - (a.input + a.cache_write + a.output));
+    // two boxes: one worked hard, one claimed and mostly left alone
+    const held = { "gpu-lab1": ["checkout-speed", "checkout-speed", "checkout-speed", "", "search-index", "search-index", "", ""], "gpu-lab3": ["search-index", "search-index", "checkout-speed", "checkout-speed"] };
+    const claims = {};
+    const boxes = Object.entries(held).map(([box, hs]) => ({ box, gpus: hs.map((holder, gpu) => ({ gpu, cells: starts.map((t) => {
+      const on = busy(t) > 0.5, lazy = box === "gpu-lab3" && gpu < 2;
+      const util = !holder ? (gpu === 3 ? 92 + rnd() * 6 : 0) : lazy ? (rnd() < 0.15 ? 40 : 0) : on ? 55 + rnd() * 43 : rnd() < 0.5 ? 70 : 3;
+      if (holder) { const c = (claims[holder + "|" + box] = claims[holder + "|" + box] || { holder, box, claimed_hours: 0, idle_hours: 0 }); c.claimed_hours += step / 36e5; if (util < 5) c.idle_hours += step / 36e5; }
+      return { t: iso(t), util: Math.round(util), mem: util < 5 ? 0.01 : 0.35 + rnd() * 0.6, holder };
+    }) })) }));
+    const stays = [["Benchmark the new ranking model", "blocked", "checkout-speed", 2890, true], ["Move the image resizer to the queue", "doing", "storefront-scenarios", 1730, true], ["Write the latency numbers up", "blocked", "checkout-tests", 960, false],
+      ["Keep the price tests green", "doing", "checkout-tests", 610, false], ["Rebuild the search index", "doing", "search-index", 340, true], ["Cache the product page", "doing", "admin-redesign", 150, false]];
+    const cards = {
+      columns: [{ status: "todo", median_min: hourly ? 95 : 410, n: hourly ? 4 : 19 }, { status: "doing", median_min: hourly ? 140 : 265, n: hourly ? 5 : 23 }, { status: "blocked", median_min: hourly ? 55 : 720, n: hourly ? 1 : 6 }],
+      longest: stays.map(([title, status, owner, minutes, open], i) => ({ id: 31 + i, title, status, owner, minutes: hourly ? Math.min(minutes, 1300) : minutes, open })),
+      buckets: starts.map((t, i) => ({ t: iso(t), todo: 5 + Math.round(2 * Math.sin(i / 3)), doing: 3 + (i % 3), blocked: 1 + (i % 5 === 0 ? 1 : 0), done: Math.round((i + 1) * (hourly ? 0.3 : 1.6)) })),
+    };
+    const d0 = new Date(starts[0]); d0.setHours(0, 0, 0, 0);
+    const days = []; for (let d = +d0; d <= now; d += 864e5) days.push(d);
+    const ruleRows = rules.map((r, k) => ({ id: r.id, text: r.text, days: days.map((t, i) => {
+      const checked = k === 4 ? 2 : 5 + (i % 3), broken = (k === 1 && i % 4 === 1) || (k === 3 && i > days.length - 3) ? 1 + (i % 2) : 0, unknown = k === 2 ? 1 : 0;
+      return i === 2 && days.length > 5 ? { t: iso(t), ok: 0, broken: 0, unknown: 0 } : { t: iso(t), ok: checked - broken - unknown, broken, unknown };
+    }) }));
+    return Promise.resolve({ range, step: hourly ? "hour" : "day", tokens: { buckets, sessions: tokSessions }, context: { sessions: context }, gpus: { boxes, claims: Object.values(claims) }, cards, rules: { rules: ruleRows } });
   };
 
   // Events per hour or per day for the Activity page: a working day's shape, thinner for a search.
@@ -606,6 +660,7 @@
     events: eventsPage,
     eventhist,
     usage,
+    history,
     timeline,
     goalview,
     msgstats,

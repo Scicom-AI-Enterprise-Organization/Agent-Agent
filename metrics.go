@@ -226,6 +226,11 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
+	direct, err := s.st.directStats(ctx, since, now)
+	if err != nil {
+		fail(err)
+		return
+	}
 
 	var workingMin, idleGoalMin int
 	var first *time.Time
@@ -278,7 +283,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		"range": rng, "since": since, "until": now, "first_sample": first,
 		"activity_step_min": int(actStep.Minutes()), "push_step_hours": int(pushStep.Hours()),
 		"activity": activity, "pushes": pushes, "verdicts": verdicts, "outcomes": outcomes, "sessions": sessions,
-		"hours": hours, "trouble": trouble, "trouble_totals": troubleAll, "asks": asks,
+		"hours": hours, "trouble": trouble, "trouble_totals": troubleAll, "asks": asks, "direct": direct,
 		"done_times": doneTimes, "done_nudges": doneNudges,
 		"totals": map[string]any{
 			"working_min": workingMin, "idle_goal_min": idleGoalMin, "nudges": nudges, "wakes": wakes,

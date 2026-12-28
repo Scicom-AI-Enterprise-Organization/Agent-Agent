@@ -312,6 +312,49 @@ func (s *Server) owed(ctx context.Context, sess *Session) string {
 		"in one message complete in itself, even when the answer is \"not yet, because ...\". Then stop.", fromAA, strings.Join(who, " and "))
 }
 
+// directStats: how fast the questions asked in a window got their answers.
+type directStats struct {
+	Asked   int     `json:"asked"`
+	Buckets []int   `json:"buckets"`  // answered within 30 s, 2 min, 10 min, 30 min, or later
+	Open    int     `json:"open"`     // no answer (yet)
+	Median  float64 `json:"median_s"` // -1: none was answered
+	Partner int     `json:"partner"`  // answered by a partner without a terminal
+}
+
+var directEdges = []float64{30, 120, 600, 1800}
+
+func (st *Store) directStats(ctx context.Context, since, until time.Time) (directStats, error) {
+	out := directStats{Buckets: make([]int, len(directEdges)+1)}
+	rows, err := st.db.Query(ctx, `SELECT extract(epoch FROM a.created_at - q.created_at)::float8,
+		coalesce(EXISTS(SELECT 1 FROM partners p WHERE p.session_id=a.from_session), false)
+		FROM messages q LEFT JOIN LATERAL (SELECT created_at, from_session FROM messages a WHERE a.answers=q.id ORDER BY a.id LIMIT 1) a ON true
+		WHERE q.asked AND q.created_at BETWEEN $1 AND $2`, since, until)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	var took []float64
+	for rows.Next() {
+		var secs *float64
+		var partner bool
+		if err := rows.Scan(&secs, &partner); err != nil {
+			return out, err
+		}
+		out.Asked++
+		if secs == nil {
+			out.Open++
+			continue
+		}
+		out.Buckets[bucketOf(directEdges, *secs)]++
+		took = append(took, *secs)
+		if partner {
+			out.Partner++
+		}
+	}
+	out.Median = median(took)
+	return out, rows.Err()
+}
+
 // ---------------- partners without a terminal ----------------
 
 // partnerOf: the session a partner without a terminal is answering right now ("" for any other session).

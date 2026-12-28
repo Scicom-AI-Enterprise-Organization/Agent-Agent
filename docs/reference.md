@@ -119,6 +119,7 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 | --- | --- |
 | `sessions` | who else is running, their status and goal |
 | `send` | message one session by name. A session's message to `all` is a note for information: each session reads it at its next turn, nobody is woken for it and nobody is asked to reply. Your own message to all still wakes them |
+| `ask` | ask one session and get its answer back in the same tool call. `to=codex` or `to=claude` is the session of that kind in the asker's folder; when none is open there, a partner is started in the background. See **Asking** below |
 | `inbox`, `whoami`, `rename` | read messages, see own name and goal, take a better name |
 | `goal_set`, `goal_progress`, `goal_done`, `goal_blocked` | manage its own goal |
 | `task_add`, `task_update`, `task_list` | the task board: a card per piece of work, moved through to do, in progress, blocked, done |
@@ -134,6 +135,18 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 
 **Messages.** A working session reads a message after its next tool call. One that is about to stop reads it before stopping. An idle one is woken up: the supervisor types a short prompt into its terminal.
 
+**Asking.** With `send`, a question and its answer cost three turns and two wake-ups: the asker stops, the other one is woken, answers, and the asker is woken again. `ask` keeps the asker's tool call open until the answer is there, so it lands in the turn that asked.
+
+- The other session gets the question at its next step, marked as one that is waited for, and is told to answer first. An idle one is woken after 2 seconds, not after `AA_MSG_WAKE`.
+- It answers with a plain `send`. One that stops without answering is sent back once to answer.
+- `wait` is how many seconds to wait (300 unless given, 30 minutes at most). With no answer in that time the asker is told to carry on, and the answer reaches it later as a normal message.
+- Two sessions that ask each other do not wait for each other: the second question goes to the first asker as its answer.
+- `to=codex` and `to=claude` mean the session of that kind in the asker's folder (`to=partner`: the other kind than the asker). When none is open there, the supervisor starts one without a terminal, `codex exec` or `claude -p`, in that folder, and hands back its last message. It is kept: the next `ask` carries on in the same conversation (`codex exec resume`, `claude --resume`). It shows as a session named `<folder>-codex-partner` or `<folder>-claude-partner`, over between questions.
+- A partner may do what its asker may, never more: everything when the asker runs without permission prompts, change files in the folder when the asker accepts edits (or is Codex), and only read otherwise.
+- Codex ends a tool call after 60 seconds, so `install` sets `tool_timeout_sec = 900` for our tools in `~/.codex/config.toml`. Without it a Codex session waits 45 seconds at most.
+
+The Metrics page shows how fast questions got their answers.
+
 **Remote boxes.** Every session is told, when it starts, to work on remote boxes with [`claude-ping`](claude-ping.md) and not with plain `ssh` or `tail -f`. One that uses plain `ssh` anyway is reminded, at most every half hour. When a claude-ping command uses GPUs, the box is recognised by its address in `boxes.json`, so the reminder to claim them names the right box.
 
 **Sessions in the same folder.** A Claude Code and a Codex session on one repo (or two of either) share its files, so they are put in touch:
@@ -142,7 +155,9 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 - when one sets a goal or finishes it, the others in the folder hear about it;
 - when one changes a file (Edit, Write, Codex's apply_patch) that another one changed in the last 30 minutes, it is told to check with the other before going on, and the other is told the file changed under it.
 
-These notes reach a session at its next step. They never wake an idle one; a `send` between them still does. `whoami` lists the folder's other sessions. On the dashboard, sessions sharing a folder are grouped under it.
+They are also told to work as a pair: to split the work, and to `ask` (not `send`) when one needs a check, a review or a piece built before it can go on.
+
+These notes reach a session at its next step. They never wake an idle one; a `send` or an `ask` between them still does. `whoami` lists the folder's other sessions. On the dashboard, sessions sharing a folder are grouped under it.
 
 **Rules.** What you want of every session, whatever it works on (*commit and push when the work is done, no need to ask*), goes on the **Rules** page. Each Claude Code and Codex session gets the list when it starts and after its context is compacted, and the whole list again at its next step when it changes; nobody is woken for it. The page shows how many running sessions have read the current version. What you tell a session directly comes first, and so do a project's own instructions (CLAUDE.md, AGENTS.md, its notes) about that project. A session can write a rule down with `rule_add` when you ask it to, which you are notified of and which carries its name; changing and removing rules is yours alone. A rule can be for Claude Code or Codex only (**All / Claude / Codex** next to Add, or start it with `codex:` on Telegram and the command line): the others are never shown it, so they cannot act on it by mistake. Up to 40, of up to 600 characters.
 
@@ -235,11 +250,11 @@ or **Open dashboard** in the menu bar.
 | **Goals** | five tiles for where every goal stands (working now, waiting, needs you, on hold, finished) that also filter the page; a timeline with a lane per goal: what its session was doing, each nudge and wake-up, and the next planned check; what share of its time each goal was worked on; goals finished a day; and the finished ones. Pick a lane, a bar or a finished goal to read it below the timeline: where its time went, what is happening now and what happens next |
 | **Messages** | who writes to whom as a Sankey chart (pick a band or a name to filter the list), messages a day, how long until they are read, and beside them every message relayed (click one to read all of it), 25 to a page, filtered by sender, recipient, text and whether it was read. `?from=<name>&to=<name>` links to one line |
 | the **Send a message** dialog | on every page. **Write it with Claude** writes the message out from a few words, using where the session left off; you still press Send. Its address is `?send=<session>` or `?send=all`, so it can be linked to |
-| **Board** | the task kanban and shared facts |
+| **Board** | the task kanban and shared facts. Four lanes that scroll by themselves; a card is its title, the last line of its note, who is on it, its project and how long it has been in its lane (a card blocked for more than a day, or in progress for more than three, says so). The six projects with the most open cards are one click away. A card with a rule down its left is a session's goal |
 | **Resources** | who uses which GPU, node or service, grouped by box, who is waiting in line, and recent use |
 | **Rules** | what every agent has to follow, how many have read it, and who follows it |
 | **Claude and Codex** | how much each improved the other's work and how often it was right, by folder and by day, and every point with the messages it is from |
-| **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, at which hours of the day the sessions work (a grid of days and hours; over 30 days, of weekdays and hours), nudges and wake-ups over time, how checks concluded, how goals ended, how long finished goals took and how many nudges they needed, what got in the way (usage limits, errors, sessions that died, wake-ups that failed, stalled goals: pick one to see when), how long sessions waited for your answer, where the work went by folder, agent or machine, the board's cards open and finished, how fast the 5-hour and weekly limits of the account in use fill, and the numbers per session. The range is in the address (`?range=7d`) |
+| **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, at which hours of the day the sessions work (a grid of days and hours; over 30 days, of weekdays and hours), nudges and wake-ups over time, how checks concluded, how goals ended, how long finished goals took and how many nudges they needed, what got in the way (usage limits, errors, sessions that died, wake-ups that failed, stalled goals: pick one to see when), how long sessions waited for your answer, where the work went by folder, agent or machine, the board's cards open and finished, how fast the 5-hour and weekly limits of the account in use fill, and the numbers per session. The range is in the address (`?range=7d`); how fast one session answered another's `ask`; and five histories kept from this version on: tokens used per hour or day and per session (read from the transcripts), how full the context got and how often it was compacted, how hard the GPUs of claimed boxes worked and which claims sat idle, how long cards stay in a column, and which rules were broken on which day |
 | **Digest** | the daily summary, and the last 24 hours on demand |
 | **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram; above it, events per hour or per day, following the search and the filter |
 | **Settings** | everything below, storage to clear, plus Telegram and the list of machines |
@@ -295,6 +310,8 @@ When the [Codex CLI](https://github.com/openai/codex) is installed, `install` al
 - Codex asks once, when a Codex session next starts, whether to trust the new hooks. Sessions already open must be restarted to report in.
 - Interactive Codex runs every thread in one shared background server, which also runs the hooks and MCP servers. So a Codex session's terminal is found by its folder, and its tools know who is calling by folder too: two Codex sessions in one folder can be confused.
 - It is woken by typing into its terminal; with no terminal found, with `codex queue --thread <id> --message … --resume`.
+- `install` sets `tool_timeout_sec = 900` under `[mcp_servers.agent-agent]` in `~/.codex/config.toml` (when it is not set), so that an `ask` from Codex can wait for its answer. Nothing else in that file is changed.
+- A Claude Code session with no Codex session in its folder can still work with Codex: `ask to=codex` starts one with `codex exec`, and the other way round with `claude -p`.
 - After a restart it is reopened with `codex resume <id>` (with `--dangerously-bypass-approvals-and-sandbox` if it was started with `--yolo`).
 - Goal checks and wake-up planning still use Claude (`AA_JUDGE_MODEL`).
 
@@ -373,7 +390,7 @@ While the database is unreachable (the Mac is asleep, say), the other machines' 
 - **Typing into a session** is only done when it is idle at its prompt. In VS Code this goes through the extension (job files in `~/.agent-agent/send` and `~/.agent-agent/pending`); Terminal.app and iTerm are driven with AppleScript, tmux with `send-keys`.
 - **Terminal tabs** are named after their sessions (`AA_TERMINAL_TITLES`, on by default): when a session starts or is reopened, when it is renamed, and for every live session with **Name terminals** on the Sessions page or `agent-agent rename --terminals all`. VS Code can only rename the active terminal, so the extension (2.1 or later: reload VS Code windows after installing) shows the terminal for a moment, names it and puts back the one that was showing (jobs in `~/.agent-agent/title`). tmux renames the window, Terminal.app sets the tab's custom title, iTerm the session name.
 - **Mac notifications** are posted by the menu bar app, so they carry Agent-Agent's name and icon, and a click opens the session's page. macOS asks once whether Agent-Agent may show notifications; until you allow it they fall back to `osascript`, which shows Script Editor's icon.
-- **Postgres** tables: `sessions`, `goals`, `messages`, `events`, `board`, `locks`, `samples`, `usage_samples`, `notifications`, `digests`, `machines`, `commands`, `rules`, `rule_checks`, `points`, `point_tests`, `pair_reads`.
+- **Postgres** tables: `sessions`, `goals`, `messages`, `events`, `board`, `locks`, `samples`, `usage_samples`, `token_samples`, `gpu_samples`, `task_moves`, `rule_verdicts`, `partners`, `notifications`, `digests`, `machines`, `commands`, `rules`, `rule_checks`, `points`, `point_tests`, `pair_reads`.
 
 ### After a restart
 
@@ -474,6 +491,8 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `asks.go` | a session that stops to ask what a rule already answers |
 | `rulecheck.go` | who follows the rules, from what each session did |
 | `pairs.go` | what Claude Code and Codex found in each other's work |
+| `direct.go` | `ask`: a question answered in the asker's turn, and partners without a terminal |
+| `history.go` | tokens, context size, GPU use, card moves and rule verdicts over time |
 | `wakeup.go` | the hook that waits to wake its session, and keeping off a terminal somebody types in |
 | `restore.go`, `stall.go` | reboot restore, process scan, network-error and usage-limit resume |
 | `board.go`, `tasks.go`, `resources.go` | shared facts, the task kanban, resource claims and the line for them |

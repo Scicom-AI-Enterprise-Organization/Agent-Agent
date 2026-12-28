@@ -948,3 +948,6 @@ button.hb.off { opacity: .35; }
 .chart-foot b { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .hb-track b { white-space: nowrap; }
 .legend i.dash { height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--text-2); }
+.rule-key { margin: 12px 0 0; padding: 0 0 0 22px; font-size: 12px; line-height: 1.6; color: var(--text-2); columns: 2 320px; column-gap: 28px; }
+.rule-key li { break-inside: avoid; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rule-key li::marker { font: 500 11px/1 var(--font-mono); color: var(--text-3); }

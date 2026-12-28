@@ -96,14 +96,62 @@
           </div>
         </div>
 
-        <div class="card" style="margin-top:16px">
-          <div class="card-head"><div><h2>Cards on the board</h2><p id="flow-sub"></p></div></div>
-          <div class="card-body"><div id="flow"></div></div>
+        <div class="mgrid">
+          <div class="card">
+            <div class="card-head"><div><h2>How fast a question got its answer</h2><p id="direct-sub"></p></div></div>
+            <div class="card-body"><div id="direct"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>Cards on the board</h2><p id="flow-sub"></p></div></div>
+            <div class="card-body"><div id="flow"></div></div>
+          </div>
         </div>
 
         <div class="card" style="margin-top:16px">
           <div class="card-head"><div><h2>How fast the limits fill</h2><p id="use-sub"></p></div></div>
           <div class="card-body"><div id="use"></div></div>
+        </div>
+
+        <div class="sub-head" id="h-tokens"><div><h3>Tokens and context</h3><p>Read from each session's transcript once a minute. Recording began with this version, so earlier use is not here.</p></div></div>
+        <div class="card">
+          <div class="card-head"><div><h2>Tokens used</h2><p id="tok-sub"></p></div></div>
+          <div class="card-body"><div id="tok"></div></div>
+        </div>
+        <div class="mgrid">
+          <div class="card">
+            <div class="card-head"><div><h2>Which sessions used them</h2><p>New tokens in this window: what was sent, written to the cache and written back.</p></div></div>
+            <div class="card-body"><div id="tok-by"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>How full the context got</h2><p id="ctx-sub"></p></div></div>
+            <div class="card-body"><div id="ctx"></div><div class="chart-foot" id="ctx-foot"></div></div>
+          </div>
+        </div>
+
+        <div class="sub-head" id="h-gpus"><div><h3>GPUs</h3><p>Read every five minutes on the boxes somebody has claimed a GPU on. A box nobody claims is not read.</p></div></div>
+        <div class="card">
+          <div class="card-head"><div><h2>How hard the GPUs worked</h2><p id="gpu-sub"></p></div></div>
+          <div class="card-body"><div id="gpu"></div></div>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><div><h2>Claimed, and left idle</h2><p>GPU-hours a session held a claim while the GPU did nothing: under 5% in use, and next to no memory.</p></div></div>
+          <div class="card-body"><div id="gpu-idle"></div></div>
+        </div>
+
+        <div class="sub-head" id="h-board"><div><h3>Board and rules</h3><p>Every move of a card between columns is kept, and every verdict of a rule check that differs from the one before.</p></div></div>
+        <div class="mgrid" style="margin-top:0">
+          <div class="card">
+            <div class="card-head"><div><h2>How long a card stays in a column</h2><p>The middle stay, for the stays that ended in this window.</p></div></div>
+            <div class="card-body"><div id="stay"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>The longest stays</h2><p>In progress or blocked: where the work sat.</p></div></div>
+            <div class="card-body" style="padding:0"><table class="tbl"><thead><tr><th>Card</th><th>Column</th><th class="r">For</th></tr></thead><tbody id="stays"></tbody></table></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><div><h2>Rules that were broken</h2><p id="rule-sub"></p></div></div>
+          <div class="card-body"><div id="rule"></div><ol class="rule-key" id="rule-list"></ol></div>
         </div>
 
         <div class="sub-head"><div><h3>By session</h3><p>Where the agent work went. A session appears once it has worked, been pushed, or finished a goal in this window.</p></div></div>
@@ -125,7 +173,7 @@
 <script>
 (function () {
   const { $, $$, esc, icon, rel } = UI;
-  let range = "24h", M = null, U = null, snag = "", by = "folder";
+  let range = "24h", M = null, U = null, H = null, snag = "", by = "folder";
   // the range is in the address (?range=7d), so a view can be bookmarked
   const asked = new URLSearchParams(location.search).get("range");
   if (["7d", "30d"].includes(asked)) { range = asked; $$("#range button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.r === range)); }
@@ -211,8 +259,10 @@
     drawSnags();
     drawAsks();
     drawWhere();
+    drawDirect();
     drawFlow();
     drawUse();
+    drawHistory();
 
     const max = Math.max(1, ...M.sessions.map((s) => s.working_min));
     $("#rows").innerHTML = M.sessions.map((s) => `<tr data-href="session.html?id=${s.session_id}">
@@ -298,6 +348,18 @@
         .concat([{ name: "Still waiting", value: A.open, color: "var(--warn-fill, var(--warn))", note: "not answered yet" }]) });
   }
 
+  // questions one session asked another with the ask tool, holding its turn open for the answer
+  function drawDirect() {
+    const D = M.direct || { asked: 0, buckets: [], open: 0, median_s: -1, partner: 0 };
+    const secs = (s) => (s < 90 ? Math.round(s) + " s" : hm(s / 60));
+    $("#direct-sub").textContent = D.asked
+      ? `${D.asked} question${D.asked === 1 ? "" : "s"} between sessions, the asker waiting in its turn.` + (D.median_s >= 0 ? ` Half were answered within ${secs(D.median_s)}.` : "") + (D.partner ? ` ${D.partner} by a partner started for it.` : "")
+      : "Questions one session asks another with ask, waiting in its turn for the answer.";
+    Charts.hbars($("#direct"), { keep: true, color: "var(--series-1, var(--s-work))", emptyText: "No session asked another in this window.",
+      rows: ["Under 30 s", "30 s to 2 min", "2 to 10 min", "10 to 30 min", "Over 30 min"].map((name, i) => ({ name, value: D.buckets[i] || 0 }))
+        .concat([{ name: "No answer", value: D.open, color: "var(--warn-fill, var(--warn))", note: "not answered, or not yet" }]) });
+  }
+
   function drawWhere() {
     const key = { folder: (s) => (s.cwd || "").replace(/\/+$/, "").split("/").pop() || "No folder", agent: (s) => (s.agent === "codex" ? "Codex" : "Claude Code"), machine: (s) => s.machine || "This machine" }[by];
     const sum = {};
@@ -313,6 +375,20 @@
      back as this can be drawn. Session goals are not counted: they are not cards. */
   function drawFlow() {
     const st = UI.state();
+    if (H && H.cards.buckets.length) {
+      // every move is kept: how many cards were in each column at the end of each hour or day
+      const hourly = H.step === "hour", step = hourly ? 36e5 : 864e5, now = +new Date(M.until), CB = H.cards.buckets;
+      const of = (k) => CB.map((b) => ({ t: Math.min(+new Date(b.t) + step, now), v: b[k] }));
+      $("#flow-sub").textContent = `Cards in each column at the end of each ${hourly ? "hour" : "day"}, and cards finished since ${hourly ? hour(CB[0].t) : day(CB[0].t)}.`;
+      return Charts.lines($("#flow"), {
+        label: "Task cards to do, in progress, blocked and finished, over time", height: 200, whole: true,
+        series: [{ key: "todo", name: "To do", color: "var(--series-4, var(--s-nudge))", points: of("todo") }, { key: "doing", name: "In progress", color: "var(--series-1, var(--s-work))", points: of("doing") },
+          { key: "blocked", name: "Blocked", color: "var(--series-2, var(--s-idle))", points: of("blocked") }, { key: "done", name: "Finished", color: "var(--series-3, var(--s-held))", points: of("done") }],
+        since: +new Date(CB[0].t) + step / 2, until: now, fmtV: (v) => String(Math.round(v)), timeHead: "At the end of",
+        fmtTip: (t) => (t === now ? "Now" : hourly ? `${day(t - 1)}, ${hour(t - 36e5)}–${hour(t)}` : new Date(t - 1).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })),
+        emptyText: "No task cards yet.",
+      });
+    }
     if (!st) return;
     const T = st.tasks || [], now = +new Date(M.until), hourly = range === "24h", n = hourly ? 24 : range === "7d" ? 7 : 14;
     const t0 = new Date(now);
@@ -334,6 +410,76 @@
       fmtTip: (t) => (t === now ? "Now" : hourly ? `${day(t - 1)}, ${hour(t - 36e5)}–${hour(t)}` : new Date(t - 1).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })),
       emptyText: "No task cards yet.",
     });
+  }
+
+  /* ---- the five histories: tokens, context, GPUs, cards, rules (GET /api/history) ---- */
+  const big = (n) => (n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + " B" : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + " M" : n >= 1e3 ? Math.round(n / 1e3) + " k" : String(Math.round(n)));
+  const fresh = (c) => c.input + c.cache_write + c.output;
+  const kind = (a) => (a === "codex" ? "Codex" : "Claude Code");
+  function drawHistory() {
+    if (!H) return;
+    const hourly = H.step === "hour", fx = (x) => (hourly ? hour(x) : day(x)), tip = (x) => (hourly ? `${day(x)}, ${hour(x)}` : day(x));
+    // tokens over time
+    const B = H.tokens.buckets, read = B.reduce((a, b) => a + b.claude.cached + b.codex.cached, 0), all = B.reduce((a, b) => a + fresh(b.claude) + fresh(b.codex), 0);
+    $("#tok-sub").textContent = `New tokens per ${hourly ? "hour" : "day"}: what was sent, written to the cache and written back.` + (read ? ` Left out: ${big(read)} read back from the cache, the same text again each turn.` : "");
+    Charts.columns($("#tok"), {
+      label: "New tokens used by Claude Code and by Codex sessions over time", height: 210,
+      series: [{ key: "claude", name: "Claude Code", color: "var(--series-1, var(--s-work))" }, { key: "codex", name: "Codex", color: "var(--series-2, var(--s-idle))" }],
+      buckets: B.map((b) => ({ t: b.t, gap: false, v: { claude: fresh(b.claude), codex: fresh(b.codex) } })),
+      fmtX: fx, fmtTip: tip, fmtV: big, emptyText: "No tokens recorded in this window yet. Each session's transcript is read once a minute from now on.",
+    });
+    if (!all) $("#tok").innerHTML = `<div class="chart-none">No tokens recorded in this window yet. Each session's transcript is read once a minute from now on.</div>`;
+    // by session
+    const S = H.tokens.sessions.filter((s) => fresh(s) > 0), top = S.length > 9 ? S.slice(0, 8) : S, rest = S.slice(top.length);
+    const rows = top.map((s) => ({ name: s.name || s.id.slice(0, 8), value: fresh(s), note: `${kind(s.agent)}: ${big(s.input)} sent, ${big(s.cache_write)} to the cache, ${big(s.output)} written, ${big(s.cached)} read from the cache` }));
+    if (rest.length) rows.push({ name: `${rest.length} others`, value: rest.reduce((a, s) => a + fresh(s), 0), color: "var(--s-off)", note: rest.map((s) => s.name).join(", ") });
+    Charts.hbars($("#tok-by"), { keep: true, color: "var(--series-1, var(--s-work))", fmtV: big, rows, emptyText: "No tokens recorded in this window yet." });
+    // context: the four that compacted most, or got fullest
+    const C = H.context.sessions.filter((c) => c.points.length).slice(0, 4), cols = ["--series-1", "--series-2", "--series-3", "--series-4"];
+    const packed = H.context.sessions.filter((c) => c.compactions > 0);
+    $("#ctx-sub").textContent = C.length ? `Tokens in the context of the ${C.length === 1 ? "session" : C.length + " sessions"} that compacted most or got fullest. A drop is a compaction.` : "Tokens in each session's context. A drop is a compaction.";
+    $("#ctx-foot").innerHTML = packed.length ? "<b>Compacted</b> " + packed.map((c) => `${esc(c.name)} ${c.compactions}×`).join(", ") : "";
+    Charts.lines($("#ctx"), {
+      label: "Tokens in the context of the sessions that compacted most, over time", height: 210,
+      series: C.map((c, i) => ({ key: c.id, name: c.name || c.id.slice(0, 8), color: `var(${cols[i]})`, points: c.points.map((p) => ({ t: p.t, v: p.tokens / 1000, note: p.pct ? Math.round(p.pct * 100) + "% of its window" : "" })) })),
+      since: B.length ? B[0].t : M.since, until: M.until, unit: "k", fmtV: (v) => String(Math.round(v)), fmtTip: tip,
+      emptyText: "No context sizes recorded in this window yet.",
+    });
+    // GPUs: a grid per box, a row per GPU
+    const G = H.gpus.boxes, labels = B.map((b) => fx(b.t));
+    $("#gpu-sub").textContent = `A row per GPU, a column per ${hourly ? "hour" : "day"}: how much of it was in use, on average.`;
+    $("#gpu").innerHTML = G.length ? G.map((g, i) => `<div class="chart-foot" style="margin:${i ? 18 : 0}px 0 8px"><b>${esc(g.box)}</b></div><div id="gpu-${i}"></div>`).join("") : `<div class="chart-none">No GPU readings in this window. They start once a session claims a GPU on a box listed in Resources.</div>`;
+    G.forEach((g, i) => Charts.heat($("#gpu-" + i), {
+      label: `How much of each GPU of ${g.box} was in use`, cols: labels, colEvery: hourly ? 3 : labels.length > 10 ? 5 : 1, rowName: "GPU",
+      fmtV: (v) => Math.round(v) + "%", scaleText: (m) => Math.round(m) + "% in use", noneText: "Not read",
+      rows: g.gpus.map((u) => {
+        const at = Object.fromEntries(u.cells.map((c) => [c.t, c]));
+        return { name: "GPU " + u.gpu, cells: B.map((b) => { const c = at[b.t], head = `GPU ${u.gpu}, ${tip(b.t)}`;
+          return c ? { v: c.util, head, note: c.holder ? "Claimed by " + c.holder : "Nobody had claimed it", lines: [[Math.round(c.util) + "%", "in use"], [Math.round(c.mem * 100) + "%", "of its memory"]] } : { v: null, head, note: "Not read: nobody had a claim on this box" }; }) };
+      }),
+    }));
+    const idle = H.gpus.claims.filter((c) => c.claimed_hours > 0).sort((a, b) => b.idle_hours - a.idle_hours).slice(0, 8);
+    const hrs = (h) => (h >= 10 ? Math.round(h) : +h.toFixed(1)) + " h";
+    Charts.hbars($("#gpu-idle"), { keep: true, color: "var(--warn-fill, var(--warn))", fmtV: hrs, emptyText: "No GPU was claimed in this window.",
+      rows: idle.map((c) => ({ name: `${c.holder} on ${c.box}`, value: c.idle_hours, note: `idle for ${hrs(c.idle_hours)} of the ${hrs(c.claimed_hours)} it had claimed` })) });
+    // cards
+    const COL = { todo: "To do", doing: "In progress", blocked: "Blocked" };
+    Charts.hbars($("#stay"), { keep: true, color: "var(--series-1, var(--s-work))", fmtV: hm, emptyText: "No card left a column in this window.",
+      rows: H.cards.columns.filter((c) => c.n > 0).map((c) => ({ name: COL[c.status] || c.status, value: c.median_min, note: `${c.n} stay${c.n === 1 ? "" : "s"} ended` })) });
+    $("#stays").innerHTML = H.cards.longest.slice(0, 6).map((c) => `<tr><td><span class="t" title="${esc(c.title)}">${esc(c.title)}</span>${c.owner ? `<span class="s">${esc(c.owner)}</span>` : ""}</td><td style="white-space:nowrap">${COL[c.status] || esc(c.status)}${c.open ? ' <span class="muted">still</span>' : ""}</td><td class="r num" style="white-space:nowrap">${hm(c.minutes)}</td></tr>`).join("")
+      || `<tr><td colspan="3" class="muted" style="padding:18px;text-align:center">No card was in progress or blocked in this window.</td></tr>`;
+    // rules: a row per rule, a column per day, darker where more sessions broke it
+    const R = H.rules.rules, D = R.length ? R[0].days : [];
+    $("#rule-sub").textContent = "A row per rule, a column per day: how many sessions were found to have broken it. An empty cell is a day nobody was checked.";
+    Charts.heat($("#rule"), {
+      label: "Sessions found to have broken each rule, per day", cols: D.map((d) => day(d.t)), colEvery: D.length > 10 ? 5 : 1, rowName: "Rule", totalName: "Broken",
+      fmtV: (v) => String(Math.round(v)), scaleText: (m) => `${Math.round(m)} session${Math.round(m) === 1 ? "" : "s"} broke it`, noneText: "Not checked",
+      emptyText: R.length ? "No rule was checked in this window." : "There are no rules yet.",
+      rows: R.map((r, i) => { const n = r.days.reduce((a, d) => a + d.broken, 0);
+        return { name: "Rule " + r.id, total: n ? String(n) : "", cells: r.days.map((d) => { const seen = d.ok + d.broken + d.unknown, head = `Rule ${r.id}, ${day(d.t)}`;
+          return seen ? { v: d.broken, head, note: r.text, lines: [[String(d.broken), "broke it"], [String(d.ok), "followed it"], [String(d.unknown), "could not be told"]] } : { v: null, head, note: "No session was checked against it that day" }; }) }; }),
+    });
+    $("#rule-list").innerHTML = R.map((r) => `<li value="${r.id}">${esc(r.text)}</li>`).join("");
   }
 
   // The account in use, Claude's and Codex's: how full its 5-hour and weekly limits were.
@@ -360,6 +506,7 @@
   async function load() {
     $("#body").style.opacity = M ? ".55" : "1"; // hold the previous render while it reloads
     AA.usage(range).then((u) => { U = u; if (M) drawUse(); }).catch(() => {});
+    if (AA.history) AA.history(range).then((h) => { H = h; if (M) { drawFlow(); drawHistory(); } }).catch(() => {});
     try { M = await AA.metrics(range); } catch (e) { if (!M) $("#body").innerHTML = `<div class="notice bad">${icon("triangle-alert")}<div><strong>Metrics are not available.</strong> ${esc(e.message)}</div></div>`; }
     $("#body").style.opacity = "1";
     draw();
