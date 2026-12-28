@@ -145,6 +145,10 @@ func (t *tokenTail) codexLine(line []byte) {
 	}
 }
 
+// codexTail: how much of a Codex log is read the first time. Logs of 10 GB are common, and its
+// totals are running ones: the newest says it all.
+const codexTail = 8 << 20
+
 // tail reads only complete lines in the file as it stood at stat time. A rewrite can
 // repeat old messages, so keep the Claude ids across rewrites and across subagents.
 func (t *tokenTail) tail(ctx context.Context, path string, codex, main bool) error {
@@ -158,6 +162,9 @@ func (t *tokenTail) tail(ctx context.Context, path string, codex, main bool) err
 	}
 	if fi.Size() < pos.size {
 		pos.offset = 0
+	}
+	if codex && pos.offset == 0 {
+		pos.offset = max(0, fi.Size()-codexTail) // most likely inside a line, which then does not parse and is passed over
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -233,6 +240,9 @@ func (s *Server) recordTokens(ctx context.Context, t *tokenTail, sess Session, a
 			return
 		}
 		t.loaded = true
+	}
+	if t.model == "" { // named at the start of a turn, before what was read
+		t.model = t.saved.model
 	}
 	if t.tokenReading == t.saved {
 		return

@@ -112,11 +112,12 @@ sequenceDiagram
   You->>C: goal: checkout under 180 ms
   S-->>X: Claude works here too, and this is its goal
   C->>C: writes the code, runs the tests
-  C->>S: please check my price cache
+  C->>S: ask codex: please check my price cache
   S->>X: delivered, Codex is woken if idle
+  Note over C: waits, its turn stays open
   X->>X: reads the code, runs its own test
   X->>S: bug: the cache ignores the currency
-  S->>C: delivered
+  S->>C: the answer, in the same turn
   C->>C: tests the claim, fixes the bug
   C->>S: you were right, fixed in 4f1c2ab
   S->>X: delivered, Codex checks again
@@ -125,9 +126,16 @@ sequenceDiagram
 
 It works the other way round too: Codex builds, Claude checks.
 
+There are two ways to write to each other:
+
+- **`ask`** waits for the answer and gets it in the same turn, for a check or a decision the work depends on. An idle session is woken within seconds.
+- **`send`** leaves a message and carries on, for news and hand-overs.
+
+**Only one of them open?** `ask codex` or `ask claude` starts the other in the background, without a terminal, and keeps the conversation for the next question. It may do what the one asking may, never more. [How asking works](docs/reference.md#between-sessions)
+
 **Make it a habit.** Once they are introduced, they write to each other when they see a reason to. To have it every time, add two lines on the **Rules** page, each for one of them:
 
-- *Claude only:* before you call work done, ask the Codex session in your folder to check it.
+- *Claude only:* before you call work done, `ask` Codex to check it.
 - *Codex only:* when asked to check, run the code yourself and say what you measured.
 
 **Does it help?** Claude reads what the two wrote to each other and follows every point to its end. The **Claude and Codex** page adds them up for each side.
@@ -162,7 +170,7 @@ You are told when the Claude or Codex account in use is running low and which ot
 | ![Goals](docs/images/goals.png) **Goals**: what each session did, every nudge and wake-up | ![Messages](docs/images/messages.png) **Messages**: who writes to whom |
 | ![Board](docs/images/board.png) **Board**: tasks and goals as a kanban | ![Resources](docs/images/resources.png) **Resources**: who holds which GPU, and until when |
 | ![Rules](docs/images/rules.png) **Rules**: one square per agent, who follows what | ![Claude and Codex](docs/images/pairs.png) **Claude and Codex**: what each found in the other's work |
-| ![Metrics](docs/images/metrics.png) **Metrics**: when the agents work, what got in their way, and how fast the usage limits fill | ![Activity](docs/images/activity.png) **Activity**: every event, over time and one by one |
+| ![Metrics](docs/images/metrics.png) **Metrics**: when the agents work, what got in their way, how many tokens it took, and how fast the usage limits fill | ![Activity](docs/images/activity.png) **Activity**: every event, over time and one by one |
 
 Also: a daily digest, and a phone layout (`agent-agent phone`). To try the pages without installing anything, clone the repo and open `redesign/index.html`.
 

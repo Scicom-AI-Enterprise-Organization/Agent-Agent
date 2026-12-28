@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -313,5 +315,31 @@ func TestHistoryClockChange(t *testing.T) {
 	d := historyRange("7d", now.AddDate(0, 0, 1))
 	if d.starts[6].Sub(d.starts[5]) != 25*time.Hour || d.starts[5].Hour() != 0 {
 		t.Errorf("long day: %v", d.starts)
+	}
+}
+
+// A Codex log can be 10 GB: only its end is read the first time, and from there on what is new.
+func TestCodexTokensFromTheEnd(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "rollout.jsonl")
+	count := func(in int) string {
+		return fmt.Sprintf(`{"timestamp":"2026-12-28T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d,"output_tokens":5},"last_token_usage":{"total_tokens":7},"model_context_window":100}}}`+"\n", in)
+	}
+	early := `{"timestamp":"2026-12-28T09:00:00Z","type":"compacted","payload":{"text":"` + strings.Repeat("x", codexTail) + `"}}` + "\n"
+	if err := os.WriteFile(p, []byte(count(1)+early+count(20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var tail tokenTail
+	if err := tail.read(context.Background(), p, true); err != nil || tail.Input != 20 || len(tail.compacted) != 0 {
+		t.Fatalf("the newest total, without what came long before: %v %+v", err, tail.tokenReading)
+	}
+	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	_, _ = f.WriteString(`{"timestamp":"2026-12-28T11:00:00Z","type":"compacted","payload":{}}` + "\n" + count(33))
+	_ = f.Close()
+	if err := tail.read(context.Background(), p, true); err != nil || tail.Input != 33 || len(tail.compacted) != 1 {
+		t.Fatalf("then what is new: %v %+v %v", err, tail.tokenReading, tail.compacted)
+	}
+	st, _ := os.Stat(p)
+	if tail.files[p].offset != st.Size() {
+		t.Fatalf("read up to the end: %d of %d", tail.files[p].offset, st.Size())
 	}
 }

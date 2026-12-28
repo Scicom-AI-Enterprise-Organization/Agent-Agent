@@ -1509,7 +1509,10 @@ try:
         sql("insert into events (session_id, kind, detail, created_at) select '%s', 'wake', 'messages', now() + interval '1 second' from generate_series(1, 3)" % TY)
         sql("update sessions set last_wake=null where id='%s'" % TY)
         n0 = sql("select count(*) from events where session_id='%s' and kind='wake'" % TY)
-        time.sleep(4)
+        end = time.time() + 20
+        while time.time() < end and sql("select count(*) from notifications where kind='deaf' and session_id='%s'" % TY) == "0":
+            time.sleep(0.5)
+        time.sleep(3)  # …and it stays that way: no wake-up, no second notice
         ok(sql("select count(*) from events where session_id='%s' and kind='wake'" % TY) == n0 and sql("select count(*) from notifications where kind='deaf' and session_id='%s'" % TY) == "1", "a session that does not react to three wake-ups is left alone, and the user is told once", (n0, sql("select kind, detail, created_at from events where session_id='%s' order by id desc limit 6" % TY)))
         sql("delete from events where session_id='%s' and kind like 'wake%%'" % TY)
         ty("PostToolUse", tool_name="Read", tool_input={}); ty("Stop", last_assistant_message="ok")
