@@ -30,7 +30,7 @@
       <div id="s-storage" style="margin-top:20px"></div>
       <div class="sgrid" style="margin-top:20px">
         <div class="stack"><div id="s-goal"></div><div id="s-restore"></div><div id="s-daemon"></div></div>
-        <div class="stack"><div id="s-phone"></div><div id="s-tg"></div><div id="s-digest"></div><div id="s-machines"></div></div>
+        <div class="stack"><div id="s-phone"></div><div id="s-tg"></div><div id="s-accounts"></div><div id="s-digest"></div><div id="s-machines"></div></div>
       </div>
     </main>
   </div>
@@ -51,7 +51,7 @@
     return res.ok;
   }
   const editing = (host) => host.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-  const KINDS = [["blocked", "A session needs you"], ["stalled", "A goal stalled"], ["done", "A goal is done"], ["permission", "A permission prompt has waited 2 minutes"], ["limited", "A session hit a usage limit"], ["dead", "A session exited with its goal unfinished"], ["digest", "The daily digest"]];
+  const KINDS = [["blocked", "A session needs you"], ["stalled", "A goal stalled"], ["done", "A goal is done"], ["permission", "A permission prompt has waited 2 minutes"], ["limited", "A session hit a usage limit"], ["swap", "An account runs low, with a button to switch"], ["dead", "A session exited with its goal unfinished"], ["digest", "The daily digest"]];
 
   function telegram(st) {
     const tg = st.telegram || {}, on = (st.settings.AA_TELEGRAM_NOTIFY || "").split(",").map((x) => x.trim());
@@ -204,6 +204,11 @@
           <div class="choices" style="grid-template-columns:repeat(3,minmax(0,1fr))"><label class="choice"><input type="radio" name="tgt" data-k="AA_TARGET" value="vscode" ${s.AA_TARGET === "vscode" ? "checked" : ""}><span class="t">${icon("square-terminal", "sm")}VS Code</span><span class="d">One integrated terminal each. Needs the extension.</span></label><label class="choice"><input type="radio" name="tgt" data-k="AA_TARGET" value="terminal" ${s.AA_TARGET === "terminal" ? "checked" : ""}><span class="t">${icon("terminal", "sm")}Terminal</span><span class="d">One Terminal.app window each</span></label><label class="choice"><input type="radio" name="tgt" data-k="AA_TARGET" value="tmux" ${s.AA_TARGET === "tmux" ? "checked" : ""}><span class="t">${icon("layers", "sm")}tmux</span><span class="d">One detached tmux session each</span></label></div></div></div>
         <div class="setting"><div class="full"><h3>VS Code workspace</h3><div class="desc">Opened before the sessions are restored. Leave empty to use whichever window VS Code opens.</div><input class="input mono" data-k="AA_VSCODE_WORKSPACE" value="${esc(s.AA_VSCODE_WORKSPACE || "")}" placeholder="/path/to/x.code-workspace" style="margin-top:8px"></div></div>
         <div class="setting"><div><h3>Resume after a network error or a usage limit</h3><div class="desc">A session that stopped on <i>Can't reach the API</i> gets <code>${esc(s.AA_RESUME_TEXT || "update")}</code> typed into it once the API answers again. One that hit a usage limit is left alone until the limit resets, then resumed. Auth and billing errors are never retried.</div></div><div class="ctl">${sw("AA_AUTO_RESUME", s.AA_AUTO_RESUME !== "0")}</div></div>
+      </div>`;
+    $("#s-accounts").innerHTML = `<div class="card" id="accounts-card">
+        <div class="card-head"><div><h2>${icon("user")}Accounts</h2><p>You are told when the Claude or Codex account in use runs low, and which other one has the most left. You press Switch: at the top right, or in the message on Telegram.</p></div></div>
+        <div class="setting"><div><h3>An account is low at</h3><div class="desc">When its 5-hour or weekly limit is this full. You are told sooner when the 5-hour limit will be full within 20 minutes at the present pace, and not at all when it resets within 10.</div></div><div class="ctl">${num("AA_SWAP_AT", s.AA_SWAP_AT, "% used")}</div></div>
+        <div class="setting"><div class="full"><h3>Add an account</h3><div class="desc">Claude: <code>cswap login</code>. Codex: <code>agent-agent codex add</code>. Both are run in a terminal and open the browser to log in.</div></div></div>
       </div>`;
     $("#s-digest").innerHTML = `<div class="card" id="digest">
         <div class="card-head"><div><h2>${icon("scroll-text")}Daily digest</h2><p>One summary a day: what each session finished, what is waiting on you, what stalled. On the <a class="link" href="digest.html">Digest</a> page, and on Telegram if it is connected.</p></div></div>

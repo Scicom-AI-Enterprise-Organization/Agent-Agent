@@ -103,6 +103,15 @@ func tgSendWith(ctx context.Context, cfg Config, chat, text string, replyTo int6
 	return msg.MessageID, err
 }
 
+// tgButton: one button, given as its text, a line break and what a tap sends back; nil for "".
+func tgButton(b string) map[string]any {
+	text, data, ok := strings.Cut(b, "\n")
+	if !ok || len(data) > 64 { // Telegram's limit
+		return nil
+	}
+	return map[string]any{"inline_keyboard": [][]map[string]string{{{"text": text, "callback_data": data}}}}
+}
+
 func pairCode() string {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
@@ -412,7 +421,7 @@ func (s *Server) tgSessions(ctx context.Context) string {
 	return b.String()
 }
 
-var tgIcon = map[string]string{"blocked": "✋", "stalled": "⚠️", "done": "✅", "permission": "🟠", "limited": "⏳", "dead": "💀", "digest": "📋", "test": "🔔", "reply": "💬"}
+var tgIcon = map[string]string{"blocked": "✋", "stalled": "⚠️", "done": "✅", "permission": "🟠", "limited": "⏳", "swap": "🔄", "dead": "💀", "digest": "📋", "test": "🔔", "reply": "💬"}
 
 // tgOutbox delivers notifications, wherever they were raised. Only the supervisor that has
 // the token does this, so with several machines there is still one voice.
@@ -430,7 +439,7 @@ func (s *Server) tgOutbox(ctx context.Context) {
 		if cfg.TGToken == "" || cfg.TGChat == "" {
 			continue
 		}
-		rows, err := s.st.db.Query(ctx, `SELECT id, COALESCE(session_id,''), kind, title, body FROM notifications
+		rows, err := s.st.db.Query(ctx, `SELECT id, COALESCE(session_id,''), kind, title, body, button FROM notifications
 			WHERE tg_sent_at IS NULL AND created_at > now() - interval '6 hours' ORDER BY id LIMIT 10`)
 		if err != nil {
 			continue
@@ -438,11 +447,12 @@ func (s *Server) tgOutbox(ctx context.Context) {
 		type note struct {
 			id                     int64
 			sid, kind, title, body string
+			button                 string
 		}
 		var list []note
 		for rows.Next() {
 			var n note
-			if rows.Scan(&n.id, &n.sid, &n.kind, &n.title, &n.body) == nil {
+			if rows.Scan(&n.id, &n.sid, &n.kind, &n.title, &n.body, &n.button) == nil {
 				list = append(list, n)
 			}
 		}
@@ -468,7 +478,7 @@ func (s *Server) tgOutbox(ctx context.Context) {
 			var err error
 			for i, p := range parts {
 				var one int64
-				if one, err = tgSend(ctx, cfg, cfg.TGChat, p, 0); err != nil {
+				if one, err = tgSendWith(ctx, cfg, cfg.TGChat, p, 0, tgButton(n.button)); err != nil {
 					if i > 0 {
 						err = nil // better cut short than sent twice
 					}

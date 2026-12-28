@@ -51,6 +51,9 @@ Everyday:
   agent-agent board set <key> <value> | rm <key> | release <resource>
   agent-agent tasks                    the task board: to do, in progress, blocked, done
   agent-agent tasks add <title> | mv <id> <column> | done <id> | give <id> <session> | rm <id>
+  agent-agent codex                    the Codex accounts and how much of each is used
+  agent-agent codex add [--device-auth]  log in to another Codex account, to switch to later
+  agent-agent codex switch <number|email> [--force] | rm <number|email>
   agent-agent digest                   what happened in the last 24 hours
   agent-agent notify                   send a test message to Telegram
   agent-agent phone [off]              open the dashboard to your phone: prints the address and a pairing code
@@ -93,6 +96,8 @@ func main() {
 		err = runUninstall(cfg)
 	case "open":
 		err = openDashboard(cfg)
+	case "codex":
+		err = runCodexAccounts(cfg, args)
 	case "phone":
 		err = runPhone(cfg, args)
 	case "live": // used by restore launchers: exit 0 if the session is already running

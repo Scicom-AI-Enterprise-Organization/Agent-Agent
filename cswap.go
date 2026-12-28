@@ -2,6 +2,7 @@ package main
 
 // Claude accounts, through claude-swap (`cswap`, github.com/realiti4/claude-swap) when it is
 // installed: the dashboard shows each account's usage and switches the active one on request.
+// When to do that is worked out in swap.go; Codex's accounts are in codexacct.go.
 // Switching is only ever done because a person pressed Switch: the supervisor never rotates
 // accounts by itself.
 
@@ -117,16 +118,32 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 	if q := codexQuota(); q != nil {
 		out["codex"] = q
 	}
+	fresh := r.URL.Query().Get("fresh") == "1"
+	if fresh {
+		s.codexRefresh(r.Context(), true)
+	}
+	if list := s.codexList(); len(list) > 1 {
+		out["codex_accounts"] = list
+		for i := range list { // the logs may still be about the account before
+			if a := &list[i]; a.Active {
+				out["codex"] = &codexQuotaInfo{Plan: a.Plan, AsOf: a.ReadAt, Windows: a.Windows}
+			}
+		}
+	}
+	var claude json.RawMessage
+	defer func() {
+		out["swap"] = s.swapNow(r.Context(), claude)
+		writeJSON(w, out)
+	}()
 	if out["installed"] == true {
-		body, at, err := accounts(r.Context(), r.URL.Query().Get("fresh") == "1")
+		body, at, err := accounts(r.Context(), fresh)
 		out["read_at"] = at
 		if err != nil {
 			out["error"] = err.Error()
 		} else {
-			out["list"] = body
+			out["list"], claude = body, body
 		}
 	}
-	writeJSON(w, out)
 }
 
 // switchAccount makes account `to` (its number, email or alias) the one Claude Code uses.

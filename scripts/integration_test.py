@@ -27,6 +27,9 @@ base = dict(os.environ, HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.j
 procs = []
 os.makedirs(os.path.join(WORK, "sshbin"), exist_ok=True)
 shutil.copy(os.path.join(HERE, "fake_ssh.py"), os.path.join(WORK, "sshbin", "ssh"))  # GPU boxes are read over ssh: never a real one here
+with open(os.path.join(WORK, "sshbin", "cswap"), "w") as f:  # …nor this computer's own Claude accounts
+    f.write("#!/bin/sh\necho '{\"accounts\":[]}'\n")
+os.chmod(os.path.join(WORK, "sshbin", "cswap"), 0o755)
 base["PATH"] = os.path.join(WORK, "sshbin") + os.pathsep + os.environ["PATH"]
 
 def start(name, port, extra):
@@ -709,6 +712,7 @@ try:
         for d in (fakebin, procdir, tmuxdir):
             os.makedirs(d)
         shutil.copy(os.path.join(HERE, "fake_judge.py"), os.path.join(fakebin, "claude"))
+        shutil.copy(os.path.join(WORK, "sshbin", "cswap"), fakebin)
         os.symlink(shutil.which("sleep"), os.path.join(procdir, "claude"))  # a copy of a system binary is killed on macOS
         JLOG = os.path.join(WORK, "judge.log")
         tenv = dict(os.environ, TMUX_TMPDIR=tmuxdir)
@@ -1149,7 +1153,12 @@ try:
         ok(not r["ok"], "…but not from a folder that only starts the same", r)
         CY = "77777777-0000-0000-0000-0000000000ca"
         post(7796, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=CY, cwd="/tmp/cx/other", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
-        r = post(7796, "/op", {"op": "send", "agent": "codex", "cwd": "/tmp/cx", "args": {"to": FOLLOW, "message": "x"}})
+        for _ in range(4):  # neither has a terminal, so a sweep in between counts one as closed: they report in again
+            for sid, at in ((CX, "/tmp/cx/results/round1"), (CY, "/tmp/cx/other")):
+                post(7796, "/hook", {"input": dict(hook_event_name="PostToolUse", session_id=sid, cwd=at, transcript_path="", tool_name="Bash", tool_input={}), "pid": 0, "pane": "", "agent": "codex"})
+            r = post(7796, "/op", {"op": "send", "agent": "codex", "cwd": "/tmp/cx", "args": {"to": FOLLOW, "message": "x"}})
+            if not r["ok"]:
+                break
         ok(not r["ok"], "…nor when two sessions work below it: that would be a guess", r)
         cenv = dict(base, AA_ADDR="127.0.0.1:7796", CODEX_THREAD_ID=CX)
         # its own parent, so that the program running these tests is not taken for the sender

@@ -57,7 +57,11 @@ type Server struct {
 	ruleOne  sync.Mutex   // checks nobody asked for run one at a time
 	ruleNext time.Time    // …and not before this, after one failed
 	ruleErr  atomic.Value // why the last one failed
-	store    storage      // what Claude and Codex keep on disk (storage.go)
+	swap     swapWatch    // how fast the accounts in use fill up (swap.go)
+	swapMu   sync.Mutex
+	swapBusy atomic.Bool
+	cx       codexAccounts // the Codex accounts (codexacct.go)
+	store    storage       // what Claude and Codex keep on disk (storage.go)
 
 	waits waiters         // hooks waiting to wake their session (wakeup.go)
 	quit  <-chan struct{} // closed when the supervisor stops

@@ -328,7 +328,32 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		return string(b), nil
 
 	case "account_switch": // switch the Claude account, on a person's request only
+		if req.fromSession() {
+			return "", errors.New("only the user changes accounts: ask them to press Switch on the dashboard")
+		}
 		return s.switchAccount(ctx, a["to"])
+
+	case "codex_switch": // the same for Codex
+		if req.fromSession() {
+			return "", errors.New("only the user changes accounts: ask them to press Switch on the dashboard")
+		}
+		return s.codexSwitch(ctx, strings.TrimSpace(a["to"]), a["force"] == "1")
+
+	case "codex_accounts":
+		s.codexRefresh(ctx, true)
+		return s.codexTable(), nil
+
+	case "codex_prepare": // a folder to log in to another account in
+		return s.codexPrepare(ctx)
+
+	case "codex_added":
+		return s.codexAdded(ctx, a["dir"])
+
+	case "codex_remove":
+		if req.fromSession() {
+			return "", errors.New("only the user removes accounts")
+		}
+		return s.codexRemove(ctx, strings.TrimSpace(a["account"]))
 
 	case "message_draft": // write out a message from the human's note (sends nothing)
 		d, err := s.draftMessage(ctx, a["to"], a["note"])

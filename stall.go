@@ -105,7 +105,7 @@ func resetTime(text string, now time.Time) time.Time {
 // The reset time is read from the limit message as of when it was written, each time a new one
 // appears, so a resume that hits the limit again waits for the new reset instead of typing
 // again soon. When the message gives no time, tries back off (20 min, 40, 80, up to 3 h). A
-// Claude session is also tried as soon as the account in use changes to one with room.
+// session is also tried as soon as the account in use changes to one with room.
 func (s *Server) limits(ctx context.Context, alive []*Session) {
 	cfg, now := s.c(), time.Now()
 	if !cfg.AutoResume {
@@ -114,7 +114,11 @@ func (s *Server) limits(ctx context.Context, alive []*Session) {
 	if s.limTries == nil {
 		s.limTries, s.limAcct, s.limMsg = map[string]int{}, map[string]string{}, map[string]string{}
 	}
-	acct, room, acctRead := "", false, false
+	type inUse struct {
+		acct string
+		room bool
+	}
+	use := map[string]inUse{}
 	for _, sess := range alive {
 		if s.transcriptOf(ctx, sess) == "" {
 			continue
@@ -130,18 +134,26 @@ func (s *Server) limits(ctx context.Context, alive []*Session) {
 			delete(s.limMsg, sess.ID)
 			continue
 		}
-		claude := sess.Agent != "codex"
-		if claude && !acctRead {
-			acct, room = s.claudeAccount(ctx)
-			acctRead = true
+		who := "Claude"
+		if sess.Agent == "codex" {
+			who = "Codex"
+		}
+		u, read := use[who]
+		if !read {
+			if who == "Codex" {
+				u.acct, u.room = s.codexAcct()
+			} else {
+				u.acct, u.room = s.claudeAccount(ctx)
+			}
+			use[who] = u
 		}
 		key := last.Timestamp.String() + string(last.Message.Content)
 		if sess.LimitedUntil == nil || s.limMsg[sess.ID] != key {
 			// a new limit message (or one not read since the supervisor started): when does it lift?
 			first := sess.LimitedUntil == nil
 			s.limMsg[sess.ID] = key
-			if first && claude {
-				s.limAcct[sess.ID] = acct
+			if first {
+				s.limAcct[sess.ID] = u.acct
 			}
 			written := last.Timestamp.In(now.Location()) // logs are in UTC; "9:25 PM" means here
 			if last.Timestamp.IsZero() || written.After(now) {
@@ -171,10 +183,10 @@ func (s *Server) limits(ctx context.Context, alive []*Session) {
 				}
 			}
 		}
-		// you switched to a Claude account with room: try it on that one now
-		if claude && room && acct != "" && acct != s.limAcct[sess.ID] && !s.typing(sess) {
-			s.limAcct[sess.ID] = acct
-			s.resumeLimited(ctx, sess, now, cfg.ResumeText, "the Claude account in use changed to one with room")
+		// you switched to an account with room: try it on that one now
+		if u.room && u.acct != "" && u.acct != s.limAcct[sess.ID] && !s.typing(sess) {
+			s.limAcct[sess.ID] = u.acct
+			s.resumeLimited(ctx, sess, now, cfg.ResumeText, "the "+who+" account in use changed to one with room")
 			continue
 		}
 		if now.Before(*sess.LimitedUntil) {

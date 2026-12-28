@@ -107,6 +107,7 @@ func (s *Server) sweep(ctx context.Context) error {
 		st.expireLocks(ctx)
 		s.digestDue(ctx)
 		s.ruleChecksDue(ctx, alive)
+		s.watchAccounts(ctx)
 	}
 	now := time.Now()
 	if day := now.Format("2006-01-02"); day != s.lastDay {

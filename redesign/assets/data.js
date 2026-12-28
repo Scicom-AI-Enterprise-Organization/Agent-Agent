@@ -253,7 +253,7 @@
   };
   const digests = [{ day: digestBody.day, created_at: ago(175), body: digestBody }];
   const telegram = { configured: true, paired: true, bot: "agent_agent_demo_bot", error: "" };
-  Object.assign(settings, { AA_CHECK_TIMEOUT: "2m", AA_DIGEST_AT: "08:00", AA_TELEGRAM_NOTIFY: "blocked,stalled,done,permission,limited,dead,digest", AA_INFER_MODEL: "sonnet" });
+  Object.assign(settings, { AA_CHECK_TIMEOUT: "2m", AA_DIGEST_AT: "08:00", AA_TELEGRAM_NOTIFY: "blocked,stalled,done,permission,limited,swap,dead,digest", AA_SWAP_AT: "90", AA_INFER_MODEL: "sonnet" });
 
   // Illustrative metrics: a seeded day/week/month of plausible activity, with an overnight gap
   // where the laptop was shut. Mock only; the live page reads /api/metrics.
@@ -389,7 +389,12 @@
   // Messages a day and who writes to whom, for the Messages page.
   // claude-swap's `cswap list --json`, as the daemon passes it on
   const win = (pct, h) => ({ pct, resetsAt: ago(-h * 60), countdown: h >= 24 ? Math.floor(h / 24) + "d " + (h % 24) + "h" : h + "h 10m" });
-  const ACCOUNTS = { codex: { plan: "plus", as_of: ago(6), windows: [{ label: "5 h", pct: 40, window_minutes: 300, resets_at: ago(-130), reset: false }, { label: "7 days", pct: 53, window_minutes: 10080, resets_at: ago(-4000), reset: false }] }, installed: true, read_at: ago(1), list: { schemaVersion: 1, activeAccountNumber: 2, accounts: [
+  const cwin = (h, d, hm, dm) => [{ label: "5 h", pct: h, window_minutes: 300, resets_at: ago(-hm), reset: false }, { label: "7 days", pct: d, window_minutes: 10080, resets_at: ago(-dm), reset: false }];
+  const CODEXES = [{ number: 1, email: "me@example.com", plan: "plus", active: true, read_at: ago(6), windows: cwin(92, 53, 130, 4000) },
+    { number: 2, email: "lab@example.com", workspace: "Example Lab", plan: "team", active: false, read_at: ago(9), windows: cwin(8, 21, 240, 6100) }];
+  const ACCOUNTS = { codex: { plan: "plus", as_of: ago(6), windows: CODEXES[0].windows }, codex_accounts: CODEXES,
+    swap: { codex: { level: "low", from: "me@example.com", why: "5 h at 92%, resets " + new Date(Date.now() + 130 * 60000).toTimeString().slice(0, 5), to: "2", to_name: "lab@example.com (Example Lab)", to_why: "5 h 8%, 7 days 21%", others: 1 } },
+    installed: true, read_at: ago(1), list: { schemaVersion: 1, activeAccountNumber: 2, accounts: [
     { number: 1, email: "lab@example.com", organizationName: "Example Lab", active: false, usageStatus: "ok", plan: { label: "Team" },
       usage: { fiveHour: win(19, 2), sevenDay: win(97, 77), scoped: [Object.assign(win(20, 77), { name: "Fable" })] } },
     { number: 2, email: "me@example.com", alias: "personal", organizationName: "Personal", active: true, usageStatus: "ok", plan: { label: "Max" },
@@ -495,6 +500,13 @@
     },
     // Mock: every action "works" and says what the daemon would have done.
     op: (op, args) => {
+      if (op === "codex_switch") {
+        const to = ACCOUNTS.codex_accounts.find((a) => String(a.number) === String(args.to));
+        ACCOUNTS.codex_accounts.forEach((a) => { a.active = a === to; });
+        ACCOUNTS.codex = { plan: to.plan, as_of: to.read_at, windows: to.windows };
+        delete ACCOUNTS.swap.codex;
+        return Promise.resolve({ ok: true, text: "Switched Codex to " + to.email });
+      }
       if (op === "account_switch") {
         const list = ACCOUNTS.list.accounts, to = list.find((a) => String(a.number) === String(args.to));
         if (!to) return Promise.resolve({ ok: false, text: "cswap could not switch: no account " + args.to });

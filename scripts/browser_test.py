@@ -12,7 +12,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUPS = [["session page", "rules page"], ["send dialog", "messages page"],  # the page lists what the dialog sent
-          ["claude accounts", "activity page", "folders"], ["sessions page", "goals page"], ["task board", "storage", "resources page", "rename"], ["sessions map"]]
+          ["claude accounts"], ["activity page", "folders"], ["sessions page", "goals page"], ["task board", "storage", "resources page", "rename"], ["sessions map"]]
 if len(sys.argv) < 3:
     runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
     outs = [r.communicate()[0] for r in runs]
@@ -88,6 +88,7 @@ subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
 os.makedirs(os.path.join(WORK, "fakebin"))   # "claude" is a stand-in, for the button that has a model write the message
 shutil.copy(os.path.join(HERE, "fake_judge.py"), os.path.join(WORK, "fakebin", "claude"))
 shutil.copy(os.path.join(HERE, "fake_cswap.py"), os.path.join(WORK, "fakebin", "cswap"))  # claude-swap, for the accounts menu
+shutil.copy(os.path.join(HERE, "fake_codex.py"), os.path.join(WORK, "fakebin", "codex")); os.chmod(os.path.join(WORK, "fakebin", "codex"), 0o755)
 with open(os.path.join(WORK, "fakebin", "pgrep"), "w") as f:  # the Codex terminals open on this computer are not part of the test
     f.write('#!/bin/sh\n[ "$*" = "-x codex" ] && exit 1\nexec /usr/bin/pgrep "$@"\n')
 os.chmod(os.path.join(WORK, "fakebin", "pgrep"), 0o755)
@@ -293,11 +294,30 @@ try:
         cv = cv[:1] + cv[2:]
         ok("ChatGPT Plus" in (cv[1:2] or [""])[0] and "40%" in cv[1] and "53%" in cv[1], "…and its menu has a Codex section with both windows", (cv, clog))
         ok(v[3] == "Switch Claude Code to two@example.com?" and v[4] == "clicked", "Switch asks first", v)
-        ok("Switched to Account-2 (two@example.com)" in v[5] and v[7].startswith("Claude account in use: two@example.com"), "and then switches, and the chip follows", v)
+        ok("Switched to Account-2 (two@example.com)" in v[5] and "Claude account in use: two@example.com" in v[7], "and then switches, and the chip follows", v)
         ok(sql("select count(*) from events where kind = 'account_switched' and detail like 'Switched to Account-2%'") == "1", "the switch is in the activity log", sql("select kind, detail from events where kind like 'account%'"))
         out = subprocess.run([BIN, "mcp"], input='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"account_switch","arguments":{"to":"1"}}}\n', capture_output=True, text=True, env=env, timeout=20).stdout
         still = json.load(open(os.path.join(WORK, "fakebin", "cswap.json")))["active"]
         ok('"isError":true' in out and "no tool account_switch" in out and still == 2, "a session cannot switch accounts through its tools", (out, still))
+
+        # the account in use runs low, and Codex has a second one (scripts/accounts_test.py tests the switch itself)
+        call = lambda op, args={}: json.loads(urllib.request.urlopen(urllib.request.Request(URL + "/op", json.dumps({"op": op, "args": args}).encode(), {"Content-Type": "application/json"}), timeout=60).read())
+        login = lambda d, who, h: json.dump({"email": who, "plan": "plus", "use": [h, 30], "token": "x"}, open(os.path.join(d, "auth.json"), "w"))
+        cxhome = os.path.join(WORK, "home", ".codex"); login(cxhome, "cx-one@example.com", 97)
+        d = call("codex_prepare")["text"]; login(d, "cx-two@example.com", 8)
+        added = call("codex_added", {"dir": d})
+        json.dump({"active": 2, "use": {"1": [12, 40], "2": [3, 95]}}, open(os.path.join(WORK, "fakebin", "cswap.json"), "w"))
+        urllib.request.urlopen(URL + "/api/accounts?fresh=1", timeout=60).read()
+        ADVICE = "(() => [...document.querySelectorAll('#tb-acct .menu:not([hidden]) .aswap')].map((x) => x.textContent.replace(/\\s+/g, ' ').trim()).join(' | ') || 'no advice')()"
+        PRESS = "(() => { const b = document.querySelector('#tb-acct .aswap [data-acct-of=codex]'); if (!b) return 'no Switch'; b.click(); return document.querySelector('.scrim:not([hidden]) h2').textContent; })()"
+        WAIT = "new Promise((r) => setTimeout(r, 1500)).then(() => 1)"
+        v, log = browse("index.html#accounts", WAIT, MENU, ADVICE, CHIPT, PRESS, CONFIRM, WAIT, OPEN, MENU, ADVICE)
+        ok("EXCEPTION" not in log and v[1:2] == ["one@example.com:2:true | two@example.com*:2:false | cx-one@example.com*:2:false | cx-two@example.com:2:true"], "a click on the notification opens the menu; Codex's accounts are in it, with Switch", (v, added, log))
+        ok("Claude is running low7 days at 95%" in v[2] and "Use one@example.com now: 5 h 12%, 7 days 40%" in v[2] and "Codex is running low5 h at 97%" in v[2] and "Use cx-two@example.com now" in v[2], "it says which accounts run low, why, and what to use instead", v[2:3])
+        ok(v[3].startswith("Claude is running low: switch to one@example.com"), "so does the top bar", v[3])
+        ok(v[4:6] == ["Switch Codex to cx-two@example.com?", "clicked"] and "cx-two@example.com*:2:false" in v[8] and "Codex is" not in v[9], "Switch asks first, then Codex uses the other one and is no longer low", (v[4:], log[-600:]))
+        v, log = browse("settings.html", "(() => (document.querySelector('[data-k=AA_SWAP_AT]') || {}).value)()")
+        ok(v == ["90"] and "EXCEPTION" not in log, "how full is low is a setting", (v, log))
 
     if section("activity page"):
         sql("delete from events; insert into events (session_id, kind, detail, created_at) select '%s', case when i %% 2 = 0 then 'nudge' else 'verdict' end, 'row ' || i, now() - (i || ' seconds')::interval from generate_series(1, 130) i" % SID)

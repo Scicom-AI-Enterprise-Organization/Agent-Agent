@@ -291,9 +291,32 @@ When the [Codex CLI](https://github.com/openai/codex) is installed, `install` al
 
 ## Claude accounts
 
-With [claude-swap](https://github.com/realiti4/claude-swap) installed, the dashboard's top bar shows the Claude account in use and its usage; its menu lists every account (5-hour, 7-day and per-model usage) and switches to one after you confirm. The supervisor never switches accounts by itself.
+With [claude-swap](https://github.com/realiti4/claude-swap) installed, the dashboard's top bar shows the Claude account in use and its usage; its menu lists every account (5-hour, 7-day and per-model usage) and switches to one after you confirm.
+
+**When to switch.** The supervisor looks at the accounts about once a minute and tells you, once, when the one in use is running low, and which other one to use:
+
+- *Low* is a 5-hour or weekly limit that is 90% used (`AA_SWAP_AT`), or a 5-hour limit that will be full within 20 minutes at the present pace. A limit that resets within 10 minutes is not worth a switch and is left out. A model's own weekly limit counts only while a live session runs that model.
+- The account it names is the one with the most left, counting the size of its plan; of two alike, the one whose week ends first. When none has room, it says which gets some first, and tells you again once one has.
+- You are told by a notification (a click opens the accounts menu), in the menu bar, on the dashboard's top bar, and on Telegram with a **Switch** button.
+
+Switching is always your decision: the supervisor never does it by itself, and a session that tries is refused. Sessions parked on a usage limit go on by themselves after a switch.
 
 **Codex quota.** Codex writes its quota into its logs after every turn, so the top bar also shows Codex's 5-hour and weekly usage, as of its last turn (no cswap needed). The chip reads out each window's percent for both (on a phone, the fuller one), and its menu has a Codex section with when each window resets.
+
+**Codex accounts.** Codex keeps one login. To switch between several, add the others:
+
+```bash
+agent-agent codex add                  # log in with another ChatGPT account (--device-auth: with a code, in any browser)
+agent-agent codex                      # the accounts and how much of each is used
+agent-agent codex switch <number|email>
+agent-agent codex rm <number|email>
+```
+
+They then have a **Switch** button in the same menu. Each added account has its own Codex home, `~/.agent-agent/codex/<number>`; Codex itself is asked there who it is and how much is used, every 15 minutes. A login is never read, copied or sent: on a switch the two `auth.json` files change places, so each is in one place and Codex can go on renewing it.
+
+- Codex's shared server holds the login in memory, so a switch restarts it. Its terminals connect again by themselves. A session that is working gets a minute to finish; one that was cut off is told to go on. From Telegram and the command line you are asked first (`--force`).
+- Conversations stay where they are: every account goes on with the same ones.
+- A login Codex keeps in the Keychain (`cli_auth_credentials_store = "keyring"`) cannot be switched.
 
 ## More than one machine
 
@@ -363,6 +386,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
 | `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
 | `AA_RULE_CHECK` | `3h` | read what a session did against the rules at most this often, after it stops; `0`: only when asked |
+| `AA_SWAP_AT` | `90` | the Claude or Codex account in use is low once its 5-hour or weekly limit is this full, in percent |
 | `AA_TYPE_QUIET` | `1m` | no key pressed in a session's terminal for this long: nobody is typing there, so text may be typed into it. A Claude Code session that is woken without typing waits 10 seconds at most |
 | `AA_IDLE_WAKE` | `15m` | idle this long with a goal and unchecked, then looked at and woken |
 | `AA_SMART_WAKE` | `1` | work out from the session when to wake it and what to say; `0` = the goal text at fixed intervals |
@@ -376,7 +400,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_DIGEST_AT` | `08:00` | when the daily digest is written; empty = never |
 | `AA_TELEGRAM_TOKEN` | | bot token; empty = Telegram off |
 | `AA_TELEGRAM_CHAT` | | the paired chat, set by pairing |
-| `AA_TELEGRAM_NOTIFY` | all | which of `blocked,stalled,done,permission,limited,dead,digest` are sent |
+| `AA_TELEGRAM_NOTIFY` | all | which of `blocked,stalled,done,permission,limited,swap,dead,digest` are sent |
 
 ### GPU boxes
 
@@ -419,6 +443,7 @@ make test     # go vet + go test
 make dist     # macOS and Linux binaries in dist/
 make ping     # claude-ping by itself for Linux, to copy to a box
 PGPORT=5434 python3 scripts/integration_test.py ./agent-agent   # two supervisors, one scratch database, a stand-in Telegram
+PGPORT=5434 python3 scripts/accounts_test.py ./agent-agent      # low accounts, and switching Claude and Codex, with stand-ins for both
 PGPORT=5434 python3 scripts/browser_test.py ./agent-agent       # clicks the dashboard's buttons in headless Chrome (needs node)
 AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-agent serve
 ```
@@ -430,6 +455,8 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `infer.go`, `draft.go` | proposing a goal from a session's transcript; writing out a message from a note |
 | `codex.go` | Codex sessions: finding their terminal, reading rollouts, `codex queue`, installing hooks and MCP |
 | `cswap.go` | Claude accounts through claude-swap |
+| `codexacct.go` | Codex accounts: adding, reading, switching |
+| `swap.go` | when the account in use runs low, and which one to use instead |
 | `codexquota.go` | Codex's quota, read from its rollouts |
 | `folder.go` | sessions in the same folder: who is there, their goals, files both changed |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |

@@ -328,6 +328,10 @@ func (s *Server) tgTap(ctx context.Context, cfg Config, tapID, data string, msg 
 		_ = tgCall(ctx, cfg, "answerCallbackQuery", map[string]any{"callback_query_id": tapID, "text": toast}, 15*time.Second, nil)
 	}()
 	act, id, _ := strings.Cut(data, ":")
+	if act == "swap" || act == "swap!" {
+		toast = s.tgSwap(ctx, cfg, msg, data)
+		return
+	}
 	live, _ := st.Sessions(ctx, false)
 	var x *Session
 	for _, l := range live {

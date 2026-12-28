@@ -239,6 +239,8 @@ CREATE TABLE IF NOT EXISTS rule_checks (
   PRIMARY KEY (session_id, rule_id)
 );
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS rules_checked timestamptz;
+-- a button under it on Telegram: its text, a line break, what a tap sends back
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS button text NOT NULL DEFAULT '';
 -- the kanban on the board: pieces of work, which column they are in and who is on them
 CREATE TABLE IF NOT EXISTS tasks (
   id          bigserial PRIMARY KEY,
@@ -696,12 +698,16 @@ func (st *Store) ClosedCodex(ctx context.Context) ([]*Session, error) {
 // Notify records something worth telling the human. The supervisor that has Telegram
 // configured delivers it, whichever machine it happened on.
 func (st *Store) Notify(ctx context.Context, sessionID, kind, title, body string) {
+	st.NotifyButton(ctx, sessionID, kind, title, body, "")
+}
+
+func (st *Store) NotifyButton(ctx context.Context, sessionID, kind, title, body, button string) {
 	var sid any
 	if sessionID != "" {
 		sid = sessionID
 	}
-	_, _ = st.db.Exec(ctx, `INSERT INTO notifications (session_id, kind, title, body) VALUES ($1,$2,$3,$4)`,
-		sid, kind, title, body)
+	_, _ = st.db.Exec(ctx, `INSERT INTO notifications (session_id, kind, title, body, button) VALUES ($1,$2,$3,$4,$5)`,
+		sid, kind, title, body, button)
 }
 
 func (st *Store) KV(ctx context.Context, key string) string {

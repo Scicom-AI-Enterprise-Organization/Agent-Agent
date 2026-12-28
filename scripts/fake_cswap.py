@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Stand-in for claude-swap's `cswap`, for the tests: two accounts, `list --json` and `switch N --json`.
-Its state lives next to it, in cswap.json."""
+Its state lives next to it, in cswap.json; "use" there sets an account's 5-hour and 7-day percent."""
 import json, os, sys
 STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cswap.json")
 st = json.load(open(STATE)) if os.path.exists(STATE) else {"active": 1}
 def acct(n, email, pct5, pct7):
+    pct5, pct7 = st.get("use", {}).get(str(n), (pct5, pct7))
     return {"number": n, "email": email, "organizationName": "Org %d" % n, "active": st["active"] == n, "usageStatus": "ok",
             "plan": {"label": "Max"}, "usage": {"fiveHour": {"pct": pct5, "resetsAt": "2030-01-01T00:00:00Z", "countdown": "2h"},
                                                 "sevenDay": {"pct": pct7, "resetsAt": "2030-01-05T00:00:00Z", "countdown": "4d"}}}

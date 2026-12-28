@@ -198,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             return
         }
         let usages = [claudeUsage, codexUsage].compactMap { $0 }
-        for u in usages { usageRows(m, u) }
+        for u in usages { usageRows(m, u); swapRow(m, u.who) }
         if !usages.isEmpty { m.addItem(.separator()) }
         let all = sessions
         let liveS = all.filter(live), gone = all.filter { !live($0) }
@@ -219,6 +219,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         add(m, "Open log", #selector(openLog))
         m.addItem(.separator())
         add(m, "Quit", #selector(quit), key: "q")
+    }
+
+    // ⚠︎ Running low: switch to lab@example.com…   opens the dashboard's accounts menu, where Switch is
+    func swapRow(_ m: NSMenu, _ who: String) {
+        guard let a = (accts?["swap"] as? [String: Any])?[who.lowercased()] as? [String: Any], (a["others"] as? Int ?? 0) > 0 else { return }
+        let state = a["level"] as? String == "out" ? "At its limit" : "Running low"
+        let to = a["to_name"] as? String ?? ""
+        add(m, "⚠︎ " + state + (to.isEmpty ? ": no other account has room" : ": switch to \(to)…"), #selector(openAccounts))
     }
 
     // Claude · husein@…            then one line per window: 5 h  42%   resets 20:30
@@ -316,6 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     // MARK: actions
 
     @objc func openDashboard() { open("/") }
+    @objc func openAccounts() { open("/index.html#accounts") }
     @objc func openSettings() { open("/settings.html") }
     @objc func setAllGoals() { open("/index.html#set-goals") }
     @objc func openSession(_ i: NSMenuItem) { open("/session.html?id=" + (i.representedObject as? String ?? "")) }

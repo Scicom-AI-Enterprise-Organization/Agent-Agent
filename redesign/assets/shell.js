@@ -155,7 +155,7 @@
     claimed: ["lock", "run"], released: ["lock", ""], claim_wait: ["hourglass", "warn"], limit: ["gauge", ""], rule: ["scale", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], judge_model: ["sparkles", ""], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
-    goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], account_switched: ["user-check", "run"], goal_blocked: ["hand", "warn"], rule_broken: ["scale", "bad"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
+    goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], account_switched: ["user-check", "run"], account_low: ["triangle-alert", "warn"], goal_blocked: ["hand", "warn"], rule_broken: ["scale", "bad"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
     same_file: ["files", "warn"], progress: ["flag", ""], restored: ["history", "good"], resumed: ["refresh-cw", "good"], dead: ["power", "bad"],
     start: ["play", ""], end: ["power", ""], restarted: ["rotate-cw", "good"], restart_failed: ["triangle-alert", "bad"], run_queued: ["hourglass", ""], compacted: ["minimize-2", ""], revived: ["history", "good"], renamed: ["pencil", ""], judge_error: ["triangle-alert", "warn"], stop_failure: ["wifi-off", "warn"],
   };
@@ -321,8 +321,8 @@
     if (keepAcct) $("#tb-acct", el).replaceWith(keepAcct); else paintAcct();
   }
 
-  /* ── Claude accounts (claude-swap) ── shown when cswap is installed. Switching is only ever done
-     from here by a person: the supervisor never rotates accounts by itself. */
+  /* ── Accounts ── Claude's through claude-swap, Codex's kept by the supervisor. It says when the one
+     in use runs low and which to use instead; switching is only ever done by a person. */
   let ACCTS = null, acctLoading = null;
   function loadAccounts(fresh) {
     if (!window.AA || !AA.accounts) return Promise.resolve();
@@ -364,15 +364,40 @@
     if (m < 1440) return Math.floor(m / 60) + "h " + (m % 60) + "m";
     return Math.floor(m / 1440) + "d " + Math.floor((m % 1440) / 60) + "h";
   }
-  function codexPart() {
-    const C = (ACCTS || {}).codex;
-    if (!C) return "";
-    const wins = (C.windows || []).map((w) => w.reset
+  const codexWins = (list) => (list || []).map((w) => w.reset
       ? `<div class="aw"><span class="awl">${esc(w.label)}</span><span class="meter good" role="img" aria-label="${esc(w.label)} reset"><i style="width:0%"></i></span><span class="awp num">0%</span><span class="awr">reset since</span></div>`
       : acctWin(w.label, { pct: w.pct, resetsAt: w.resets_at, countdown: countdown(w.resets_at) })).join("");
+  const codexName = (a) => a.email ? a.email + (a.workspace ? " (" + a.workspace + ")" : "") : "Account " + a.number;
+  function codexRow(a) {
+    const btn = a.active ? `<span class="chip good">${icon("check", "sm")}In use</span>`
+      : a.relogin ? "" : `<button class="btn sm" data-acct-switch="${a.number}" data-acct-of="codex" data-acct-name="${esc(codexName(a))}">${icon("repeat", "sm")}Switch</button>`;
+    const wins = codexWins(a.windows);
+    const note = a.relogin ? `<div class="hint" style="color:var(--warn)">Needs a new login: run <code>agent-agent codex add</code> and log in as this account.</div>`
+      : a.error ? `<div class="hint">Could not be read just now: ${esc(a.error)}</div>` : "";
+    return `<div class="arow${a.active ? " on" : ""}">
+      <div class="ahead"><span class="anum num">${a.number}</span><div class="aname"><strong class="truncate">${esc(codexName(a))}</strong><span>${esc(CODEX_PLAN[a.plan] || a.plan || "")}</span></div>${btn}</div>
+      ${wins ? `<div class="awins">${wins}</div>` : ""}${note}</div>`;
+  }
+  // what to do when the account in use runs low
+  function swapPart(of) {
+    const a = ((ACCTS || {}).swap || {})[of];
+    if (!a) return "";
+    const what = of === "codex" ? "Codex" : "Claude", at = a.next_at ? new Date(a.next_at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    const then = a.to ? `Use <b>${esc(a.to_name)}</b> now: ${esc(a.to_why)}.`
+      : a.next ? `No other account has room. <b>${esc(a.next)}</b> is the first to get some, ${esc(at)}.`
+      : a.others ? "No other account has room." : "There is no other account to switch to.";
+    return `<div class="aswap ${a.level === "out" ? "bad" : "warn"}">${icon("triangle-alert", "sm")}<div><strong>${what} is ${a.level === "out" ? "at its limit" : "running low"}</strong><span>${esc(a.why)}. ${then}</span></div>${a.to ? `<button class="btn sm primary" data-acct-switch="${esc(a.to)}" data-acct-of="${of}" data-acct-name="${esc(a.to_name)}">Switch</button>` : ""}</div>`;
+  }
+  function codexPart() {
+    const C = (ACCTS || {}).codex, L = (ACCTS || {}).codex_accounts || [];
+    if (L.length) return `<div class="amenu-h ax"><strong>Codex accounts</strong></div>${swapPart("codex")}${L.map(codexRow).join("")}
+      <div class="hint amenu-f">Switching restarts Codex's server; its terminals connect again by themselves. Add one with <code>agent-agent codex add</code>.</div>`;
+    if (!C) return "";
+    const wins = codexWins(C.windows);
     return `<div class="amenu-h ax"><strong>Codex</strong><span class="grow"></span><span class="hint" title="Codex writes its quota after every turn; this is the latest">as of ${esc(rel(C.as_of))}</span></div>
       <div class="arow"><div class="ahead"><span class="anum">${icon("code", "sm")}</span><div class="aname"><strong>Codex</strong><span>${esc(CODEX_PLAN[C.plan] || C.plan || "")}</span></div>${C.reached ? `<span class="chip" style="color:var(--bad)">${icon("hourglass", "sm")}At its limit</span>` : ""}</div>
-      ${wins ? `<div class="awins">${wins}</div>` : ""}</div>`;
+      ${wins ? `<div class="awins">${wins}</div>` : ""}</div>${swapPart("codex")}
+      <div class="hint amenu-f">To switch between Codex accounts too, run <code>agent-agent codex add</code> in a terminal and log in with another one.</div>`;
   }
   function acctMenu() { return claudePart() + codexPart(); }
   function claudePart() {
@@ -383,7 +408,7 @@
     if (!list.length) return `<div class="amenu-h"><strong>Claude accounts</strong></div><div class="hint" style="padding:4px 10px 10px">No accounts yet. In a terminal run <code>cswap add</code> to save the one you are logged in with, and <code>cswap login</code> to add another.</div>`;
     const warm = list.filter((a) => a.usableAt).length;
     return `<div class="amenu-h"><strong>Claude accounts</strong><span class="grow"></span><span class="hint">read ${esc(rel(A.read_at))}</span><button class="icon-btn sm" data-acct-refresh title="Read usage again" aria-label="Read usage again">${icon("refresh-cw", "sm")}</button></div>
-      ${list.map((a) => acctRow(a, list)).join("")}
+      ${swapPart("claude")}${list.map((a) => acctRow(a, list)).join("")}
       <div class="hint amenu-f">Switching changes the login for every Claude Code session on this Mac. It is only done when you press Switch.</div>`;
   }
   // the chip's own reading: a meter for the fuller window, then each window's percent
@@ -421,6 +446,11 @@
       face += `${face ? '<span class="asep" aria-hidden="true"></span>' : ""}${icon("code", "sm")}<span class="lbl">Codex</span>${chipUse((C.windows || []).map((w) => [short[w.window_minutes] || w.label.replace(/\s+/g, ""), w.reset ? 0 : Math.round(w.pct)]))}`;
       title = [title, "Codex: " + ((C.windows || []).map((w) => `${w.label} ${w.reset ? 0 : Math.round(w.pct)}%`).join(" · ") || "no limits read") + (C.reached ? " (at its limit)" : "")].filter(Boolean).join(" | ");
     }
+    const low = Object.entries(A.swap || {}).filter(([, a]) => a.others);
+    if (low.length) {
+      face = `<span class="alow ${low.some(([, a]) => a.level === "out") ? "bad" : "warn"}">${icon("triangle-alert", "sm")}</span>` + face;
+      title = low.map(([of, a]) => `${of === "codex" ? "Codex" : "Claude"} is ${a.level === "out" ? "at its limit" : "running low"}${a.to ? ": switch to " + a.to_name : ""}`).join(" · ") + " | " + title;
+    }
     // a phone gets a sheet: menus there are pinned above the tab bar, which the top bar cannot hold
     wrap.innerHTML = matchMedia("(max-width: 720px)").matches
       ? `<button class="btn sm ghost" data-acct-sheet title="${esc(title)}" aria-label="${esc(title)}">${face}</button>`
@@ -440,6 +470,22 @@
     if (!sw) return;
     const to = sw.dataset.acctSwitch, name = sw.dataset.acctName;
     const st = STATE || { sessions: [] };
+    if (sw.dataset.acctOf === "codex") {
+      const at = live(st).filter((s) => s.agent === "codex" && s.status === "busy");
+      closeMenus();
+      const sheet = $(".scrim[data-acct]");
+      if (sheet) close(sheet);
+      return confirm({
+        title: `Switch Codex to ${name}?`,
+        body: `Every Codex session on this Mac uses this account from its next prompt. Codex's shared server restarts for it, and its terminals connect again by themselves.` +
+          (at.length ? ` <strong>${at.map((s) => "#" + s.num + " " + esc(s.name)).join(", ")} ${at.length === 1 ? "is" : "are"} working right now</strong> and get${at.length === 1 ? "s" : ""} a minute to finish; what is cut off after that is told to go on.` : ""),
+        action: at.length ? "Switch anyway" : "Switch", icon: "repeat",
+        onConfirm: async () => {
+          toast("Switching. This can take a minute.", "repeat");
+          if (await run(null, "codex_switch", { to, force: at.length ? "1" : "" }, null, "user-check")) loadAccounts();
+        },
+      });
+    }
     const working = live(st).filter((s) => s.status === "busy").length;
     closeMenus();
     const sheet = $(".scrim[data-acct]");
@@ -454,6 +500,13 @@
     });
     return s;
   });
+  // a notification that an account is low opens the page with this menu open
+  function openAccounts() {
+    if (location.hash !== "#accounts") return;
+    history.replaceState(null, "", location.pathname + location.search);
+    loadAccounts().then(() => { const b = $("#tb-acct [data-menu-toggle], #tb-acct [data-acct-sheet]"); if (b) b.click(); });
+  }
+  window.addEventListener("hashchange", openAccounts);
   setInterval(() => { if (!document.hidden && !$("#tb-acct .menu:not([hidden])")) loadAccounts(); }, 60000);
 
   /* ── Dialogs ── */
@@ -860,7 +913,7 @@
   }
   function page(fn) {
     renderPage = fn;
-    refresh();
+    refresh().then(openAccounts);
     loadAccounts();
     if (window.AA && AA.live) setInterval(() => { if (!document.hidden) refresh(); }, 4000);
     document.addEventListener("aa-changed", () => { closeMenus(); refresh(); });
