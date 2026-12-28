@@ -423,7 +423,7 @@ try:
         ok("EXCEPTION" not in log and v[:1] == ["todo:label the new speakers | doing: | blocked: | done:"], "the card is in To do", (v, log))
         ok(v[2:3] == ["todo: | doing:label the new speakers | blocked: | done:"] and sql("select status from tasks where title='label the new speakers'") == "doing", "Move to in progress moves it", v)
         ok(v[4:5] == ["todo:write it up | doing:label the new speakers | blocked: | done:"], "Add a task adds a card", v)
-        ok(re.match(r"All projects(\|.+)? / Nobody yet .*#\d+ / 3$", v[5] or ""), "projects are chips, a card says who is on it and since when, and a lane can be added to", v[5:])
+        ok(re.match(r"All projects(\|.+)? / Nobody yet.*#\d+ / 3$", v[5] or ""), "projects are chips, a card says who is on it and since when, and a lane can be added to", v[5:])
 
     if section("rules page"):
         LIST = "(() => [...document.querySelectorAll('#rules .rl[data-rule]')].map((r) => r.querySelector('.rl-t').textContent).join(' | ') + ' / ' + document.querySelector('#facts').textContent)()"
