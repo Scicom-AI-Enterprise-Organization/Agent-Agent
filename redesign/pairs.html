@@ -61,7 +61,7 @@
       <div class="pv-n"><div><b>${t.fix}</b><span>${t.fix === 1 ? "improvement" : "improvements"}</span></div>
         <div><b>${t.done ? pct(t.right, t.done) : "–"}</b><span>right of ${t.done} answered</span></div>
         <div><b>${tested}</b><span title="The other one tested it, and did not only agree">were tested</span></div>
-        ${of ? `<div><b>${hit} <small>of ${of}</small></b><span title="Faults the other one planted, to see whether they are found">hidden checks passed</span></div>` : ""}</div>
+        ${of ? `<div><b>${hit} <small>of ${of}</small></b><span title="Things the other one planted with a known right answer">hidden checks passed</span></div>` : ""}</div>
       ${t.all ? bar(t) : `<p class="hint">Nothing raised in this time.</p>`}
       <div class="pv-key">${KEYS.map((o) => `<span><i data-o="${o}"></i>${OUT[o]} <b>${t[o]}</b></span>`).join("")}</div>
       ${t.all ? `<div class="pv-kinds">${Object.keys(KIND).map((c) => { const x = tally(P.filter((p) => p.by === by && p.kind === c)); return x.all ? `<span>${KIND[c][0]}</span>${bar(x, "", "thin")}<span>${x.done ? `<b>${x.right}</b> of ${x.done} right` : "no answer yet"}</span>` : ""; }).join("")}</div>` : ""}</section>`;
@@ -120,13 +120,13 @@
           <select class="select" id="folder" aria-label="Folder"><option value="">All folders</option>${F.map((d) => `<option value="${esc(d)}" ${d === f.folder ? "selected" : ""}>${esc(base(d))}</option>`).join("")}</select>
           <input class="input" id="q" type="search" placeholder="Search" aria-label="Search the points" style="width:200px" value="${esc(f.q)}"><span id="chips" class="row" style="gap:8px;flex-wrap:wrap"></span></div>
         <ul class="pv-l" id="list"></ul></section>
-      <p class="hint">Claude reads what the two wrote to each other${D.every !== "0s" ? `, after ten quiet minutes and at most every ${esc(D.every)}` : ""}, and can be wrong. A point counts as right when the other one tested it, or accepted it and acted on it. A hidden check is a fault one planted to see whether the other finds it.</p>`;
+      <p class="hint">Claude reads what the two wrote to each other${D.every !== "0s" ? `, after ten quiet minutes and at most every ${esc(D.every)}` : ""}, and can be wrong. A point counts as right when the other one tested it, or accepted it and acted on it. A hidden check is something one planted with a known right answer, to see whether the other gets it right.</p>`;
     redo();
     const day = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return +d; }, G = P.filter((p) => out(p) === "fix");
     const first = days ? day(Date.now() - (days - 1) * 864e5) : Math.min(day(Date.now() - 6 * 864e5), ...P.map((p) => day(p.at))), B = [];
     for (let d = new Date(first); d <= new Date(); d.setDate(d.getDate() + 1)) { const l = G.filter((p) => day(p.at) === +d); B.push({ t: new Date(d).toISOString(), gap: false, v: { codex: l.filter((p) => p.by === "codex").length, claude: l.filter((p) => p.by === "claude").length } }); }
     const fmt = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-    Charts.columns($("#perday"), { label: "Improvements a day", series: [{ key: "codex", name: "Codex improved Claude's work", color: "var(--series-1)" }, { key: "claude", name: "Claude improved Codex's work", color: "var(--series-2)" }], buckets: B, height: 180, fmtX: (t) => fmt(new Date(t)), fmtTip: (t) => fmt(new Date(t)), fmtV: (v) => String(Math.round(v)), emptyText: "No improvements in this time." });
+    Charts.columns($("#perday"), { label: "Improvements a day", series: [{ key: "codex", name: "Codex improved Claude's work", color: "var(--series-1)" }, { key: "claude", name: "Claude improved Codex's work", color: "var(--series-2)" }], buckets: B, height: 180, whole: true, fmtX: (t) => fmt(new Date(t)), fmtTip: (t) => fmt(new Date(t)), fmtV: (v) => String(Math.round(v)), emptyText: "No improvements in this time." });
   }
 
   async function load() { at = Date.now(); try { D = await AA.pairs(); draw(); } catch (e) { if (!D) $("#pv").innerHTML = `<p class="hint">Could not read it: ${esc(e.message || e)}</p>`; } }

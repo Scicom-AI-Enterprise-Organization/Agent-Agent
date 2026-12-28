@@ -505,7 +505,7 @@ checked: true only when the other one tested or measured it, not when it just ag
 changed: what was changed in the work because of it, at most 15 words; "" when nothing was, or it is only planned.
 effect: the measured difference it made, with the numbers as written, at most 12 words; "" when none is given. Never work out or guess a number.
 
-Also list the hidden TESTS: when one says how the other did on planted controls or repeats ("you caught all 4 controls", "both hidden repeats the same"), give how many it got right of how many. Only when both numbers are clear.
+Also list the hidden TESTS: when one says how the other did on things planted with a known right answer, such as a fault put in on purpose, a clean one among bad ones, or two that are the same ("you caught all 4 controls"), give how many it got right of how many. Only when both numbers are clear. Giving the same mark twice is not a test, nor is which version it liked better.
 
 POINTS STILL OPEN from earlier messages (settle them if these messages do):
 @@OPEN
