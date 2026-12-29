@@ -234,38 +234,12 @@ func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why st
 		return err
 	}
 	_ = s.st.Exec(ctx, `UPDATE sessions SET status='restoring', boot=$2, gone_since=now() WHERE id=$1`, sess.ID, bootTime())
-	where := "Terminal"
-	if cfg.Target == "tmux" {
-		where = "tmux"
-		if err := tmuxOpen(sess, launcher); err != nil {
-			return err
-		}
-	} else if cfg.Target == "vscode" {
-		where = "VS Code"
-		dir := filepath.Join(cfg.Home, "pending")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		job, _ := json.Marshal(map[string]any{"sid": sess.ID, "cwd": sess.Cwd, "launcher": launcher,
-			"busy": wasBusy, "name": termName(cfg, sess, prog)})
-		tmp := filepath.Join(dir, "."+sess.ID+".tmp")
-		if err := os.WriteFile(tmp, job, 0o644); err != nil {
-			return err
-		}
-		if old, _ := filepath.Glob(filepath.Join(dir, "*"+sess.ID+".json")); len(old) > 0 {
-			for _, f := range old {
-				_ = os.Remove(f)
-			}
-		}
-		// VS Code takes them by name: the time in front keeps the order when it opens later than they were written
-		if err := os.Rename(tmp, filepath.Join(dir, fmt.Sprintf("%d-%s.json", time.Now().UnixNano(), sess.ID))); err != nil {
-			return err
-		}
-	} else {
-		script := fmt.Sprintf(`tell application "Terminal" to do script %s`, asQuote(shq(launcher)))
-		if out, err := exec.Command("osascript", "-e", script).CombinedOutput(); err != nil {
-			return fmt.Errorf("Terminal: %v %s", err, strings.TrimSpace(string(out)))
-		}
+	if _, err := openTerminal(cfg, sess.ID, sess.Cwd, launcher, termName(cfg, sess, prog), wasBusy); err != nil {
+		return err
+	}
+	where := map[string]string{"tmux": "tmux", "vscode": "VS Code"}[cfg.Target]
+	if where == "" {
+		where = "Terminal"
 	}
 	detail := why + ", in " + where
 	if wasBusy {

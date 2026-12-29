@@ -740,6 +740,8 @@
       if (action === "revoke") PHONE.devices = PHONE.devices.filter((d) => d.id !== id);
       return Promise.resolve(Object.assign({ ok: true }, PHONE, { addresses: PHONE.enabled ? PHONE.addresses : [] }));
     },
+    startinfo: () => Promise.resolve({ target: "vscode", folders: ["~/work/web-app", "~/work/infra", "~/work/release-cli"], yolo: { claude: false, codex: false }, claude: true, codex: true,
+      codex_models: [{ slug: "gpt-6.3-astra", name: "GPT-6.3-Astra", default: "medium", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] }, { slug: "gpt-6-luna", name: "GPT-6-Luna", default: "medium", efforts: ["low", "medium", "high"] }] }),
     // Mock: every action "works" and says what the daemon would have done.
     op: (op, args) => {
       if (op === "codex_switch") {

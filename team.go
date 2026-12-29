@@ -324,8 +324,7 @@ func (s *Server) startCodex(ctx context.Context, pid int) (string, error) {
 			continue
 		}
 		sess := &Session{PID: p.PID, Cwd: p.Cwd, Host: p.Host, Agent: "codex", Status: "idle", IdleSince: &p.Started, Name: "codex", Machine: s.st.Machine, Boot: bootTime()}
-		text := fromAA + " You are connected to the other sessions now. Read what you were told at the start about who works in this folder. Do nothing else until you are given work: say only that you are ready, and stop."
-		if err := s.typeIn(sess, text); errors.Is(err, errTyping) {
+		if err := s.typeIn(sess, startHead); errors.Is(err, errTyping) {
 			return "", errors.New("somebody was typing in that terminal just now: send what is there, and it joins by itself")
 		} else if err != nil {
 			return "", err

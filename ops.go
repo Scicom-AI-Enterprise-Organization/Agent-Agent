@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -222,6 +221,28 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return t, nil
 		}
 		return "No unread messages.", nil
+
+	case "model_set": // one agent changes what another, or itself, runs on
+		me, err := s.caller(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		to := me
+		if n := strings.TrimSpace(a["session"]); n != "" && n != "me" {
+			ss, err := st.Resolve(ctx, n)
+			if err != nil {
+				return "", err
+			}
+			if len(ss) != 1 {
+				return "", errors.New("name one session")
+			}
+			to = ss[0]
+		}
+		w := runWant{Model: strings.TrimSpace(a["model"]), Effort: strings.ToLower(strings.TrimSpace(a["effort"])), By: fmt.Sprintf("#%d %s", me.Num, me.Name)}
+		if w.Model != "" && !modelRe.MatchString(w.Model) {
+			return "", fmt.Errorf("model %q is not a model name", w.Model)
+		}
+		return s.setRun(ctx, to, w)
 
 	case "goal_set":
 		me, err := s.target(ctx, req, a)
@@ -499,6 +520,13 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		pid, _ := strconv.Atoi(a["pid"])
 		return s.startCodex(ctx, pid)
 
+	case "start": // a new session, where Settings says terminals open
+		if req.fromSession() {
+			return "", errors.New("the user starts new sessions, on the dashboard: tell them what you need one for. For a question or a piece of work, ask to=codex or to=claude starts a partner by itself")
+		}
+		return s.startAgent(ctx, startWant{Agent: orText(strings.ToLower(a["agent"]), "claude"), Cwd: strings.TrimSpace(a["cwd"]), Model: strings.TrimSpace(a["model"]),
+			Effort: strings.ToLower(strings.TrimSpace(a["effort"])), Name: strings.TrimSpace(a["name"]), Prompt: strings.TrimSpace(a["prompt"]), Yolo: a["yolo"] == "true"})
+
 	case "lead": // who splits the work in a folder with several sessions: the user's choice
 		if req.fromSession() {
 			return "", errors.New("the user chooses who leads in a folder, on the dashboard: tell them why you think it should change")
@@ -518,8 +546,8 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return "", err
 		}
 		name := strings.TrimSpace(a["name"])
-		if name == "" || strings.ContainsAny(name, " \t\n") || name == "all" || name == "user" || numRe.MatchString(name) || strings.HasPrefix(name, "#") {
-			return "", fmt.Errorf("name must be one word (dashes are fine), not 'all', 'user' or a number")
+		if err := checkName(name); err != nil {
+			return "", err
 		}
 		if err := st.Rename(ctx, me.ID, name); err != nil {
 			return "", err
@@ -649,7 +677,7 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			where = "a detached tmux session (tmux ls)"
 		} else if s.c().Target == "vscode" {
 			where = "a VS Code terminal"
-			_ = exec.Command("open", "-a", "Visual Studio Code").Run()
+			bringVSCode()
 		}
 		return "Reopening " + ss[0].Name + " in " + where + ".", nil
 
@@ -662,9 +690,6 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			Compact: a["compact"] == "true" || a["compact"] == "1", Focus: a["focus"]}
 		if w.Model != "" && !modelRe.MatchString(w.Model) {
 			return "", fmt.Errorf("model %q: use opus, sonnet, haiku, fable or a full model id", w.Model)
-		}
-		if w.Effort != "" && !validEffort(w.Effort) {
-			return "", fmt.Errorf("effort %q: use %s", w.Effort, strings.Join(efforts, ", "))
 		}
 		return s.setRun(ctx, ss[0], w)
 

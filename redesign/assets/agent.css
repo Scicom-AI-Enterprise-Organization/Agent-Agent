@@ -472,6 +472,10 @@ tr:hover .rn-btn, .rn-btn:focus-visible, .page-title .rn-btn { opacity: 1; }
 .runchip .rq .icon { width: 12px; height: 12px; }
 .run-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .run-grid .dd { width: 100%; }
+.na-body { display: grid; gap: 14px; }
+.na-body .field { margin: 0; min-width: 0; }
+.na-body .kb-tell { margin: 0; }
+.na-body .seg { justify-self: start; width: max-content; }
 @media (max-width: 720px) { .run-grid { grid-template-columns: 1fr; } }
 .runbox { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .runbox .rv { font-weight: 500; color: var(--text); }

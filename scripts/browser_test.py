@@ -12,7 +12,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUPS = [["session page", "rules page"], ["send dialog", "messages page", "claude and codex page"],  # the page lists what the dialog sent
-          ["claude accounts"], ["activity page", "folders"], ["sessions page", "goals page"], ["task board", "storage", "resources page", "rename"], ["sessions map", "metrics page"]]
+          ["new agent", "claude accounts"], ["activity page", "folders"], ["sessions page", "goals page"], ["task board", "storage", "resources page", "rename"], ["sessions map", "metrics page"]]
 if len(sys.argv) < 3:
     runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
     outs = [r.communicate()[0] for r in runs]
@@ -174,6 +174,81 @@ try:
         ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed", "Pause and Resume in the goal cell work", (v, events(), log))
         v, log = browse("index.html?view=list", click(".tbl .menu", "pause"), click(".tbl .menu", "unpause"), click(".tbl .menu", "cancel"), CONFIRM)
         ok("EXCEPTION" not in log and events() == "goal_paused,goal_resumed,goal_paused,goal_resumed,goal_cancelled", "so do the row menu's Pause, Resume and Drop", (v, events(), log))
+
+    if section("new agent"):
+        # started for real, in tmux, with stand-ins for claude and codex that write down how they were called
+        tmuxdir, calls, proj = (os.path.join(WORK, d) for d in ("tmux", "calls", "it's new"))
+        for d in (tmuxdir, calls, proj): os.makedirs(d, exist_ok=True)
+        os.makedirs(os.path.join(WORK, "home", ".codex"), exist_ok=True)
+        json.dump({"models": [{"slug": "gpt-a", "display_name": "GPT-A", "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "ultra"}]},
+                              {"slug": "gpt-hidden", "visibility": "hide"}]}, open(os.path.join(WORK, "home", ".codex", "models_cache.json"), "w"))
+        PORT2, bins = PORT + 20, os.path.join(WORK, "startbin"); os.makedirs(bins, exist_ok=True)
+        for n in ("claude", "codex"):
+            with open(os.path.join(bins, n), "w") as f:
+                f.write("#!%s\nimport json, os, sys, time\njson.dump({'args': sys.argv[1:], 'cwd': os.getcwd(), 'pid': os.getpid()}, open('%s/%s.tmp', 'w')); os.rename('%s/%s.tmp', '%s/%s'); time.sleep(60)\n" % (sys.executable, calls, n, calls, n, calls, n))
+            os.chmod(os.path.join(bins, n), 0o755)
+        env2 = dict(env, AA_ADDR="127.0.0.1:%d" % PORT2, AA_TARGET="tmux", TMUX_TMPDIR=tmuxdir, PATH=bins + os.pathsep + env["PATH"])
+        d2 = subprocess.Popen([BIN, "serve"], env=env2, stdout=open(os.path.join(WORK, "log2"), "w"), stderr=subprocess.STDOUT)
+        def op2(name, args, **kw):
+            r = urllib.request.Request("http://127.0.0.1:%d/op" % PORT2, data=json.dumps(dict(op=name, args=args, **kw)).encode(), headers={"Content-Type": "application/json"})
+            return json.loads(urllib.request.urlopen(r, timeout=20).read())
+        def called(n):
+            for _ in range(100):
+                if os.path.exists(os.path.join(calls, n)):
+                    d = json.load(open(os.path.join(calls, n))); os.remove(os.path.join(calls, n)); return d
+                time.sleep(0.1)
+            return {"args": ["nothing was started"], "cwd": "", "pid": 0}
+        def named(want):
+            for _ in range(60):
+                if sql("select count(*) from sessions where name='%s'" % want) == "1": return True
+                time.sleep(0.2)
+            return False
+        try:
+            for _ in range(80):
+                try: urllib.request.urlopen("http://127.0.0.1:%d/health" % PORT2, timeout=5).read(); break
+                except OSError: time.sleep(0.25)
+            keep, URL = URL, "http://127.0.0.1:%d" % PORT2
+            js = lambda s: "(() => { %s })()" % s
+            setv = lambda i, v: js("const e = document.querySelector('#%s'); e.value = %s; return e.value;" % (i, json.dumps(v)))
+            pickv = lambda i, v: js("const o = document.querySelector('#%s').closest('.dd').querySelector('[data-dd=\"%s\"]'); if (!o) return 'no such option'; o.click(); return document.querySelector('#%s').value;" % (i, v, i))
+            v, log = browse("index.html", js("document.querySelector('#na').click()"), js("return document.querySelector('.modal-head p').textContent"),
+                            setv("na-dir", proj), pickv("na-mv", "claude-opus-5-6"), pickv("na-ev", "max"), setv("na-name", "login tests"), setv("na-msg", "say it's \"fine\" $HOME"), CONFIRM, TOAST)
+            c = called("claude")
+            ok("EXCEPTION" not in log and "tmux" in (v[1:2] or [""])[0], "New agent says where it opens", (v, log))
+            a = c["args"]
+            ok(a[:1] == ["--session-id"] and a[2:] == ["--model", "claude-opus-5-6", "--effort", "max", "--", "say it's \"fine\" $HOME"], "Claude Code starts on the model, effort and first message chosen", (a, v))
+            ok(os.path.realpath(c["cwd"]) == os.path.realpath(proj), "…in the folder chosen", c)
+            post("/hook", {"input": dict(hook_event_name="SessionStart", session_id=a[1], cwd=proj, transcript_path="", source="startup"), "pid": 0, "pane": ""})
+            ok(named("login-tests"), "…and gets its name when it reports in", sql("select name from sessions"))
+            v, log = browse("index.html", js("document.querySelector('#na').click()"), js("document.querySelector('#na-kind [data-k=codex]').click(); return [...document.querySelector('#na-mv').closest('.dd').querySelectorAll('[data-dd]')].map((x) => x.dataset.dd).join()"),
+                            pickv("na-mv", "gpt-a"), js("return [...document.querySelector('#na-ev').closest('.dd').querySelectorAll('[data-dd]')].map((x) => x.dataset.dd).join()"), pickv("na-ev", "ultra"),
+                            setv("na-dir", proj), setv("na-name", "listener"), js("document.querySelector('#na-yolo').checked = true"), CONFIRM, TOAST)
+            c = called("codex")
+            ok(v[1:2] == [",gpt-a"] and v[3:4] == [",low,ultra"], "Codex offers its own models, and the efforts of the one chosen", (v, log))
+            a = c["args"]
+            ok(a[:5] == ["-m", "gpt-a", "-c", 'model_reasoning_effort="ultra"', "--dangerously-bypass-approvals-and-sandbox"] and "You are connected" in a[-1], "Codex starts on them, with a first message so that it joins", (a, v))
+            post("/hook", {"input": dict(hook_event_name="SessionStart", session_id="01a28896-0000-7000-8000-0000000000bb", cwd=proj, transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
+            sql("update sessions set pid=%d where id='01a28896-0000-7000-8000-0000000000bb'" % c["pid"])
+            ok(named("listener"), "…and is known by its terminal, and named", sql("select name, pid from sessions"))
+            v, log = browse("session.html?id=01a28896-0000-7000-8000-0000000000bb", js("document.querySelector('.runbox [data-act=run]').click()"), "new Promise((r) => setTimeout(r, 500))",
+                            js("return [...document.querySelector('#rm').closest('.dd').querySelectorAll('[data-dd]')].map((x) => x.dataset.dd).join()"), pickv("rm", "gpt-a"), pickv("re", "ultra"), CONFIRM,
+                            "new Promise((r) => setTimeout(r, 800))", js("return document.querySelector('.scrim [data-err]').textContent"))
+            ok("EXCEPTION" not in log and v[2:3] == [",gpt-a"] and v[4:5] == ["ultra"] and "Codex's server is not running" in (v[7:8] or [""])[0], "a Codex session's model and effort can be changed from its page", (v, log))
+            r = op2("start", {"agent": "claude", "cwd": proj + "/none"})
+            ok(not r["ok"] and "no folder" in r["text"], "a folder that is not there is refused", r)
+            r = op2("start", {"agent": "codex", "cwd": proj, "model": "gpt-a", "effort": "max"})
+            ok(not r["ok"] and "low, ultra" in r["text"], "an effort the model does not have is refused", r)
+            r = op2("start", {"agent": "claude", "cwd": proj, "name": "listener"})
+            ok(not r["ok"] and "taken" in r["text"], "a name in use is refused", r)
+            r = op2("start", {"agent": "claude", "cwd": proj}, session=SID)
+            ok(not r["ok"] and "the user starts" in r["text"], "a session cannot start one", r)
+            ok(not os.listdir(calls), "…and nothing was started for those", os.listdir(calls))
+            r = subprocess.run([BIN, "new", "claude", proj, "--effort", "low", "--", "from", "the", "shell"], env=env2, capture_output=True, text=True)
+            ok(r.returncode == 0 and called("claude")["args"][2:] == ["--effort", "low", "--", "from the shell"], "agent-agent new does the same", r.stdout + r.stderr)
+        finally:
+            URL = keep
+            subprocess.run(["tmux", "kill-server"], env=dict(os.environ, TMUX_TMPDIR=tmuxdir), stderr=subprocess.DEVNULL)
+            d2.terminate(); d2.wait(10)
 
     if section("sessions map"):
         # one session in each lane, and one that has exited. The supervisor also lists the sessions that

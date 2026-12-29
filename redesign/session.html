@@ -179,11 +179,11 @@
         </div>
         <div class="stack">
           ${alive ? `<div class="card">
-            <div class="card-head"><div><h2>${icon("microchip")}Model</h2><p>${s.agent === "codex" ? "What its last turn ran on. Codex changes these in its own <code>/model</code> menu." : "What its last turn ran on. A change restarts this session alone on the same conversation; new sessions keep your default."}</p></div></div>
+            <div class="card-head"><div><h2>${icon("microchip")}Model</h2><p>${s.agent === "codex" ? "What its last turn ran on. A change holds from its next turn, for this conversation only." : "What its last turn ran on. A change restarts this session alone on the same conversation; new sessions keep your default."}</p></div></div>
             <div class="card-body"><div class="runbox">
               <span>Model <span class="rv">${esc(UI.modelName(s.model) || "not known yet")}</span></span><span>Effort <span class="rv">${esc(s.effort || "—")}</span></span>
               <span class="sp" style="flex:1"></span>
-              ${s.agent !== "codex" ? `<button class="btn sm" data-act="run" data-id="${s.id}">${icon("sliders-horizontal")}Change</button>` : ""}<button class="btn sm" data-act="compact" data-id="${s.id}" title="Type /compact into it${s.status === "busy" ? " when it stops" : ""}">${icon("minimize-2")}Compact</button>
+              <button class="btn sm" data-act="run" data-id="${s.id}">${icon("sliders-horizontal")}Change</button><button class="btn sm" data-act="compact" data-id="${s.id}" title="Type /compact into it${s.status === "busy" ? " when it stops" : ""}">${icon("minimize-2")}Compact</button>
             </div>${s.run_queued ? `<div class="notice" style="margin-top:12px">${icon("hourglass")}<div>When it stops: ${esc(s.run_queued)}.</div></div>` : ""}</div>
           </div>` : ""}
           <div class="card">

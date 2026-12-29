@@ -164,7 +164,7 @@
     message: ["send", ""], delivered: ["check", "good"], ask: ["messages-square", "run"], answer: ["message-square-text", "good"], ask_failed: ["message-square", "bad"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],
     goal_suggested: ["sparkles", ""], message_drafted: ["sparkles", ""], account_switched: ["user-check", "run"], account_low: ["triangle-alert", "warn"], goal_blocked: ["hand", "warn"], rule_broken: ["scale", "bad"], rule_go: ["scale", "run"], goal_stalled: ["triangle-alert", "bad"], goal_cancelled: ["x", ""], goal_reopened: ["rotate-cw", "run"], goal_paused: ["pause", ""], goal_resumed: ["play", "run"],
     same_file: ["files", "warn"], progress: ["flag", ""], restored: ["history", "good"], resumed: ["refresh-cw", "good"], dead: ["power", "bad"],
-    start: ["play", ""], end: ["power", ""], restarted: ["rotate-cw", "good"], restart_failed: ["triangle-alert", "bad"], run_queued: ["hourglass", ""], compacted: ["minimize-2", ""], revived: ["history", "good"], renamed: ["pencil", ""], judge_error: ["triangle-alert", "warn"], stop_failure: ["wifi-off", "warn"],
+    start: ["play", ""], end: ["power", ""], restarted: ["rotate-cw", "good"], run_changed: ["microchip", "good"], started: ["plus", "good"], restart_failed: ["triangle-alert", "bad"], run_queued: ["hourglass", ""], compacted: ["minimize-2", ""], revived: ["history", "good"], renamed: ["pencil", ""], judge_error: ["triangle-alert", "warn"], stop_failure: ["wifi-off", "warn"],
   };
 
   /* ── Sidebar ── */
@@ -756,7 +756,7 @@
       ${s.goal || paused(s) ? `<button data-act="done" data-id="${s.id}">${icon("circle-check")}Mark goal done</button><button data-act="cancel" data-id="${s.id}">${icon("x")}Drop the goal</button>` : ""}
       <hr>
       ${alive ? `<button data-act="wake" data-id="${s.id}" title="Type a continue prompt into its terminal">${icon("zap")}Nudge it now</button>` : `<button data-act="resume" data-id="${s.id}">${icon("play")}Reopen the session</button>`}
-      ${alive ? `${s.agent !== "codex" ? `<button data-act="run" data-id="${s.id}">${icon("microchip")}Change model or effort</button>` : ""}<button data-act="compact" data-id="${s.id}" title="Type /compact into it${s.status === "busy" ? " when it stops" : ""}">${icon("minimize-2")}Compact its context</button>` : ""}
+      ${alive ? `<button data-act="run" data-id="${s.id}">${icon("microchip")}Change model or effort</button><button data-act="compact" data-id="${s.id}" title="Type /compact into it${s.status === "busy" ? " when it stops" : ""}">${icon("minimize-2")}Compact its context</button>` : ""}
       <button data-copy="${esc(resumeCmd(s))}" data-copy-label="Resume command copied">${icon("terminal")}Copy resume command</button>
       <button data-copy="${esc(s.id)}" data-copy-label="Session ID copied">${icon("copy")}Copy session ID</button>
     </div>`;
@@ -797,7 +797,7 @@
   // The model and effort a session runs on. Claude Code's own /model and /effort would also
   // change the default for every new session, so a change here restarts just this one in its
   // terminal, on the same conversation, with --model and --effort.
-  const RUN_MODELS = [["claude-opus-5-6", "Opus 5.6"], ["claude-opus-5-6[1m]", "Opus 5.6, 1M context"], ["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"], ["claude-fable-5-2", "Fable 5.2"]];
+  const RUN_MODELS = [["claude-opus-5-6", "Opus 5.6"], ["claude-opus-5-6[1m]", "Opus 5.6, 1M context"], ["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-6", "Sonnet 5.6"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"], ["claude-fable-5-2", "Fable 5.2"]];
   const EFFORTS = [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
   function modelName(m) {
     if (!m) return "";
@@ -811,22 +811,36 @@
     const t = [modelName(s.model), s.effort].filter(Boolean).join(" · ");
     return `<span class="chip runchip" title="${esc(`Its last turn ran on ${s.model || "?"}${s.effort ? ", effort " + s.effort : ""}`)}${s.run_queued ? esc(`. When it stops: ${s.run_queued}`) : ""}">${icon("microchip")}${esc(t || "…")}${s.run_queued ? `<span class="rq">${icon("hourglass")}</span>` : ""}</span>`;
   }
-  function runDialog(s, compactOnly) {
+  // The models and efforts there are for a kind of agent; Codex's come from its own list.
+  const modelsFor = (kind, info) => kind === "codex" ? (info.codex_models || []).map((x) => [x.slug, x.name]) : RUN_MODELS;
+  const effortName = (e) => (EFFORTS.find((x) => x[0] === e) || [e, e[0].toUpperCase() + e.slice(1)])[1];
+  function effortsFor(kind, info, model) {
+    if (kind !== "codex") return EFFORTS;
+    const m = (info.codex_models || []).find((x) => x.slug === model);
+    return (m && m.efforts && m.efforts.length ? m.efforts : ["low", "medium", "high", "xhigh"]).map((e) => [e, effortName(e)]);
+  }
+  async function runDialog(s, compactOnly) {
+    let info = {};
+    if (s.agent === "codex" && !compactOnly) try { info = await AA.startinfo(); } catch (e) { return toast("The supervisor did not answer: " + e.message, "triangle-alert"); }
     const codex = s.agent === "codex", busy = s.status === "busy" || s.status === "waiting";
-    const models = RUN_MODELS.some((x) => x[0] === s.model) || !s.model ? RUN_MODELS : [[s.model, modelName(s.model)]].concat(RUN_MODELS);
-    const showRun = !codex && !compactOnly;
-    const m = modal(`<div class="modal-head"><h2>${compactOnly ? "Compact" : "Model and effort for"} ${s.num ? "#" + s.num + " " : ""}${esc(s.name)}</h2><p>${showRun
+    const all = modelsFor(s.agent, info), models = all.some((x) => x[0] === s.model) || !s.model ? all : [[s.model, modelName(s.model)]].concat(all);
+    const showRun = !compactOnly;
+    const effortDrop = (model, was) => { const l = effortsFor(s.agent, info, model), has = l.some((x) => x[0] === was); return dropdown({ attrs: 'id="re"', label: "Effort", value: has ? was : "", options: (has ? [] : [["", "Keep it"]]).concat(l) }); };
+    const m = modal(`<div class="modal-head"><h2>${compactOnly ? "Compact" : "Model and effort for"} ${s.num ? "#" + s.num + " " : ""}${esc(s.name)}</h2><p>${showRun && codex
+      ? `Holds from its next turn, for this conversation only. Nothing restarts, and a turn that is running goes on as it is.`
+      : showRun
       ? `A new model or effort restarts it in its terminal on the same conversation, with <code>--model</code> and <code>--effort</code> for this session only. Your default for new sessions stays as it is. Anything it runs in the background stops with it.`
-      : `Types <code>/compact</code> into it: its conversation so far is summed up to free its context.`}${busy ? " <b>It is working, so this happens when it stops.</b>" : ""}</p></div>
+      : `Types <code>/compact</code> into it: its conversation so far is summed up to free its context.`}${busy && !(showRun && codex) ? " <b>It is working, so this happens when it stops.</b>" : ""}</p></div>
       <div class="modal-body">
         ${showRun ? `<div class="run-grid"><div class="field"><label>Model</label>${dropdown({ attrs: 'id="rm"', value: s.model || "", options: (s.model ? [] : [["", "Unknown: keep it"]]).concat(models) })}</div>
-        <div class="field"><label>Effort</label>${dropdown({ attrs: 'id="re"', value: s.effort || "", options: (s.effort ? [] : [["", "Unknown: keep it"]]).concat(EFFORTS) })}</div></div>
+        <div class="field"><label>Effort</label><span id="re-w">${effortDrop(s.model, s.effort)}</span></div></div>
         <label class="kb-tell"><input type="checkbox" id="rc">Compact its context too</label>` : `<input type="checkbox" id="rc" checked hidden>`}
         <div class="field" id="rf-w"${showRun ? " hidden" : ""}><label for="rf">What the summary should keep <span class="muted">(optional)</span></label><input class="input" id="rf" maxlength="400" placeholder="e.g. the open TODOs and the last eval numbers"></div>
         ${s.run_queued ? `<div class="notice" style="margin-top:12px">${icon("hourglass")}<div>Already waiting for it to stop: ${esc(s.run_queued)}. This replaces it.</div></div>` : ""}
       </div>
-      <div class="modal-foot"><div class="hint" data-err style="color:var(--bad);display:flex;gap:6px;align-items:flex-start;margin-right:auto;text-align:left"></div><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon(showRun ? "rotate-cw" : "minimize-2")}${showRun ? "Apply" : "Compact"}</button></div>`);
+      <div class="modal-foot"><div class="hint" data-err style="color:var(--bad);display:flex;gap:6px;align-items:flex-start;margin-right:auto;text-align:left"></div><button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon(!showRun ? "minimize-2" : codex ? "check" : "rotate-cw")}${showRun ? "Apply" : "Compact"}</button></div>`);
     const rc = $("#rc", m);
+    if (showRun && codex) m.addEventListener("change", (e) => { if (e.target.id === "rm") { $("#re-w", m).innerHTML = effortDrop(e.target.value, $("#re", m).value); hydrate(m); } });
     if (showRun) rc.addEventListener("change", () => { $("#rf-w", m).hidden = !rc.checked; });
     $("[data-go]", m).addEventListener("click", () => {
       const a = { session: s.id };
@@ -839,6 +853,48 @@
       if (!a.model && !a.effort && !a.compact) return close(m);
       run(m, "run_set", a, null, a.model || a.effort ? "rotate-cw" : "minimize-2");
     });
+  }
+
+  // Open a new Claude Code or Codex session, where Settings says terminals open.
+  async function startDialog() {
+    let info; try { info = await AA.startinfo(); } catch (e) { return toast("The supervisor did not answer: " + e.message, "triangle-alert"); }
+    const where = { vscode: "a VS Code terminal", tmux: "tmux" }[info.target] || "a Terminal window";
+    const kinds = [["claude", "Claude Code"], ["codex", "Codex"]].filter(([k]) => info[k]);
+    if (!kinds.length) return toast("Neither Claude Code nor Codex is installed on this computer", "triangle-alert");
+    const m = modal(`<div class="modal-head"><h2>New agent</h2><p>It opens in ${where}, as set in <a href="settings.html">Settings</a>.</p></div>
+      <div class="modal-body na-body">
+        <div class="field"><label>Agent</label><div class="seg" id="na-kind" role="group" aria-label="Agent">${kinds.map(([k, n]) => `<button type="button" data-k="${k}" aria-pressed="false">${n}</button>`).join("")}</div></div>
+        <div class="field"><label for="na-dir">Folder</label><input class="input mono" id="na-dir" value="${esc(info.folders[0] || "~")}" spellcheck="false" autocomplete="off">
+          ${info.folders.length > 1 ? `<div class="rn-ideas">${info.folders.slice(0, 6).map((f) => `<button type="button" class="chip" data-dir="${esc(f)}" title="${esc(f)}">${esc(f.split("/").pop() || f)}</button>`).join("")}</div>` : ""}</div>
+        <div class="run-grid"><div class="field"><label>Model</label><span id="na-m"></span></div><div class="field"><label>Effort</label><span id="na-e"></span></div></div>
+        <div class="field"><label for="na-name">Name <span class="muted">(optional)</span></label><input class="input mono" id="na-name" maxlength="40" spellcheck="false" placeholder="after the work it does, e.g. login-tests"></div>
+        <div class="field"><label for="na-msg">First message <span class="muted">(optional)</span></label><textarea class="input" id="na-msg" rows="3" placeholder="What it should do"></textarea></div>
+        <label class="kb-tell"><input type="checkbox" id="na-yolo">Let it work without asking for permission</label>
+      </div>
+      <div class="modal-foot">${errRow}<button class="btn" data-close>Cancel</button><button class="btn primary" data-go>${icon("plus")}Start</button></div>`);
+    let kind = "";
+    const drawEffort = () => {
+      const list = effortsFor(kind, info, $("#na-mv", m).value);
+      const was = $("#na-ev", m)?.value || "";
+      $("#na-e", m).innerHTML = dropdown({ attrs: 'id="na-ev"', label: "Effort", value: list.some((x) => x[0] === was) ? was : "", options: [["", "Its default"]].concat(list) });
+      hydrate(m);
+    };
+    const pick = (k) => {
+      kind = k;
+      $$("#na-kind button", m).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.k === k)));
+      $("#na-m", m).innerHTML = dropdown({ attrs: 'id="na-mv"', label: "Model", value: "", options: [["", "Its default"]].concat(modelsFor(k, info)) });
+      $("#na-yolo", m).checked = !!(info.yolo || {})[k];
+      drawEffort();
+    };
+    pick(kinds[0][0]);
+    m.addEventListener("click", (e) => {
+      const k = e.target.closest("[data-k]"), d = e.target.closest("[data-dir]");
+      if (k) pick(k.dataset.k);
+      if (d) $("#na-dir", m).value = d.dataset.dir;
+    });
+    m.addEventListener("change", (e) => { if (e.target.id === "na-mv") drawEffort(); });
+    $("[data-go]", m).addEventListener("click", () => run(m, "start", { agent: kind, cwd: $("#na-dir", m).value.trim(), model: $("#na-mv", m).value, effort: $("#na-ev", m).value,
+      name: $("#na-name", m).value.trim().replace(/\s+/g, "-"), prompt: $("#na-msg", m).value.trim(), yolo: $("#na-yolo", m).checked ? "true" : "false" }, null, "plus"));
   }
 
   function renameDialog(s) {
@@ -937,7 +993,7 @@
 
   // is the page laid out by the window's height (the same rule as .page.fit in agent.css)?
   const fits = () => matchMedia("(min-width: 1101px) and (min-height: 700px)").matches && !!document.querySelector(".page.fit");
-  window.UI = { startBtn, errRow, fits, runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, limitOf, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
+  window.UI = { startBtn, errRow, fits, runChip, runDialog, modelName, $, $$, esc, icon, hydrate, toast, setTheme, close, modal, confirm, rel, clock, home, short, limitOf, sessionPill, goalPill, hostChip, agentChip, machineChip, checkChip, latestLine, sessionMenu, dropdown, modelSelect, modelOf, defaultModel, sendDialog, goalDialog, suggestDialog, startDialog, renameDialog, numTag, resumeCmd, run, page, live, needsYou, paused, canPause, SESSION, GOAL, EVENT, state: () => STATE };
   renderSidebar(); renderTopbar(); renderTabbar(); hydrate(); labelCells();
   setTheme(document.documentElement.dataset.theme || "light");
 })();

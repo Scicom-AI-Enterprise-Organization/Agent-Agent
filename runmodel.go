@@ -41,7 +41,15 @@ type runWant struct {
 	Effort  string    `json:"effort,omitempty"`
 	Compact bool      `json:"compact,omitempty"`
 	Focus   string    `json:"focus,omitempty"` // what /compact should keep
+	By      string    `json:"by,omitempty"`    // the session that asked; empty = the user
 	At      time.Time `json:"at"`
+}
+
+func (w runWant) by() string {
+	if w.By != "" {
+		return "asked by " + w.By
+	}
+	return "from the dashboard"
 }
 
 func (w runWant) String() string {
@@ -217,8 +225,8 @@ func (s *Server) setRun(ctx context.Context, sess *Session, w runWant) (string, 
 	if sess.Status == "dead" || sess.Status == "ended" {
 		return "", errors.New(sess.Name + " is not running")
 	}
-	if sess.Agent == "codex" && (w.Model != "" || w.Effort != "") {
-		return "", errors.New("Codex picks its model and effort in its own /model menu: type /model in its terminal")
+	if w.Effort != "" && sess.Agent != "codex" && !validEffort(w.Effort) {
+		return "", fmt.Errorf("effort %q: use %s", w.Effort, strings.Join(efforts, ", "))
 	}
 	if w.Model == "" && w.Effort == "" && !w.Compact {
 		return "", errors.New("nothing to change")
@@ -228,6 +236,26 @@ func (s *Server) setRun(ctx context.Context, sess *Session, w runWant) (string, 
 		return s.remote(ctx, sess, "runset", string(b))
 	}
 	w.At = time.Now()
+	if sess.Agent == "codex" && (w.Model != "" || w.Effort != "") { // holds from its next turn, so it need not stop first
+		on, _ := s.runOf(sess)
+		if err := codexWant(w.Model, w.Effort, on); err != nil {
+			return "", err
+		}
+		if err := codexSet(sess.ID, w.Model, w.Effort); err != nil {
+			return "", err
+		}
+		set := w
+		set.Compact = false
+		s.runSet.Store(sess.ID, set)
+		s.st.Event(ctx, sess.ID, "run_changed", set.String()+", from its next turn, "+w.by())
+		out := fmt.Sprintf("%s runs on %s from its next turn.", sess.Name, set.String())
+		if !w.Compact {
+			return out, nil
+		}
+		w.Model, w.Effort = "", ""
+		more, err := s.setRun(ctx, sess, w)
+		return out + " " + more, err
+	}
 	if sess.Status == "busy" || sess.Status == "waiting" || sess.Status == "restoring" {
 		s.wants.Store(sess.ID, w)
 		s.st.Event(ctx, sess.ID, "run_queued", w.String()+", when it stops")
@@ -338,7 +366,7 @@ func (s *Server) restartOn(ctx context.Context, sess *Session, w runWant) error 
 	set := runWant{Model: model, Effort: effort, At: time.Now()}
 	if !inShell {
 		// claude was the terminal's own process, so the terminal went with it: open a new one
-		if err := s.reopen(ctx, sess, false, "restarted from the dashboard", extra...); err != nil {
+		if err := s.reopen(ctx, sess, false, "restarted "+w.by(), extra...); err != nil {
 			return err
 		}
 		s.runSet.Store(sess.ID, set)
@@ -356,7 +384,7 @@ func (s *Server) restartOn(ctx context.Context, sess *Session, w runWant) error 
 	for i := 0; i < 40; i++ {
 		if sessionRunning(sess.ID) {
 			s.runSet.Store(sess.ID, set)
-			s.st.Event(ctx, sess.ID, "restarted", "on "+set.String()+", from the dashboard")
+			s.st.Event(ctx, sess.ID, "restarted", "on "+set.String()+", "+w.by())
 			return nil
 		}
 		time.Sleep(500 * time.Millisecond)

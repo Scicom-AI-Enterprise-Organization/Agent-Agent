@@ -192,6 +192,37 @@ func runCLI(cfg Config, cmd string, args []string) error {
 		default:
 			return errors.New("usage: agent-agent rename <session> <new-name> | rename --terminals <session|all>")
 		}
+	case "new":
+		usage := errors.New("usage: agent-agent new claude|codex [folder] [--model <model>] [--effort <level>] [--name <name>] [--yolo] [-- <first message>]")
+		a := map[string]string{}
+		for i := 0; i < len(args); i++ {
+			switch {
+			case args[i] == "--":
+				a["prompt"], i = strings.Join(args[i+1:], " "), len(args)
+			case (args[i] == "--model" || args[i] == "--effort" || args[i] == "--name") && i+1 < len(args):
+				a[args[i][2:]] = args[i+1]
+				i++
+			case args[i] == "--yolo":
+				a["yolo"] = "true"
+			case strings.HasPrefix(args[i], "-"):
+				return usage
+			case a["agent"] == "":
+				a["agent"] = args[i]
+			case a["cwd"] == "":
+				a["cwd"] = args[i]
+			default:
+				return usage
+			}
+		}
+		if a["agent"] == "" {
+			return usage
+		}
+		if !strings.HasPrefix(a["cwd"], "~") {
+			if a["cwd"], err = filepath.Abs(a["cwd"]); err != nil {
+				return err
+			}
+		}
+		out, err = callOp(cfg, "start", a)
 	case "restart":
 		a := map[string]string{}
 		for i := 0; i < len(args); i++ {
@@ -397,6 +428,8 @@ var mcpTools = []tool{
 		schemaOf([]string{"to", "message"}, map[string]string{"to": "recipient: its name, its number (#17), or \"all\"", "message": "the message: make it self-contained"})},
 	{"ask", "Ask another session and get its answer back in this same tool call. Use it instead of send whenever you need the answer to go on: a question, a review of what you just wrote, a piece of work you need now. The other session is woken at once and you wait here; an answer that takes longer than the wait reaches you later as a normal message. to=codex or to=claude means the session of that kind working in your folder (with several, the one with the least to do), and when none is open one is started in the background and kept for your next ask. So you can work as a pair: hand it a part to build or check while you do yours, and build on what it returns. Do not ask what you can look up yourself.",
 		schemaOf([]string{"to", "message"}, map[string]string{"to": "a session's name or #number, or codex / claude for the one in your folder", "message": "the question or the work, complete in itself: what you need back, the files it is about, what you tried", "wait": "optional: seconds to wait for the answer (default 300; a Codex session waits as long as its tool timeout allows)"})},
+	{"model_set", "Change the model or the effort of a Claude Code or Codex session, another one or your own. Use it when the user asks for it, or when the work clearly needs more or less than it runs on. Codex takes it from its next turn. Claude Code is restarted on the same conversation once it stops, and what it runs in the background stops with it, so ask it first when it may be waiting on such a job.",
+		schemaOf([]string{"session"}, map[string]string{"session": "a session's name or #number, or me for yourself", "model": "optional. Claude Code: opus, sonnet, haiku, fable or a full id. Codex: one of its own, e.g. as shown when a wrong one is refused", "effort": "optional: low, medium, high, xhigh or max; some Codex models have more"})},
 	{"inbox", "Fetch unread messages sent to this session (they're also delivered automatically).",
 		schemaOf(nil, nil)},
 	{"goal_set", "Set this session's goal. agent-agent then keeps this session working until the goal is done: when you stop early it sends you back to work. Write a goal with a clear, checkable finish line.",

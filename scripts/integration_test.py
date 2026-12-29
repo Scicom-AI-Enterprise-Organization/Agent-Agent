@@ -391,7 +391,11 @@ try:
     CX = "eeeeeeee-0000-0000-0000-0000000000d1"
     post(7799, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=CX, cwd="/tmp/projM", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": "codex"})
     r = op(7799, "run_set", {"session": CX, "model": "gpt-5"})
-    ok(not r["ok"] and "/model" in r["text"], "Codex keeps its own /model menu", r)
+    ok(not r["ok"] and "Codex's server is not running" in r["text"], "a Codex session is changed through Codex's own server, and says when there is none", r)
+    r = op(7799, "model_set", {"session": "#%s" % sql("select num from sessions where id='%s'" % (N % 4)), "effort": "ultra"}, session=CX)
+    ok(not r["ok"] and "xhigh" in r["text"], "an agent can change another's effort, to one there is", r)
+    r = op(7799, "model_set", {"session": "me", "model": "gpt 5; rm"}, session=CX)
+    ok(not r["ok"] and "not a model name" in r["text"], "…and only to a model name", r)
     sql("update sessions set status='ended' where id='%s'" % CX)
     hk("SessionEnd", N % 4, 0, reason="prompt_input_exit")
 

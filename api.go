@@ -48,6 +48,7 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
     gpus: () => fetch("/api/gpus", { cache: "no-store" }).then(json),
     pulse: () => fetch("/api/pulse", { cache: "no-store" }).then(json),
     messages: (q) => fetch("/api/messages?" + new URLSearchParams(q), { cache: "no-store" }).then(json),
+    startinfo: () => fetch("/api/start", { cache: "no-store" }).then(json),
     pairs: () => fetch("/api/pairs", { cache: "no-store" }).then(json),
     pairmsg: (ids) => fetch("/api/pairmsg?" + ids.map((i) => "id=" + i).join("&"), { cache: "no-store" }).then(json),
     accounts: (fresh) => fetch("/api/accounts" + (fresh ? "?fresh=1" : ""), { cache: "no-store" }).then(json),
@@ -87,6 +88,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/pulse", s.handlePulse)
 	mux.HandleFunc("GET /api/messages", s.handleMessages)
 	mux.HandleFunc("GET /api/accounts", s.handleAccounts)
+	mux.HandleFunc("GET /api/start", s.handleStart)
 	mux.HandleFunc("GET /api/pairs", s.handlePairs)
 	mux.HandleFunc("GET /api/pairmsg", s.handlePairMsg)
 	mux.HandleFunc("GET /assets/data.js", func(w http.ResponseWriter, r *http.Request) {

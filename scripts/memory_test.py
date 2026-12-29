@@ -4,6 +4,8 @@ import json, os, signal, subprocess, sys, tempfile, time, urllib.request
 if sys.platform != "darwin":
     print("skipped: the guard is for macOS"); sys.exit(0)
 BIN, W = os.path.abspath(sys.argv[1]), tempfile.mkdtemp(prefix="aa-mem-")
+from isolate import isolate
+isolate(W)
 HOST, PORT, DB, AT = os.environ.get("PGHOST", "/tmp"), os.environ.get("PGPORT", "5434"), "agent_agent_memtest", 7787
 PSQL = ["psql", "-h", HOST, "-p", PORT, "-qAt"]
 def sql(q, db=DB): return subprocess.run(PSQL + ["-c", q, db], capture_output=True, text=True).stdout.strip()

@@ -26,7 +26,7 @@
           <div class="page-title"><h1>Sessions</h1></div>
           <div class="facts" id="facts"></div>
         </div>
-        <div class="actions"><div class="pick" id="jm-all" title="The model that checks each goal when a session stops, decides when to wake the session and writes what it is told. Choosing one here applies it to every session."></div><button class="btn" id="tt" title="Name every session's terminal tab after the session, so the tabs in VS Code say which is which"><i data-icon="terminal"></i>Name terminals</button><button class="btn" id="bc"><i data-icon="send"></i>Message all</button><button class="btn primary" id="sg" title="Read each session's history, propose its goal, and set them together"><i data-icon="sparkles"></i>Set all goals</button></div>
+        <div class="actions"><div class="pick" id="jm-all" title="The model that checks each goal when a session stops, decides when to wake the session and writes what it is told. Choosing one here applies it to every session."></div><button class="btn" id="tt" title="Name every session's terminal tab after the session, so the tabs in VS Code say which is which"><i data-icon="terminal"></i>Name terminals</button><button class="btn" id="bc"><i data-icon="send"></i>Message all</button><button class="btn" id="na" title="Open a new Claude Code or Codex session"><i data-icon="plus"></i>New agent</button><button class="btn primary" id="sg" title="Read each session's history, propose its goal, and set them together"><i data-icon="sparkles"></i>Set all goals</button></div>
       </div>
 
       <div class="toolbar" style="margin:16px 0 0">
@@ -222,6 +222,7 @@
     document.dispatchEvent(new CustomEvent("aa-changed"));
   });
   $("#bc").addEventListener("click", () => sendDialog());
+  $("#na").addEventListener("click", () => UI.startDialog());
   $("#sg").addEventListener("click", () => UI.suggestDialog());
   // the menu bar's "Set all goals…" lands here
   if (location.hash === "#set-goals") {
