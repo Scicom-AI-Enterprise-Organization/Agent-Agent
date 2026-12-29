@@ -607,7 +607,7 @@ func (s *Server) autoResume(ctx context.Context, alive []*Session) {
 
 // termName: what a reopened VS Code terminal is called.
 func termName(cfg Config, sess *Session, prog string) string {
-	if cfg.TermTitles && sess.Name != "" {
+	if sess.Name != "" {
 		return sess.Name
 	}
 	return prog + ": " + filepath.Base(sess.Cwd)

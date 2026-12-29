@@ -150,7 +150,7 @@
 
   const settings = {
     AA_JUDGE: "claude", AA_JUDGE_MODEL: "haiku", AA_MAX_NUDGES: "25", AA_MAX_WAKES: "12",
-    AA_IDLE_WAKE: "15m", AA_RECHECK: "10m", AA_MSG_WAKE: "20s", AA_PAIR_READ: "1h", AA_RULE_CHECK: "3h", AA_SMART_WAKE: "1", AA_WAKE_MAX: "2h", AA_TERMINAL_TITLES: "1",
+    AA_IDLE_WAKE: "15m", AA_RECHECK: "10m", AA_MSG_WAKE: "20s", AA_PAIR_READ: "1h", AA_RULE_CHECK: "3h", AA_SMART_WAKE: "1", AA_WAKE_MAX: "2h",
     AA_RESTORE: "1", AA_TARGET: "vscode", AA_VSCODE_WORKSPACE: "/Users/alex/code/shop.code-workspace",
     AA_AUTO_RESUME: "1", AA_RESUME_TEXT: "update",
   };

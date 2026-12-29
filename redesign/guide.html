@@ -54,7 +54,7 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
           <ul>
             <li><code>sessions</code>: who else is running, and what they are working on</li>
             <li><code>send</code>: a message to one session by name. One it sends to <code>all</code> is a note for information: read at each session's next turn, and it wakes nobody. Your own message to all does wake them</li>
-            <li><code>inbox</code>, <code>whoami</code>, <code>rename</code></li>
+            <li><code>inbox</code>, <code>whoami</code></li>
           </ul>
           <p>A working session reads a message after its next tool call. An idle one is woken up. You can send one too: the <b>Message</b> button up top, or from Telegram.</p>
           <p><b>Same folder.</b> A Claude Code and a Codex session on one repo share its files, so each is told who else works there, hears when the other sets or finishes a goal, and is warned when it changes a file the other changed in the last 30 minutes. These notes arrive at the next step and never wake an idle session. On the Sessions page, <b>Group by folder</b> puts them together.</p>
@@ -63,7 +63,7 @@ agent-agent goal all --auto         propose, and set the ones with work left</pr
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="hash"></i>Names and numbers</h2></div></div><div class="card-body guide">
           <p>Every agent has a number (<b>#17</b>) and a name, and can be sent to by either. The number stays for the agent's life, also after <code>/clear</code> in the same terminal.</p>
-          <p>A new agent starts with its folder's name. It is told that name is a placeholder, and on its first prompt it is asked to <code>rename</code> itself after its task (<code>search-index-rebuild</code>), so agents in one folder, or working on a remote box, can be told apart. Its old names still reach it. Rename any agent with the pencil by its name; its terminal tab follows.</p>
+          <p>A new agent starts with its folder's name. Agents never rename themselves. Rename any of them with the pencil by its name, best after its work (<code>search-index-rebuild</code>), so agents in one folder, or working on a remote box, can be told apart. Its old names still reach it, and its terminal tab follows unless you untick that.</p>
         </div></section>
         <section class="card gcard"><div class="card-head"><div><h2><i data-icon="clipboard"></i>The shared board</h2></div></div><div class="card-body guide">
           <p>Two things every session can see:</p>

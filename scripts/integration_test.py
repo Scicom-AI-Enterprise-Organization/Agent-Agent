@@ -321,18 +321,19 @@ try:
     intro = hk("SessionStart", N % 1, me_pid, source="startup")["hookSpecificOutput"]["additionalContext"]
     num1 = int(sql("select num from sessions where id='%s'" % (N % 1)))
     ok(num1 > 0 and ("agent #%d" % num1) in intro, "a new agent gets a number, and is told it", intro[:200])
-    ok("only says which folder you started in" in intro, "…and that its folder name is only a placeholder", intro[:600])
+    ok("call rename" not in intro, "…and is not asked to rename itself", intro[:600])
     c = hk("UserPromptSubmit", N % 1, me_pid, prompt="watch the B300 uplink and tell me who saturates it").get("hookSpecificOutput", {}).get("additionalContext", "")
-    ok("call the agent-agent rename tool" in c, "its first real prompt asks it to name itself after the task", c)
-    c = hk("UserPromptSubmit", N % 1, me_pid, prompt="and the reranker p99 too").get("hookSpecificOutput", {}).get("additionalContext", "")
-    ok("rename tool" not in c, "only once", c)
+    ok("rename" not in c, "nor on its first real prompt", c)
     r = op(7799, "rename", {"name": "b300-uplink-watch"}, session=N % 1)
-    ok(r["ok"] and "#%d" % num1 in r["text"], "it renames itself and keeps its number", r)
+    ok(not r["ok"] and sql("select name from sessions where id='%s'" % (N % 1)) == "projn", "it cannot rename itself", r)
+    ok(not op(7799, "terminal_title", {"session": "all"}, session=N % 1)["ok"], "…nor name terminal tabs")
+    r = op(7799, "rename", {"session": N % 1, "name": "b300-uplink-watch", "terminal": "false"})
+    ok(r["ok"] and "#%d" % num1 in r["text"], "the user renames it, and it keeps its number", r)
     ok(sql("select named, aliases from sessions where id='%s'" % (N % 1)) == "t|{projn}", "the old name is kept as an alias", sql("select named, aliases from sessions where id='%s'" % (N % 1)))
     sql("delete from messages")
     ok(op(7799, "send", {"to": "#%d" % num1, "message": "by number"})["ok"] and op(7799, "send", {"to": "projn", "message": "by old name"})["ok"], "it can be sent to by #number and by its old name")
     ok(sql("select count(*) from messages where to_session='%s'" % (N % 1)) == "2", "both arrive", sql("select to_session, body from messages"))
-    r = op(7799, "rename", {"name": "42"}, session=N % 1)
+    r = op(7799, "rename", {"session": N % 1, "name": "42"})
     ok(not r["ok"], "a name cannot be a number", r)
     inbox = hk("UserPromptSubmit", N % 2, 0, prompt="hello")  # another agent, to see a message's sender
     op(7799, "send", {"to": "#%d" % int(sql("select num from sessions where id='%s'" % (N % 2))), "message": "ping"}, session=N % 1)
@@ -975,7 +976,7 @@ try:
         def events(sid, kind):
             return sql("select detail from events where session_id='%s' and kind='%s' order by id" % (sid, kind))
 
-        # 0. terminal tabs named after their sessions
+        # 0. terminal tabs are named only when the user asks
         W0, p0, h0 = session()
         def wname(p, want, secs=5):
             end, got = time.time() + secs, tm("display-message", "-p", "-t", p, "#{window_name}").strip()
@@ -986,7 +987,7 @@ try:
                 time.sleep(0.3)
             return got
         n0 = sql("select name from sessions where id='%s'" % W0)
-        ok(wname(p0, n0) == n0, "a starting session's terminal is named after it", (wname(p0, n0, 0), n0))
+        ok(wname(p0, n0, 3) != n0, "a starting session's terminal keeps its own name", (wname(p0, n0, 0), n0))
         r = op(7796, "rename", {"session": W0, "name": "tab-check", "terminal": "true"})
         ok(r["ok"] and "tab-check" in r["text"] and wname(p0, "tab-check") == "tab-check", "renaming it from the dashboard renames its tab", (r, wname(p0, "tab-check", 0)))
         tm("rename-window", "-t", p0, "zsh")

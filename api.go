@@ -441,7 +441,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
 		"AA_CHECK_TIMEOUT": shortDur(cfg.CheckTime), "AA_DIGEST_AT": cfg.DigestAt,
 		"AA_BACKUP_AT": cfg.BackupAt, "AA_BACKUP_DIR": cfg.BackupDir, "AA_BACKUP_KEEP": itoa(cfg.BackupKeep),
-		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_TERMINAL_TITLES": bool01(cfg.TermTitles), "AA_INFER_MODEL": cfg.InferModel, "AA_SWAP_AT": itoa(cfg.SwapAt),
+		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_INFER_MODEL": cfg.InferModel, "AA_SWAP_AT": itoa(cfg.SwapAt),
 	}
 	return map[string]any{
 		"daemon": map[string]any{"version": version, "addr": cfg.Addr, "postgres": true, "dsn": maskDSN(cfg.DSN),

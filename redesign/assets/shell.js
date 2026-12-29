@@ -792,7 +792,7 @@
     const taken = new Set((STATE.sessions || []).filter((x) => x.id !== s.id && x.status !== "dead" && x.status !== "ended").map((x) => x.name));
     return [...new Set(out.filter(Boolean))].filter((n) => n !== s.name && !taken.has(n));
   }
-  const numTag = (s) => (s && s.num ? `<span class="anum" title="Agent #${s.num}: send to it as #${s.num}${s.named ? "" : ". Its name only says which folder it started in; it is asked to name itself after its task"}">#${s.num}</span>` : "");
+  const numTag = (s) => (s && s.num ? `<span class="anum" title="Agent #${s.num}: send to it as #${s.num}${s.named ? "" : ". Its name only says which folder it started in: rename it with the pencil"}">#${s.num}</span>` : "");
   const STOP = new Set("the and for with that this into from when then make sure every keep until done all any are its not but has have was will can use using new get got".split(" "));
   // The model and effort a session runs on. Claude Code's own /model and /effort would also
   // change the default for every new session, so a change here restarts just this one in its

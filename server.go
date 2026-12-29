@@ -235,9 +235,6 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 		st.Event(ctx, sess.ID, "start", in.Source)
 		_ = st.SetStatus(ctx, sess.ID, "idle")
 		s.mateStarted(ctx, sess, in.Source)
-		if s.c().TermTitles && (in.Source == "startup" || in.Source == "resume") {
-			go func(x Session) { _ = titleTerminal(&x, x.Name) }(*sess)
-		}
 		return addContext(in.Event, s.intro(ctx, sess)+s.inbox(ctx, sess)), nil
 
 	case "UserPromptSubmit":
@@ -264,18 +261,6 @@ func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]a
 			_ = st.Exec(ctx, `UPDATE messages SET tg=1 WHERE to_session=$1 AND tg=2 AND created_at > now()-interval '24 hours'`, sess.ID)
 		} else if human {
 			_ = st.Exec(ctx, `UPDATE messages SET tg=3 WHERE to_session=$1 AND tg=2`, sess.ID)
-		}
-		if human && !sess.Named {
-			s.folder.mu.Lock()
-			s.folder.init()
-			first := s.folder.once("name:"+sess.ID, 6*time.Hour)
-			s.folder.mu.Unlock()
-			if first {
-				extra = append(extra, fmt.Sprintf("%s Your agent-agent name `%s` (#%d) only comes from your folder, so the user and the other sessions "+
-					"cannot tell what you do. Before you start, call the agent-agent rename tool with a short name for this task: 2-4 words joined by "+
-					"dashes, saying what or where you work (e.g. `search-index-rebuild`, `staging-deploy-watch`). Your number #%d stays the same, and "+
-					"messages to your old name still reach you.", fromAA, sess.Name, sess.Num, sess.Num))
-			}
 		}
 		if human {
 			// a human is engaged: reset the nudge count, and re-open a goal that was waiting
@@ -621,10 +606,6 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		"piece of work, task_update it to doing when you start and done when it is finished, task_list to see where things stand.",
 		fromAA, kind, sess.Name, sess.Num, otherKind(sess), map[string]string{"codex": "Codex", "claude": "Claude Code"}[otherKind(sess)])
 	b.WriteString(" For anything on a remote box, always use claude-ping (a command on your PATH), never plain ssh or tail -f: " + pingHowTo)
-	if !sess.Named {
-		fmt.Fprintf(&b, " Your name `%s` only says which folder you started in. Once you know what your task is, call rename with a short name "+
-			"for the work (2-4 words joined by dashes, e.g. `search-index-rebuild`, `staging-deploy-watch`), so the user and the other sessions can tell you apart.", sess.Name)
-	}
 	if locks, _ := s.st.Locks(ctx); len(locks) > 0 {
 		b.WriteString(" Claimed right now: ")
 		for i, l := range locks {

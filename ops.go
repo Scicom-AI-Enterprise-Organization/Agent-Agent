@@ -509,14 +509,11 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		return s.setLead(ctx, sess, a["on"] != "false")
 
-	case "rename": // a session renames itself; the dashboard and the CLI name the session
-		var me *Session
-		var err error
+	case "rename": // the user names sessions, on the dashboard or with the CLI; a session never names itself
 		if req.fromSession() {
-			me, err = s.caller(ctx, req)
-		} else {
-			me, err = s.target(ctx, req, a)
+			return "", errors.New("the user names sessions, on the dashboard: carry on under the name you have")
 		}
+		me, err := s.target(ctx, req, a)
 		if err != nil {
 			return "", err
 		}
@@ -528,12 +525,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 			return "", err
 		}
 		st.Event(ctx, me.ID, "renamed", me.Name+" -> "+name)
-		out := fmt.Sprintf("You are now `%s` (#%d). Messages to your old name still reach you.", name, me.Num)
-		if !req.fromSession() {
-			out = fmt.Sprintf("#%d %s is now `%s`.", me.Num, me.Name, name)
-		}
+		out := fmt.Sprintf("#%d %s is now `%s`.", me.Num, me.Name, name)
 		s.tellMates(ctx, me, fmt.Sprintf("is now called `%s` (#%d)", name, me.Num))
-		if a["terminal"] != "false" && (s.c().TermTitles || a["terminal"] == "true") && me.Status != "dead" && me.Status != "ended" {
+		if a["terminal"] != "false" && me.Status != "dead" && me.Status != "ended" {
 			me.Name = name
 			if _, err := s.titleTerm(ctx, me); err != nil {
 				out += " Its terminal tab was not renamed: " + err.Error()
@@ -544,6 +538,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		return out, nil
 
 	case "terminal_title": // name terminal tabs after their sessions: one, or every live one
+		if req.fromSession() {
+			return "", errors.New("the user names terminal tabs, on the dashboard")
+		}
 		var list []*Session
 		if a["session"] == "all" {
 			all, err := st.Sessions(ctx, false)
@@ -730,9 +727,6 @@ func (s *Server) target(ctx context.Context, req opReq, a map[string]string) (*S
 func (s *Server) describe(ctx context.Context, me *Session) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are `%s`, agent #%d (session %s, %s).\n", me.Name, me.Num, me.ID, me.Cwd)
-	if !me.Named {
-		b.WriteString("Your name only comes from your folder: once you know your task, call rename with a short name for the work.\n")
-	}
 	if g, _ := s.st.ActiveGoal(ctx, me.ID); g != nil {
 		fmt.Fprintf(&b, "Active goal (nudge %d/%d): %s\n", g.Nudges, g.MaxNudges, g.Text)
 		if g.CheckCmd != "" {
