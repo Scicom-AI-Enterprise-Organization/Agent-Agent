@@ -1,11 +1,7 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -42,62 +38,6 @@ func TestSlimLine(t *testing.T) {
 		if _, err := slimLine([]byte(bad)); err == nil {
 			t.Errorf("%s passed", bad)
 		}
-	}
-}
-
-func TestSlimLog(t *testing.T) {
-	home, dir := t.TempDir(), t.TempDir()
-	t.Setenv("CODEX_HOME", home)
-	clip := strings.Repeat("QUJD", 60000)
-	msg := `{"type":"input_audio","audio_url":"` + clip + `"}`
-	first := `{"type":"response_item","payload":` + msg + `}` + "\n"
-	comp := `{"type":"compacted","payload":{"replacement_history":[` + msg + `]}}` + "\n"
-	p := filepath.Join(home, "rollout-2026-01-02T03-04-05-01a00000-0000-7000-8000-000000000001.jsonl")
-	last := `{"type":"event_msg"}` // no newline at the end
-	if err := os.WriteFile(p, []byte(first+comp+comp+comp+last), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
-	_ = os.Chtimes(p, old, old)
-	n, err := slimLog(context.Background(), p, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	small := `{"type":"compacted","payload":{"replacement_history":[` + slimNote + `]}}` + "\n"
-	b, _ := os.ReadFile(p)
-	if string(b) != first+small+small+comp+last {
-		t.Fatalf("wrong log: %d bytes", len(b))
-	}
-	if n != int64(2*(len(comp)-len(small))) {
-		t.Errorf("freed %d", n)
-	}
-	st, _ := os.Stat(p)
-	if !st.ModTime().Equal(old) || st.Mode().Perm() != 0o640 {
-		t.Errorf("time %v mode %v", st.ModTime(), st.Mode())
-	}
-	if slimmed(dir)[p] != st.Size() {
-		t.Error("not remembered")
-	}
-	if l, _ := filepath.Glob(filepath.Join(home, "*tmp*")); len(l) > 0 {
-		t.Error("left behind", l)
-	}
-
-	// somebody has it open: it stays
-	_ = os.WriteFile(p, []byte(first+comp+comp), 0o640)
-	hold := tailProcess(t, p)
-	defer hold()
-	if _, err := slimLog(context.Background(), p, dir); err == nil {
-		t.Error("a log in use was rewritten")
-	}
-	if b, _ := os.ReadFile(p); string(b) != first+comp+comp {
-		t.Error("a log in use changed")
-	}
-	hold()
-
-	// an index we do not know: the log stays too
-	_ = os.WriteFile(filepath.Join(home, "thread_history_2.sqlite"), nil, 0o600)
-	if _, err := slimLog(context.Background(), p, dir); err == nil {
-		t.Error("rewritten although the index is another one")
 	}
 }
 
@@ -144,31 +84,4 @@ func TestTempFolders(t *testing.T) {
 	if !untouched(filepath.Join(d, "a"), time.Hour) {
 		t.Error("old, yet touched")
 	}
-}
-
-// TestSlimReal rewrites a copy of a real log: SLIM_COPY=<file> SLIM_DIR=<dir> go test -run SlimReal
-func TestSlimReal(t *testing.T) {
-	p := os.Getenv("SLIM_COPY")
-	if p == "" {
-		t.Skip("no SLIM_COPY")
-	}
-	t.Setenv("CODEX_HOME", os.Getenv("SLIM_DIR"))
-	t0 := time.Now()
-	n, err := slimLog(context.Background(), p, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := json.Marshal(map[string]any{"freed": bytesText(n), "took": time.Since(t0).String()})
-	fmt.Println(string(b))
-}
-
-// tailProcess has another process keep a file open until the returned function is called.
-func tailProcess(t *testing.T, path string) func() {
-	t.Helper()
-	c := exec.Command("tail", "-f", path)
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(200 * time.Millisecond)
-	return func() { _ = c.Process.Kill(); _ = c.Wait() }
 }

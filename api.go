@@ -441,6 +441,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
 		"AA_CHECK_TIMEOUT": shortDur(cfg.CheckTime), "AA_DIGEST_AT": cfg.DigestAt,
 		"AA_BACKUP_AT": cfg.BackupAt, "AA_BACKUP_DIR": cfg.BackupDir, "AA_BACKUP_KEEP": itoa(cfg.BackupKeep), "AA_MEM_LIMIT": strconv.FormatFloat(cfg.MemLimit, 'f', -1, 64),
+		"AA_CODEX_TRIM": bool01(cfg.CodexTrim), "AA_CODEX_KEEP": itoa(cfg.CodexKeep),
 		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_INFER_MODEL": cfg.InferModel, "AA_SWAP_AT": itoa(cfg.SwapAt),
 	}
 	return map[string]any{
@@ -535,6 +536,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		case "AA_BACKUP_KEEP":
 			if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 365 {
 				writeJSON(w, opResp{OK: false, Text: "keep between 1 and 365 backups"})
+				return
+			}
+		case "AA_CODEX_KEEP":
+			if n, err := strconv.Atoi(v); err != nil || n < 0 || n > 3650 || n > 0 && n < 3 {
+				writeJSON(w, opResp{OK: false, Text: "delete old conversations: after 3 days or more, or 0 for never"})
 				return
 			}
 		case "AA_BACKUP_DIR":

@@ -200,14 +200,16 @@
   let ST = null, stTimer = 0;
   const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
   function storageCard() {
-    const x = ST, can = x.items.filter((i) => i.bytes > 0 && !i.alone), sum = can.reduce((n, i) => n + i.bytes, 0), upTo = can.some((i) => i.up_to);
+    const x = ST, set = UI.state()?.settings || {}, can = x.items.filter((i) => i.bytes > 0 && !i.alone), sum = can.reduce((n, i) => n + i.bytes, 0), upTo = can.some((i) => i.up_to);
     const row = (i, own) => `<div class="setting"><div><h3>${esc(i.name)} <span class="muted" style="font-weight: 400">${esc(i.of)}</span></h3><div class="desc">${esc(i.what)}</div>
         ${i.held ? `<div class="desc">${icon("lock")} ${gb(i.held)} ${esc(i.why)}.</div>` : ""}</div>
       <div class="ctl"><b class="tnum">${i.bytes ? (i.up_to ? "up to " : "") + gb(i.bytes) : own ? "in use" : ""}</b>${own ? `<button class="btn sm" data-clear="${esc(i.id)}" ${x.busy || !i.bytes ? "disabled" : ""}>${i.alone ? "Delete" : "Clear"}</button>` : ""}</div></div>`;
     const now = x.busy ? `Clearing ${esc(x.busy)}…` : !x.known ? "Measuring…" : x.last ? esc(x.last) : "";
-    return `<div class="card" id="storage"><div class="card-head"><div><h2>${icon("hard-drive")}Storage</h2><p>What Claude and Codex left on this computer that they no longer need.${x.free ? ` <b>${gb(x.free)}</b> free on the disk.` : ""} Conversations, logins and settings are kept.</p></div>
+    return `<div class="card" id="storage"><div class="card-head"><div><h2>${icon("hard-drive")}Storage</h2><p>What Claude and Codex left on this computer that they no longer need.${x.free ? ` <b>${gb(x.free)}</b> free on the disk.` : ""} Logins and settings are kept.</p></div>
         <div class="row" style="flex-wrap:wrap">${sum ? `<button class="btn primary" data-clear="all" ${x.busy ? "disabled" : ""}>${icon("trash-2")}Clear all, ${upTo ? "up to " : ""}${gb(sum)}</button>` : ""}<button class="btn" id="st-again" ${x.busy || x.measuring ? "disabled" : ""}>${icon("refresh-cw")}Measure again</button></div></div>
       ${now ? `<div class="setting"><div class="full desc" id="st-now" style="max-width:none${x.failed ? ";color:var(--red-text)" : ""}">${now}</div></div>` : ""}
+      <div class="setting"><div><h3>Keep Codex's logs small</h3><div class="desc">Takes repeated sound and pictures out by itself, about once a minute, also while Codex is working. Text is never touched.</div></div><div class="ctl">${sw("AA_CODEX_TRIM", set.AA_CODEX_TRIM !== "0")}</div></div>
+      <div class="setting"><div><h3>Delete old Codex conversations</h3><div class="desc">After this many days without use, for good. Open ones are never deleted. 0 keeps them all.</div></div><div class="ctl">${num("AA_CODEX_KEEP", set.AA_CODEX_KEEP || "30", "days")}</div></div>
       ${x.items.map((i) => row(i, true)).join("")}${x.known && !x.items.length ? `<div class="setting"><div class="full desc">Nothing to clear.</div></div>` : ""}
       ${x.other.map((i) => row(i, false)).join("")}</div>`;
   }

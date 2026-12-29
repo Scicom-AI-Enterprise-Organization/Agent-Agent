@@ -32,6 +32,7 @@ shutil.copy(os.path.join(HERE, "fake_ssh.py"), os.path.join(WORK, "sshbin", "ssh
 with open(os.path.join(WORK, "sshbin", "cswap"), "w") as f:  # …nor this computer's own Claude accounts
     f.write("#!/bin/sh\necho '{\"accounts\":[]}'\n")
 os.chmod(os.path.join(WORK, "sshbin", "cswap"), 0o755)
+base.pop("CODEX_HOME", None)  # never the real Codex conversations
 base["PATH"] = os.path.join(WORK, "sshbin") + os.pathsep + os.environ["PATH"]
 
 def start(name, port, extra):
@@ -1190,9 +1191,11 @@ try:
         srv = os.path.join(procdir, "codex-srv"); os.makedirs(srv)
         os.symlink("/bin/bash", os.path.join(srv, "codex"))
         req = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}'
-        ch(C2, cx2, t2, "UserPromptSubmit", prompt="who am I")  # it has no process, so the watchdog may just have called it gone
-        mout = subprocess.run([os.path.join(srv, "codex"), "-c", "cd %s && printf '%%s\\n' '%s' | %s mcp; true" % (cx2, req, BIN), "app-server"],
-                              capture_output=True, text=True, env=dict(base, AA_ADDR="127.0.0.1:7796"), timeout=30).stdout
+        for _ in range(4):  # it has no process, so the watchdog may call it gone at any moment, also between these two
+            ch(C2, cx2, t2, "UserPromptSubmit", prompt="who am I")
+            mout = subprocess.run([os.path.join(srv, "codex"), "-c", "cd %s && printf '%%s\\n' '%s' | %s mcp; true" % (cx2, req, BIN), "app-server"],
+                                  capture_output=True, text=True, env=dict(base, AA_ADDR="127.0.0.1:7796"), timeout=30).stdout
+            if "doesn't know this session yet" not in mout: break
         name2 = sql("select name from sessions where id='%s'" % C2)
         ok(name2 and name2 in mout and '"isError":false' in mout, "its MCP tools know which session is calling, by folder", (mout, name2))
         # a one-off `codex exec` in the same folder, newer than the terminal's session

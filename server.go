@@ -66,6 +66,8 @@ type Server struct {
 	swapMu   sync.Mutex
 	swapBusy atomic.Bool
 	cx       codexAccounts // the Codex accounts (codexacct.go)
+	trimMu   sync.Mutex    // Codex logs are trimmed one run at a time (trim.go)
+	trimming atomic.Bool   // and one is under way from the sweep
 	store    storage       // what Claude and Codex keep on disk (storage.go)
 
 	partnerMu sync.Map // folder and kind -> the lock of its partner without a terminal (direct.go)

@@ -114,6 +114,7 @@ func (s *Server) sweep(ctx context.Context) error {
 		s.sampleGPUs(ctx)
 		s.digestDue(ctx)
 		s.backupDue(ctx)
+		s.trimDue(ctx)
 		s.ruleChecksDue(ctx, alive)
 		s.pairsDue(ctx)
 		s.watchAccounts(ctx)
@@ -122,6 +123,7 @@ func (s *Server) sweep(ctx context.Context) error {
 	if day := now.Format("2006-01-02"); day != s.lastDay {
 		s.lastDay = day
 		s.prune(ctx)
+		s.purgeDue(ctx)
 	}
 	for _, sess := range alive {
 		// a permission prompt nobody has answered for a while: say so, once

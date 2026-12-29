@@ -40,6 +40,8 @@ type Config struct {
 	BackupDir  string        // where a second copy goes; empty = nowhere
 	MemLimit   float64       // GB one program of an agent may take when memory runs short; 0 = no guard (memguard.go)
 	BackupKeep int           // how many are kept in each place
+	CodexTrim  bool          // keep Codex logs small by themselves (trim.go)
+	CodexKeep  int           // days until an untouched Codex conversation is deleted; 0 = never
 	DigestAt   string        // "08:00": when the daily digest is written; empty = never
 	TGToken    string        // Telegram bot token; empty = Telegram off
 	TGChat     string        // the chat the bot talks to (set by pairing)
@@ -70,7 +72,7 @@ func hostName() string {
 var settingKeys = []string{"AA_JUDGE", "AA_JUDGE_MODEL", "AA_INFER_MODEL", "AA_MAX_NUDGES", "AA_MAX_WAKES", "AA_IDLE_WAKE",
 	"AA_RECHECK", "AA_SMART_WAKE", "AA_WAKE_MAX", "AA_MSG_WAKE", "AA_RESTORE", "AA_TARGET", "AA_VSCODE_WORKSPACE", "AA_AUTO_RESUME", "AA_RESUME_TEXT",
 	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY", "AA_RULE_CHECK", "AA_PAIR_READ", "AA_SWAP_AT",
-	"AA_BACKUP_AT", "AA_BACKUP_DIR", "AA_BACKUP_KEEP", "AA_MEM_LIMIT"}
+	"AA_BACKUP_AT", "AA_BACKUP_DIR", "AA_BACKUP_KEEP", "AA_CODEX_TRIM", "AA_CODEX_KEEP", "AA_MEM_LIMIT"}
 
 // saveSettings rewrites the given keys in ~/.agent-agent/env and keeps every other line.
 func saveSettings(dir string, kv map[string]string) error {
@@ -182,6 +184,8 @@ func loadConfig() Config {
 		BackupDir:  get("AA_BACKUP_DIR", ""),
 		MemLimit:   memLimit(get("AA_MEM_LIMIT", "6")),
 		BackupKeep: num("AA_BACKUP_KEEP", 14),
+		CodexTrim:  get("AA_CODEX_TRIM", "1") != "0",
+		CodexKeep:  num("AA_CODEX_KEEP", 30),
 		TGToken:    get("AA_TELEGRAM_TOKEN", ""),
 		TGChat:     get("AA_TELEGRAM_CHAT", ""),
 		TGNotify:   get("AA_TELEGRAM_NOTIFY", "blocked,stalled,done,permission,limited,swap,memory,dead,digest"),

@@ -275,7 +275,7 @@
   };
   const digests = [{ day: digestBody.day, created_at: ago(175), body: digestBody }];
   const telegram = { configured: true, paired: true, bot: "agent_agent_demo_bot", error: "" };
-  Object.assign(settings, { AA_CHECK_TIMEOUT: "2m", AA_DIGEST_AT: "08:00", AA_BACKUP_AT: "12:00", AA_BACKUP_DIR: "/Users/alex/GoogleDrive/Agent-Agent backups", AA_BACKUP_KEEP: "14", AA_MEM_LIMIT: "6", AA_TELEGRAM_NOTIFY: "blocked,stalled,done,permission,limited,swap,dead,digest", AA_SWAP_AT: "90", AA_INFER_MODEL: "sonnet" });
+  Object.assign(settings, { AA_CHECK_TIMEOUT: "2m", AA_DIGEST_AT: "08:00", AA_BACKUP_AT: "12:00", AA_BACKUP_DIR: "/Users/alex/GoogleDrive/Agent-Agent backups", AA_BACKUP_KEEP: "14", AA_CODEX_TRIM: "1", AA_CODEX_KEEP: "30", AA_MEM_LIMIT: "6", AA_TELEGRAM_NOTIFY: "blocked,stalled,done,permission,limited,swap,dead,digest", AA_SWAP_AT: "90", AA_INFER_MODEL: "sonnet" });
 
   // Illustrative metrics: a seeded day/week/month of plausible activity, with an overnight gap
   // where the laptop was shut. Mock only; the live page reads /api/metrics.
@@ -615,7 +615,7 @@
     places: [{ name: "iCloud Drive", dir: "/Users/alex/iCloud/Agent-Agent backups" }, { name: "Google Drive", dir: "/Users/alex/GoogleDrive/Agent-Agent backups" }],
     files: [0, 1, 2, 3].flatMap((d) => [["This computer", "/Users/alex/.agent-agent/backups"], ["Google Drive", "/Users/alex/GoogleDrive/Agent-Agent backups"]].map(([where, dir]) => ({ path: `${dir}/agent-agent-${d}.dump`, where, at: ago(190 + d * 1440), bytes: 3.05e6 - d * 4e4 }))) };
   const STORE = { free: 38.2e9, busy: "", last: "", failed: false, measuring: false, known: true, items: [
-    { id: "codex-copies", of: "Codex", name: "Repeated sound and pictures", bytes: 21.4e9, up_to: true, held: 6.1e9, why: "in 2 conversation(s) Codex has open: quit every Codex terminal, then clear again", what: "Each time Codex compacts a conversation it saves the whole history again, every sound clip and picture included. This takes the repeats out of closed conversations. All text and the first copy of each clip stay, and they open as before. It takes about 15 seconds per 10 GB." },
+    { id: "codex-copies", of: "Codex", name: "Repeated sound and pictures", bytes: 1.4e9, up_to: true, what: "Each time Codex compacts a conversation it saves the whole history again, every sound clip and picture included. This takes out the repeats, also in conversations that are open. All text and the first copy of each clip stay, and Codex goes on as before." },
     { id: "claude-temp", of: "Claude", name: "Temporary files of old sessions", bytes: 1.8e9, what: "Scratch folders in /private/tmp that nothing has touched for three days and that no running session mentions." },
     { id: "claude-versions", of: "Claude", name: "Old versions of Claude Code", bytes: 0.8e9, what: "Versions it updated from. The current one and those still running stay." },
     { id: "claude-vm", of: "Claude", name: "Virtual machine of the Claude app", bytes: 11.3e9, alone: true, what: "Cowork runs in it. Any files of its sessions that you did not save elsewhere go with it, so it is not part of Clear all. If you don't use Cowork you lose nothing; the app downloads it again when it needs it." },
