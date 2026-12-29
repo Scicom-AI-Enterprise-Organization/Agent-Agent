@@ -116,8 +116,10 @@ func memSize(s string) int64 {
 	return int64(n * unit)
 }
 
-// memProcs: every program and what it takes. full also counts what is compressed or swapped out, which
-// takes top half a second or more of work, so only when memory is short.
+// memProcs: every program and what it takes. Quick, it is what ps says, which leaves out what is
+// compressed or swapped out and counts files that are only being read, which cost nothing: macOS drops
+// them when it needs the room. full is what top says, which is right but half a second or more of work,
+// so only when memory is short, and before anything is paused.
 func memProcs(ctx context.Context, full bool) map[int]memProc {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -140,18 +142,41 @@ func memProcs(ctx context.Context, full bool) map[int]memProc {
 		return m
 	}
 	out, _ = exec.CommandContext(ctx, "top", "-l", "1", "-o", "mem", "-n", "20", "-stats", "pid,mem").Output()
-	for _, l := range strings.Split(string(out), "\n") {
+	memFull(m, string(out))
+	return m
+}
+
+// memFull puts top's numbers, of the programs that take most, in the place of ps's.
+func memFull(m map[int]memProc, top string) {
+	listed, least := map[int]bool{}, int64(0)
+	for _, l := range strings.Split(top, "\n") {
 		f := strings.Fields(l)
 		if len(f) != 2 {
 			continue
 		}
 		pid, err := strconv.Atoi(strings.TrimRight(f[0], "*+-"))
-		if p, ok := m[pid]; err == nil && ok {
-			p.bytes = max(p.bytes, memSize(f[1]))
+		n := memSize(f[1])
+		if err != nil || n == 0 {
+			continue
+		}
+		listed[pid] = true
+		if least == 0 || n < least {
+			least = n
+		}
+		if p, ok := m[pid]; ok {
+			p.bytes = n
 			m[pid] = p
 		}
 	}
-	return m
+	if len(listed) == 0 {
+		return // top did not answer: ps's numbers are what there is
+	}
+	for pid, p := range m { // not among the biggest, whatever ps says
+		if !listed[pid] && p.bytes > least {
+			p.bytes = least
+			m[pid] = p
+		}
+	}
 }
 
 func (s *Server) memGuard(ctx context.Context) {
@@ -208,13 +233,17 @@ func (s *Server) memLook(ctx context.Context, held map[int]memHeld, told map[str
 	if limit <= 0 || !short && free > 35 {
 		return
 	}
-	ps := memProcs(ctx, short)
-	for pid, p := range ps {
-		if only != "" && !strings.Contains(p.args, only) {
-			p.bytes = 0
-			ps[pid] = p
+	look := func(full bool) map[int]memProc {
+		ps := memProcs(ctx, full)
+		for pid, p := range ps {
+			if only != "" && !strings.Contains(p.args, only) {
+				p.bytes = 0
+				ps[pid] = p
+			}
 		}
+		return ps
 	}
+	ps := look(short)
 	list, err := s.st.SessionsMine(ctx)
 	if err != nil || ps == nil {
 		return
@@ -247,7 +276,12 @@ func (s *Server) memLook(ctx context.Context, held map[int]memHeld, told map[str
 		}
 		return best
 	}
-	for pid, owner := range memTooBig(ps, memOwner(ps, agents, shared, whose), limit, memTotal(), short) {
+	big := memTooBig(ps, memOwner(ps, agents, shared, whose), limit, memTotal(), short)
+	if !short && len(big) > 0 { // so far only ps says so
+		ps = look(true)
+		big = memTooBig(ps, memOwner(ps, agents, shared, whose), limit, memTotal(), short)
+	}
+	for pid, owner := range big {
 		if _, had := held[pid]; had {
 			continue
 		}

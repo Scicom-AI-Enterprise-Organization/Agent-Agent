@@ -75,6 +75,22 @@ func TestMemSize(t *testing.T) {
 	}
 }
 
+func TestMemFull(t *testing.T) {
+	const gb = 1 << 30
+	m := map[int]memProc{1: {bytes: 9 * gb}, 2: {bytes: gb}, 3: {bytes: 8 * gb}, 4: {bytes: gb / 100}}
+	memFull(m, "PID MEM\n1 11M\n2 14G+\n9 300M\n")
+	// 1 only reads files, 2 is mostly swapped out, 3 is not among the biggest, 4 is small
+	for pid, want := range map[int]int64{1: 11 << 20, 2: 14 * gb, 3: 11 << 20, 4: gb / 100} {
+		if m[pid].bytes != want {
+			t.Errorf("%d: %d, want %d", pid, m[pid].bytes, want)
+		}
+	}
+	m = map[int]memProc{1: {bytes: 9 * gb}}
+	if memFull(m, ""); m[1].bytes != 9*gb {
+		t.Error("without top, ps counts")
+	}
+}
+
 func TestMemReadings(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("a Mac's")
