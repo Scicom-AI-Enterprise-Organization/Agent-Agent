@@ -18,7 +18,7 @@ function shq(s) { return "'" + s.replace(/'/g, "'\\''") + "'"; }
 
 function drain() {
   let files;
-  try { files = fs.readdirSync(PENDING).filter(f => f.endsWith('.json')); } catch { return; }
+  try { files = fs.readdirSync(PENDING).filter(f => f.endsWith('.json')).sort(); } catch { return; }
   for (const f of files) {
     const src = path.join(PENDING, f);
     const claimed = src + '.' + process.pid + '.claimed';

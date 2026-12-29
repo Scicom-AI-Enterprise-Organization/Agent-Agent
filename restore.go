@@ -87,6 +87,18 @@ func (s *Server) lifecycle(ctx context.Context, list []*Session) []*Session {
 				}
 			}
 		}
+		if sess.Agent == "codex" && sess.Status == "restoring" && sess.GoneSince != nil && !(sess.PID > 0 && agentAlive(sess)) {
+			// Codex says nothing until its next prompt, but the terminal it was reopened in names it
+			for _, pid := range codexTUIs(sess.Cwd) {
+				if codexResumed(pid) == sess.ID && !procStart(pid).Before(sess.GoneSince.Add(-2*time.Second)) {
+					_ = st.Exec(ctx, `UPDATE sessions SET pid=0 WHERE agent='codex' AND pid=$1 AND id<>$2`, pid, sess.ID)
+					_ = st.Exec(ctx, `UPDATE sessions SET pid=$2, idle_since=now(), host=COALESCE(NULLIF($3,''), host) WHERE id=$1`, sess.ID, pid, hostApp(pid))
+					st.Event(ctx, sess.ID, "revived", fmt.Sprintf("its terminal is open again (pid %d)", pid))
+					sess.PID = pid
+					break
+				}
+			}
+		}
 		if sess.PID > 0 && agentAlive(sess) {
 			if sess.Boot != boot || sess.GoneSince != nil || sess.Status == "restoring" {
 				expr := "status"
@@ -136,7 +148,22 @@ func (s *Server) lifecycle(ctx context.Context, list []*Session) []*Session {
 	return alive
 }
 
+// restoreOrder: folder by folder, in each Claude Code first and then Codex, the oldest first.
+func restoreOrder(list []*Session) {
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := list[i], list[j]
+		if a.Cwd != b.Cwd {
+			return a.Cwd < b.Cwd
+		}
+		if x, y := a.Agent == "codex", b.Agent == "codex"; x != y {
+			return y
+		}
+		return a.Num < b.Num
+	})
+}
+
 func (s *Server) restoreAll(ctx context.Context, list []*Session) {
+	restoreOrder(list)
 	cfg := s.c()
 	for i := 0; i < 24 && !apiUp(); i++ { // wait up to ~2 min for the network
 		time.Sleep(5 * time.Second)
@@ -225,7 +252,13 @@ func (s *Server) reopen(ctx context.Context, sess *Session, wasBusy bool, why st
 		if err := os.WriteFile(tmp, job, 0o644); err != nil {
 			return err
 		}
-		if err := os.Rename(tmp, filepath.Join(dir, sess.ID+".json")); err != nil {
+		if old, _ := filepath.Glob(filepath.Join(dir, "*"+sess.ID+".json")); len(old) > 0 {
+			for _, f := range old {
+				_ = os.Remove(f)
+			}
+		}
+		// VS Code takes them by name: the time in front keeps the order when it opens later than they were written
+		if err := os.Rename(tmp, filepath.Join(dir, fmt.Sprintf("%d-%s.json", time.Now().UnixNano(), sess.ID))); err != nil {
 			return err
 		}
 	} else {
@@ -319,46 +352,27 @@ type pendingTerm struct {
 }
 
 func (s *Server) scanCodex(ctx context.Context) {
-	out, _ := exec.Command("pgrep", "-x", "codex").Output()
-	s.pendMu.Lock()
-	seen := s.pendCwd
-	s.pendMu.Unlock()
-	if seen == nil {
-		seen = map[int]string{}
-	}
-	cwds := map[int]string{}
 	var list []pendingTerm
 	var servers []int
-	for _, f := range strings.Fields(string(out)) {
-		pid, _ := strconv.Atoi(f)
-		p, ok := psInfo(pid)
-		if pid <= 1 || !ok {
-			continue
-		}
-		kind := codexKind(pid, p)
-		if kind == "server" {
+	for pid, p := range codexProcs() {
+		if p.kind == "server" {
 			servers = append(servers, pid)
 		}
-		if kind != "tui" {
+		if p.kind != "tui" {
 			continue
 		}
 		if known, _ := s.st.SessionByPID(ctx, pid); known != nil && known.GoneSince == nil && known.Status != "dead" && known.Status != "ended" {
 			continue
 		}
-		cwd, had := seen[pid]
-		if !had {
-			cwd = procCwd(pid)
-		}
-		cwds[pid] = cwd
-		if cwd == "" {
+		if p.cwd == "" {
 			continue
 		}
-		list = append(list, pendingTerm{PID: pid, Cwd: cwd, Started: procStart(pid), Host: hostApp(pid), Agent: "codex"})
+		list = append(list, pendingTerm{PID: pid, Cwd: p.cwd, Started: p.start, Host: hostApp(pid), Agent: "codex"})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Started.After(list[j].Started) })
 	list = s.reattachCodex(ctx, list, servers)
 	s.pendMu.Lock()
-	s.pending, s.pendCwd = list, cwds
+	s.pending = list
 	s.pendMu.Unlock()
 }
 

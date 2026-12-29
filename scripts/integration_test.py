@@ -24,7 +24,7 @@ subprocess.run(PSQL + ["-c", "CREATE DATABASE " + DB, "postgres"], check=True)
 
 TOKEN = "123456789:" + "A" * 35
 base = dict(os.environ, HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT),
-            AA_JUDGE="none", AA_RESTORE="0", AA_AUTO_RESUME="0", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_TICK="2s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h",
+            AA_JUDGE="none", AA_MEM_LIMIT="0", AA_RESTORE="0", AA_AUTO_RESUME="0", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_TICK="2s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h",
             AA_DIGEST_AT="", AA_BACKUP_AT="", AA_TELEGRAM_API="http://127.0.0.1:7791")
 procs = []
 os.makedirs(os.path.join(WORK, "sshbin"), exist_ok=True)
@@ -866,7 +866,8 @@ try:
         return what in got, got
     good, c = hears(1, "`yard-boss` leads in this folder now")
     ok(good, "when the lead closes the others hear who leads now", c)
-    ok("You lead" in step(0), "…and the new lead that it is the lead")
+    good, c = hears(0, "You lead")  # it is told right after the others
+    ok(good, "…and the new lead that it is the lead", c)
     post(7799, "/hook", {"input": dict(hook_event_name="SessionEnd", session_id=TM[3], cwd=yard, transcript_path="", reason="prompt_input_exit"), "pid": 0, "pane": "", "agent": "claude"})
     good, c = hears(1, "nobody leads: work together directly")
     ok(good, "with two left they are a pair again, and are told", c)
@@ -1360,6 +1361,15 @@ try:
             time.sleep(0.5)
         ok(sql("select pid || '|' || status || '|' || (gone_since is null) from sessions where id='%s'" % C5) == "%d|idle|true" % rpid and not [p for p in get(7796, "/api/state")["pending"] if p["pid"] == rpid], "a session that was given up is live again as soon as a terminal is opened on it by its id", (sql("select pid, status, gone_since, last_event from sessions where id='%s'" % C5), rpid, get(7796, "/api/state")["pending"]))
 
+        # after a restart of the computer: Codex says nothing until its next prompt, and by folder alone another session got this terminal
+        sql("update sessions set pid=%d where id='%s'" % (rpid, C3))
+        sql("update sessions set status='restoring', pid=0, last_event='Stop', gone_since=now()-interval '5 minutes' where id='%s'" % C5)
+        want5 = lambda: sql("select pid || '|' || status || '|' || (gone_since is null) from sessions where id='%s'" % C5) == "%d|idle|true" % rpid
+        end = time.time() + 15
+        while time.time() < end and not want5():
+            time.sleep(0.5)
+        ok(want5() and sql("select pid from sessions where id='%s'" % C3) != str(rpid), "a Codex session reopened after a restart gets the terminal that names it, whoever held it", sql("select id, pid, status, gone_since from sessions where id in ('%s','%s')" % (C3, C5)))
+
         # Codex's server goes away and a new one has the conversation open: the terminal, there all along, connected again
         t5 = sql("select transcript from sessions where id='%s'" % C5)
         time.sleep(2.5)  # a terminal opened within two seconds of the end counts as opened after it
@@ -1705,7 +1715,7 @@ try:
     r = op(7799, "backup_restore", {"file": first})
     ok(r["ok"] and sql("select string_agg(key, ',') from board where key in ('kept','later')") == "kept", "Restore puts everything back as it was", (r, sql("select key from board")))
     ok(sql("select status || pid from sessions where name='open-then'") == "ended0", "a session that was open then is not taken for one to reopen", sql("select status, pid from sessions where name='open-then'"))
-    ok(sql("select count(*) from messages where delivered_at is null") == "0" and sql("select count(*) from notifications where tg_sent_at is null") == "0", "messages and notices from then are not sent again")
+    ok(sql("select count(*) from messages where delivered_at is null") == "0" and sql("select count(*) from notifications where tg_sent_at is null") == "0", "messages and notices from then are not sent again", sql("select 'message', from_name, left(body,120), created_at from messages where delivered_at is null union all select kind, title, left(body,120), created_at from notifications where tg_sent_at is null"))
     ok(sql("select count(*) from messages where asked and wait_until > now()") == "0" and sql("select count(*) from messages where tg in (1,2)") == "0" and sql("select count(*) from tg_links where not done") == "0", "nor is an answer to an old question still waited for")
     ok(sql("select string_agg(token_hash, ',' order by token_hash) from devices where machine='x'") == "h2,h3", "a phone that was signed out stays signed out, one paired since stays paired", sql("select name from devices"))
     ok(sql("insert into devices (machine, token_hash) values ('x', 'h4') returning 1").startswith("1"), "…and another can be paired")

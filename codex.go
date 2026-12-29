@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,7 +60,11 @@ func codexKind(pid int, p procInfo) string {
 			return ""
 		}
 	}
-	a := " " + psArgs(pid) + " "
+	return codexKindOf(psArgs(pid))
+}
+
+func codexKindOf(args string) string {
+	a := " " + args + " "
 	switch {
 	case strings.Contains(a, " app-server"), strings.Contains(a, "code-mode-host"):
 		return "server"
@@ -135,30 +140,72 @@ func sameDir(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-// codexTUIs lists the running codex terminals in a folder, newest first.
-func codexTUIs(cwd string) []int {
+// codexProc is one running codex process. What it is does not change, so each is looked at once:
+// there can be a hundred `codex exec` runs, and every session's terminal is searched for among them.
+type codexProc struct {
+	args, kind, cwd, resumed string // cwd, start and resumed (the session it was opened to continue): terminals only
+	start                    time.Time
+}
+
+var codexSeen struct {
+	mu sync.Mutex
+	m  map[int]codexProc
+}
+
+func codexProcs() map[int]codexProc {
 	out, err := exec.Command("pgrep", "-x", "codex").Output()
 	if err != nil {
 		return nil
 	}
-	type tui struct {
-		pid   int
-		start time.Time
+	all, _ := exec.Command("ps", "-axo", "pid=,args=").Output()
+	args := map[int]string{}
+	for _, l := range strings.Split(string(all), "\n") {
+		pid, rest, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if n, err := strconv.Atoi(pid); err == nil {
+			args[n] = strings.TrimSpace(rest)
+		}
 	}
-	var list []tui
+	codexSeen.mu.Lock()
+	defer codexSeen.mu.Unlock()
+	now, list := map[int]codexProc{}, map[int]codexProc{}
 	for _, f := range strings.Fields(string(out)) {
 		pid, _ := strconv.Atoi(f)
-		p, ok := psInfo(pid)
-		if !ok || codexKind(pid, p) != "tui" || !sameDir(procCwd(pid), cwd) {
+		a, ok := args[pid]
+		if pid <= 1 || !ok {
 			continue
 		}
-		list = append(list, tui{pid, procStart(pid)})
+		p, had := codexSeen.m[pid]
+		if !had || p.args != a {
+			p = codexProc{args: a, kind: codexKindOf(a)}
+			if p.kind == "tui" {
+				p.cwd, p.start = procCwd(pid), procStart(pid)
+				if m := codexResumeRe.FindStringSubmatch(" " + a); m != nil {
+					p.resumed = m[1]
+				}
+			}
+		}
+		list[pid] = p
+		if p.kind != "tui" || p.cwd != "" && !p.start.IsZero() { // else look again
+			now[pid] = p
+		}
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].start.After(list[j].start) })
-	pids := make([]int, len(list))
-	for i, t := range list {
-		pids[i] = t.pid
+	codexSeen.m = now
+	return list
+}
+
+// codexTUIs lists the running codex terminals in a folder, newest first.
+func codexTUIs(cwd string) []int {
+	all := codexProcs()
+	var pids []int
+	for pid, p := range all {
+		if p.kind == "tui" && sameDir(p.cwd, cwd) {
+			pids = append(pids, pid)
+		}
 	}
+	sort.Slice(pids, func(i, j int) bool {
+		a, b := all[pids[i]].start, all[pids[j]].start
+		return a.After(b) || a.Equal(b) && pids[i] > pids[j]
+	})
 	return pids
 }
 
@@ -177,18 +224,27 @@ func provisional(s *Session) bool {
 
 // codexTerminalAfter: as codexTerminal, only terminals started after `after`. A terminal held
 // provisionally is free for a session whose own hook just arrived (strict=false); with strict, a
-// terminal anyone holds is skipped.
+// terminal anyone holds is skipped. A terminal started with `codex resume <id>` says whose it is: it
+// goes to that session whoever holds it, and to no other for as long as that session is open.
 func (s *Server) codexTerminalAfter(ctx context.Context, id, cwd string, after time.Time, strict bool) int {
-	taken := map[int]bool{}
+	taken, open := map[int]bool{}, map[string]bool{}
 	if list, err := s.st.SessionsMine(ctx); err == nil {
 		for _, o := range list {
 			if o.ID != id && o.Agent == "codex" && o.PID > 0 && (strict || !provisional(o)) {
 				taken[o.PID] = true
 			}
+			open[o.ID] = o.ID != id && o.Status != "ended" && o.Status != "dead" && o.LastEvent != "SessionEnd"
 		}
 	}
-	for _, pid := range codexTUIs(cwd) {
-		if taken[pid] || (!after.IsZero() && procStart(pid).Before(after.Add(-2*time.Second))) {
+	tuis := codexTUIs(cwd)
+	for _, pid := range tuis {
+		if codexResumed(pid) == id && (after.IsZero() || !procStart(pid).Before(after.Add(-2*time.Second))) {
+			_ = s.st.Exec(ctx, `UPDATE sessions SET pid=0 WHERE agent='codex' AND pid=$1 AND id<>$2`, pid, id)
+			return pid
+		}
+	}
+	for _, pid := range tuis {
+		if taken[pid] || open[codexResumed(pid)] || (!after.IsZero() && procStart(pid).Before(after.Add(-2*time.Second))) {
 			continue
 		}
 		if !strict {
@@ -198,6 +254,14 @@ func (s *Server) codexTerminalAfter(ctx context.Context, id, cwd string, after t
 		return pid
 	}
 	return 0
+}
+
+// codexResumed: the session a terminal was started to continue, "" when it was started without one.
+func codexResumed(pid int) string {
+	if m := codexResumeRe.FindStringSubmatch(" " + psArgs(pid)); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // codexMode reads the approval mode a codex terminal was started with.

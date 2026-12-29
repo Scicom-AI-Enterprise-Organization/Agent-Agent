@@ -2,14 +2,24 @@
 // usage: node cdp.mjs <url> <js-step>...   Each step is evaluated in the page, then 1.5 s pass before the next.
 // Prints what each step returned, every POST the page made, and any exception thrown in the page.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 const [url, ...steps] = process.argv.slice(2);
 const W = +(process.env.W || 1100), H = +(process.env.H || 640);
 // Chrome picks a free port and writes it in its own profile, so this never talks to a Chrome another run left behind
 const profile = mkdtempSync(join(tmpdir(), "agent-agent-chrome-"));
-const chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=0",
+// A separate headless browser when there is one. While a headless copy of Google Chrome runs, macOS takes it for
+// the user's Chrome, and a click on the Dock icon opens no window.
+function browser() {
+  if (process.env.CHROME) return process.env.CHROME;
+  const ls = (d) => { try { return readdirSync(d).sort((a, b) => b.localeCompare(a, "en", { numeric: true })).map((n) => join(d, n)); } catch (e) { return []; } };
+  const dirs = [...ls(join(homedir(), ".cache/puppeteer/chrome-headless-shell")),
+    ...[join(homedir(), "Library/Caches/ms-playwright"), join(homedir(), ".cache/ms-playwright")].flatMap(ls).filter((d) => d.includes("chromium_headless_shell-"))];
+  for (const d of dirs) for (const sub of ls(d)) for (const n of ["chrome-headless-shell", "headless_shell"]) if (existsSync(join(sub, n))) return join(sub, n);
+  return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+}
+const chrome = spawn(browser(), ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=0",
   "--user-data-dir=" + profile, `--window-size=${W},${H}`, "about:blank"], { stdio: "ignore" });
 const gone = new Promise((r) => { chrome.once("exit", r); chrome.once("error", r); });
 // Close Chrome and delete its profile (about 14 MB each): it still writes there until it has ended

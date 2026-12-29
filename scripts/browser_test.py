@@ -6,7 +6,7 @@ The end-to-end test talks to the API; this one makes sure a click on a button ac
 It runs its sections in six groups side by side, each with a database, a supervisor and a Chrome of its
 own. A group's number after the binary runs only that one.
 
-Needs node, Google Chrome and a local Postgres (PGHOST / PGPORT as for integration_test.py)."""
+Needs node, a Chrome (chrome-headless-shell when it is installed, or CHROME=<path>) and a local Postgres (PGHOST / PGPORT as for integration_test.py)."""
 import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 BIN = os.path.abspath(sys.argv[1])
@@ -91,7 +91,7 @@ shutil.copy(os.path.join(HERE, "fake_cswap.py"), os.path.join(WORK, "fakebin", "
 shutil.copy(os.path.join(HERE, "fake_codex.py"), os.path.join(WORK, "fakebin", "codex")); os.chmod(os.path.join(WORK, "fakebin", "codex"), 0o755)
 from isolate import isolate, touched
 isolate(WORK)
-env = dict(os.environ, PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
+env = dict(os.environ, AA_MEM_LIMIT="0", PATH=os.path.join(WORK, "fakebin") + os.pathsep + os.environ["PATH"], HOME=os.path.join(WORK, "home"), AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_JUDGE="none",
            AA_RESTORE="0", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_AUTO_RESUME="0", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_BACKUP_AT="", AA_ADDR="127.0.0.1:%d" % PORT, AA_MACHINE="browsertest")
 # Codex's quota comes from its rollouts: one turn's worth, written the way Codex writes it
 cxday = os.path.join(WORK, "home", ".codex", "sessions", time.strftime("%Y/%m/%d"))
