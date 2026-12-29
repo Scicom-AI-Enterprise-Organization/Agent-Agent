@@ -187,6 +187,8 @@ These notes reach a session at its next step. They never wake an idle one; a `se
 - A *hidden check* is something one of them planted with a known right answer, such as a fault or two clips that are the same, to see whether the other gets it right.
 - A pair is read when it has been quiet for ten minutes, at most every `AA_PAIR_READ`, and only what is new; **Read now** does it at once. It needs at least four messages, some from each side, and `AA_JUDGE=claude`. It can be wrong: click a point to read the messages.
 
+**Memory guard** (macOS). One program that an agent starts can take all the memory within a minute, and then the whole computer goes down with every session on it. The supervisor looks every 3 seconds. When memory is short and such a program takes more than `AA_MEM_LIMIT` GB (6), or more than 60% of all there is, it is paused, the agent and you are told, and it is ended within two minutes (30 seconds when memory is critical). To let it go on: `kill -CONT <pid>`. When it is many small programs of one session that take more than that together, nothing is ended: the session is told to run fewer, and you are told. A program left running after its parent was ended is found by the session id in its environment. The agents themselves, Codex's shared server and what you start yourself are never touched.
+
 **Storage** (Settings) shows what Claude Code and Codex left on this computer that nothing needs, and clears it when you press the button: old versions, temporary folders of old sessions, the desktop app's cache, and the repeats in Codex's conversation logs. Codex saves the whole history again each time it compacts, every sound clip and picture included, so a session that listens to audio can fill 10 GB. Clearing takes those repeats out of closed conversations; all text, the first copy of each clip and the newest saved history stay, so `codex resume` works as before. A conversation that is open is skipped: quit every Codex terminal first. The virtual machine of the Claude app (about 11 GB, used by Cowork) has its own **Delete** and is not part of **Clear all**, because files of Cowork sessions can be in it; quit the app first. Conversations, logins and settings are never deleted.
 
 **Resources.** Every session claims what it uses, so all of them (and you) can see who has what: GPUs as `gpu-<box>:<ids>` (`gpu-1024:4-6`), a whole node (`node-3`), ports, staging boxes, and outside services with limits such as `youtube`. A session is told so when it starts.
@@ -412,6 +414,8 @@ While the database is unreachable (the Mac is asleep, say), the other machines' 
 
 ### After a restart
 
+Sessions are reopened folder by folder, in each folder Claude Code first and then Codex.
+
 Sessions recorded during a previous boot are reopened once the network is up: `claude --resume <id> [--permission-mode <mode>]` in the original folder, with a prompt to continue if the session was mid-turn. Sessions you closed yourself (`/exit`, Ctrl+D, `/clear`) are never reopened. A session is never opened twice. Goals, unread messages and claims are still there, because they never lived in the session.
 
 ## Settings
@@ -429,6 +433,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_BACKUP_AT` | `12:00` | when the database is backed up; empty = never. See *Backup* |
 | `AA_BACKUP_DIR` | | a folder for a second copy of each backup |
 | `AA_BACKUP_KEEP` | `14` | how many backups are kept in each place |
+| `AA_MEM_LIMIT` | `6` | GB one program started by an agent may take when memory runs short (macOS); `0` = no limit |
 | `AA_CHECK_TIMEOUT` | `2m` | how long a goal's check command may run |
 | `AA_MAX_NUDGES` | `25` | nudges per goal before it is stalled |
 | `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
@@ -502,6 +507,7 @@ make dist     # macOS and Linux binaries in dist/
 make ping     # claude-ping by itself for Linux, to copy to a box
 PGPORT=5434 python3 scripts/integration_test.py ./agent-agent   # two supervisors, one scratch database, a stand-in Telegram
 PGPORT=5434 python3 scripts/accounts_test.py ./agent-agent      # low accounts, and switching Claude and Codex, with stand-ins for both
+PGPORT=5434 python3 scripts/memory_test.py ./agent-agent        # the memory guard, on programs of 300 MB (macOS)
 PGPORT=5434 python3 scripts/browser_test.py ./agent-agent       # clicks the dashboard's buttons in headless Chrome (needs node)
 AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-agent serve
 ```
@@ -519,6 +525,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `folder.go` | sessions in the same folder: who is there, their goals, files both changed |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |
 | `storage.go` | what Claude and Codex leave on disk, and clearing it |
+| `memguard.go` | pauses, then ends, a program of an agent that takes all the memory |
 | `asks.go` | a session that stops to ask what a rule already answers |
 | `rulecheck.go` | who follows the rules, from what each session did |
 | `pairs.go` | what Claude Code and Codex found in each other's work |

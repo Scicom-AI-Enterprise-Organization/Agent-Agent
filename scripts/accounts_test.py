@@ -25,7 +25,7 @@ isolate(WORK)
 os.symlink(shutil.which("sleep"), os.path.join(PROC, "codex"))
 CLOG = os.path.join(WORK, "codex.log")
 env = dict(os.environ, HOME=HOME, PATH=FAKE + os.pathsep + os.environ["PATH"], AA_DSN="postgres:///%s?host=%s&port=%s" % (DB, PGHOST, PGPORT), AA_ADDR="127.0.0.1:%d" % PORT,
-           AA_MACHINE="desk", AA_JUDGE="none", AA_RESTORE="0", AA_AUTO_RESUME="1", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_TICK="1s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_BACKUP_AT="",
+           AA_MACHINE="desk", AA_JUDGE="none", AA_MEM_LIMIT="0", AA_RESTORE="0", AA_AUTO_RESUME="1", AA_RULE_CHECK="0", AA_PAIR_READ="0", AA_TICK="1s", AA_MSG_WAKE="10h", AA_IDLE_WAKE="10h", AA_DIGEST_AT="", AA_BACKUP_AT="",
            AA_TELEGRAM_API="http://127.0.0.1:7782", AA_TELEGRAM_TOKEN="123456789:" + "A" * 35, AA_TELEGRAM_CHAT="4242", AA_CODEX_LOG=CLOG, TMUX_TMPDIR=TMUX,
            AA_CLAUDE_TMP=os.path.join(WORK, "claude-tmp"), SHELL="/bin/sh")
 for k in ("TMUX", "CODEX_HOME", "CODEX_THREAD_ID", "CODEX_SESSION_ID"):

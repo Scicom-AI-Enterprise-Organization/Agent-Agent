@@ -158,7 +158,7 @@
   });
 
   const EVENT = {
-    check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], board: ["clipboard", ""], task: ["clipboard-check", ""],
+    check: ["list-checks", ""], stuck: ["rotate-cw", "warn"], limited: ["hourglass", "violet"], memory: ["microchip", "warn"], board: ["clipboard", ""], task: ["clipboard-check", ""],
     claimed: ["lock", "run"], released: ["lock", ""], claim_wait: ["hourglass", "warn"], limit: ["gauge", ""], rule: ["scale", ""], digest: ["scroll-text", ""], telegram: ["send", "good"], telegram_sent: ["bell", "good"], telegram_received: ["message-square-text", "run"], telegram_failed: ["triangle-alert", "bad"], restore_failed: ["triangle-alert", "bad"],
     nudge: ["zap", "run"], verdict: ["list-checks", ""], wake: ["zap", "violet"], wake_planned: ["hourglass", "violet"], judge_model: ["sparkles", ""], wake_failed: ["triangle-alert", "bad"],
     message: ["send", ""], delivered: ["check", "good"], ask: ["messages-square", "run"], answer: ["message-square-text", "good"], ask_failed: ["message-square", "bad"], goal_set: ["target", "run"], goal_done: ["circle-check", "good"],

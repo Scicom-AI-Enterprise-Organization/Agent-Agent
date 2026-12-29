@@ -440,7 +440,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		"AA_RESTORE": bool01(cfg.Restore), "AA_TARGET": cfg.Target, "AA_VSCODE_WORKSPACE": cfg.Workspace,
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
 		"AA_CHECK_TIMEOUT": shortDur(cfg.CheckTime), "AA_DIGEST_AT": cfg.DigestAt,
-		"AA_BACKUP_AT": cfg.BackupAt, "AA_BACKUP_DIR": cfg.BackupDir, "AA_BACKUP_KEEP": itoa(cfg.BackupKeep),
+		"AA_BACKUP_AT": cfg.BackupAt, "AA_BACKUP_DIR": cfg.BackupDir, "AA_BACKUP_KEEP": itoa(cfg.BackupKeep), "AA_MEM_LIMIT": strconv.FormatFloat(cfg.MemLimit, 'f', -1, 64),
 		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_INFER_MODEL": cfg.InferModel, "AA_SWAP_AT": itoa(cfg.SwapAt),
 	}
 	return map[string]any{
@@ -526,6 +526,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 					writeJSON(w, opResp{OK: false, Text: "backup time: use 24-hour HH:MM, like 12:00"})
 					return
 				}
+			}
+		case "AA_MEM_LIMIT":
+			if n, err := strconv.ParseFloat(v, 64); err != nil || n != 0 && !(n >= 1 && n <= 512) {
+				writeJSON(w, opResp{OK: false, Text: "memory for one program: 1 GB or more, or 0 for no limit"})
+				return
 			}
 		case "AA_BACKUP_KEEP":
 			if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 365 {

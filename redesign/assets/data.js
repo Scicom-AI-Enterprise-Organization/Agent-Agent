@@ -275,7 +275,7 @@
   };
   const digests = [{ day: digestBody.day, created_at: ago(175), body: digestBody }];
   const telegram = { configured: true, paired: true, bot: "agent_agent_demo_bot", error: "" };
-  Object.assign(settings, { AA_CHECK_TIMEOUT: "2m", AA_DIGEST_AT: "08:00", AA_BACKUP_AT: "12:00", AA_BACKUP_DIR: "/Users/alex/GoogleDrive/Agent-Agent backups", AA_BACKUP_KEEP: "14", AA_TELEGRAM_NOTIFY: "blocked,stalled,done,permission,limited,swap,dead,digest", AA_SWAP_AT: "90", AA_INFER_MODEL: "sonnet" });
+  Object.assign(settings, { AA_CHECK_TIMEOUT: "2m", AA_DIGEST_AT: "08:00", AA_BACKUP_AT: "12:00", AA_BACKUP_DIR: "/Users/alex/GoogleDrive/Agent-Agent backups", AA_BACKUP_KEEP: "14", AA_MEM_LIMIT: "6", AA_TELEGRAM_NOTIFY: "blocked,stalled,done,permission,limited,swap,dead,digest", AA_SWAP_AT: "90", AA_INFER_MODEL: "sonnet" });
 
   // Illustrative metrics: a seeded day/week/month of plausible activity, with an overnight gap
   // where the laptop was shut. Mock only; the live page reads /api/metrics.

@@ -42,7 +42,6 @@ type Server struct {
 
 	pendMu  sync.Mutex
 	pending []pendingTerm // Codex terminals with no session yet (restore.go)
-	pendCwd map[int]string
 
 	lnMu   sync.Mutex // the listener can move between loopback and all interfaces while we run
 	ln     net.Listener
@@ -136,6 +135,7 @@ func runServe(cfg Config) error {
 	go s.watchdog(ctx)
 	go s.commands(ctx)
 	go s.runWants(ctx)
+	go s.memGuard(ctx)
 	go s.telegram(ctx)
 	log.Printf("agent-agent %s on %s (judge=%s)", version, cfg.Addr, cfg.Judge)
 	<-ctx.Done()
@@ -605,6 +605,10 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		"a path, a result). The board also has a task kanban: task_add a card per "+
 		"piece of work, task_update it to doing when you start and done when it is finished, task_list to see where things stand.",
 		fromAA, kind, sess.Name, sess.Num, otherKind(sess), map[string]string{"codex": "Codex", "claude": "Claude Code"}[otherKind(sess)])
+	if n := s.c().MemLimit; n > 0 && memTotal() > 0 {
+		fmt.Fprintf(&b, " This computer has %d GB of memory for all sessions together: run nothing here that may take more than a few GB (opening or replaying huge files, models, big datasets), "+
+			"use a small sample or a remote box. A program of yours that takes over %g GB when memory runs short is paused and then ended.", memTotal()>>30, n)
+	}
 	b.WriteString(" For anything on a remote box, always use claude-ping (a command on your PATH), never plain ssh or tail -f: " + pingHowTo)
 	if locks, _ := s.st.Locks(ctx); len(locks) > 0 {
 		b.WriteString(" Claimed right now: ")
