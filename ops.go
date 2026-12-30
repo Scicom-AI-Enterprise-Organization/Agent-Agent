@@ -222,6 +222,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		return "No unread messages.", nil
 
+	case "quota": // how much of Claude's and Codex's limits is used (quota.go)
+		return s.quotaOp(ctx, a["agent"])
+
 	case "model_set": // one agent changes what another, or itself, runs on
 		me, err := s.caller(ctx, req)
 		if err != nil {

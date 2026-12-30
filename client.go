@@ -245,6 +245,11 @@ func runCLI(cfg Config, cmd string, args []string) error {
 			return errors.New("usage: agent-agent compact <session> [what to keep]")
 		}
 		out, err = callOp(cfg, "run_set", map[string]string{"session": args[0], "compact": "true", "focus": strings.Join(args[1:], " ")})
+	case "quota":
+		if len(args) > 1 {
+			return errors.New("usage: agent-agent quota [claude|codex]")
+		}
+		out, err = callOp(cfg, "quota", map[string]string{"agent": strings.Join(args, "")})
 	case "resources":
 		switch {
 		case len(args) == 0:
@@ -430,6 +435,8 @@ var mcpTools = []tool{
 		schemaOf([]string{"to", "message"}, map[string]string{"to": "a session's name or #number, or codex / claude for the one in your folder", "message": "the question or the work, complete in itself: what you need back, the files it is about, what you tried", "wait": "optional: seconds to wait for the answer (default 300; a Codex session waits as long as its tool timeout allows)"})},
 	{"model_set", "Change the model or the effort of a Claude Code or Codex session, another one or your own. Use it when the user asks for it, or when the work clearly needs more or less than it runs on. Codex takes it from its next turn. Claude Code is restarted on the same conversation once it stops, and what it runs in the background stops with it, so ask it first when it may be waiting on such a job.",
 		schemaOf([]string{"session"}, map[string]string{"session": "a session's name or #number, or me for yourself", "model": "optional. Claude Code: opus, sonnet, haiku, fable or a full id. Codex: one of its own, e.g. as shown when a wrong one is refused", "effort": "optional: low, medium, high, xhigh or max; some Codex models have more"})},
+	{"quota", "How much of Claude's and of Codex's usage limits is used right now, by window, and when each resets. Claude Code and Codex can both look at both. Check it before you hand the other kind a lot of work or start something big yourself, and whenever a rule of the user depends on it. Asking costs nothing.",
+		schemaOf(nil, map[string]string{"agent": "optional: claude or codex; both when left out"})},
 	{"inbox", "Fetch unread messages sent to this session (they're also delivered automatically).",
 		schemaOf(nil, nil)},
 	{"goal_set", "Set this session's goal. agent-agent then keeps this session working until the goal is done: when you stop early it sends you back to work. Write a goal with a clear, checkable finish line.",

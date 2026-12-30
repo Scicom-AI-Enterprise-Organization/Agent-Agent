@@ -5,7 +5,7 @@
 
 Needs a local Postgres (PGHOST / PGPORT) and tmux."""
 from datetime import datetime, timedelta, timezone
-import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 BIN, HERE = os.path.abspath(sys.argv[1]), os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.realpath(os.path.join(tempfile.gettempdir(), "agent-agent-acct"))
@@ -162,6 +162,16 @@ try:
     ok(until(lambda: "update" in screen(opane), 30), "…and the parked session goes on", (screen(opane), sql("select kind, detail from events where session_id='%s'" % O)))
     tm("kill-session", "-t", "cx3")
     put(os.path.join(CX, "auth.json"), "one@example.com", 20, 30)
+
+    print("agents look at both quotas")
+    http("/api/accounts?fresh=1")
+    for kind in ("claude", "codex"):
+        r = op("quota", session=O, agent=kind)
+        ok(r["ok"] and re.search(r"^Claude quota: \d+% used\. By window: 5 h \d+%", r["text"]) and "\nCodex quota: 30% used. By window: 5 h 20% (resets " in r["text"] and "@" not in r["text"], "a %s session sees both, and no account names" % kind, r)
+    c, out = cli("quota", "codex")
+    ok(c == 0 and out.startswith("Codex quota: 30% used") and "Claude" not in out, "the shell command, for one of them", (c, out))
+    r = op("quota", {"agent": "oak"})
+    ok(not r["ok"] and "claude or codex" in r["text"], "another word is refused", r)
 
     print("Codex accounts")
     r = http("/api/accounts")

@@ -64,14 +64,17 @@ type codexAccounts struct {
 	st   codexState
 	read bool
 	one  codexOne
+
+	active time.Time // with several accounts: when the one in use was last asked about
 }
 
 // codexOne is what Codex said about its only login. Its logs say how much is used, but not before the
 // next turn: after a new login or another plan they are still about the one before.
 type codexOne struct {
 	mark string        // the login file it was asked about
+	at   time.Time     // when it was asked
 	next time.Time     // ask again then; zero: when the login changes
-	acct *codexAccount // nil: not known
+	acct *codexAccount // nil: not known. Kept up to date from the logs
 }
 
 func (s *Server) codexDir() string { return filepath.Join(s.c().Home, "codex") }
@@ -126,7 +129,7 @@ func (s *Server) codexList() []codexAccount {
 	now := time.Now()
 	for i := range out {
 		a := &out[i]
-		if q := codexQuota(); a.Active && q != nil && q.AsOf.After(since) && q.AsOf.After(a.ReadAt) {
+		if q := codexQuota(); a.Active && q != nil && q.AsOf.After(since) && q.AsOf.After(a.ReadAt) && !weekClash(a.Windows, q.Windows, now) {
 			a.Windows, a.ReadAt = q.Windows, q.AsOf
 		}
 		ws := append([]codexWindow{}, a.Windows...)
@@ -197,7 +200,7 @@ func (s *Server) codexNow() *codexQuotaInfo {
 	s.cx.mu.Lock()
 	one := s.cx.one.acct
 	s.cx.mu.Unlock()
-	if one == nil || len(one.Windows) == 0 || (q != nil && !one.ReadAt.After(q.AsOf)) {
+	if one == nil || len(one.Windows) == 0 || (q != nil && !one.ReadAt.After(q.AsOf) && !weekClash(one.Windows, q.Windows, time.Now())) {
 		return q
 	}
 	out := &codexQuotaInfo{Plan: one.Plan, AsOf: one.ReadAt, Windows: append([]codexWindow{}, one.Windows...)}
@@ -213,7 +216,8 @@ func (s *Server) codexNow() *codexQuotaInfo {
 }
 
 // codexAskOne asks Codex about its only login when that has changed, and now and then while it is at
-// its limit: a better plan or more credits can lift it early. Called with busy held.
+// its limit: a better plan or more credits can lift it early. Also when the logs speak of another
+// window than the one it named (weekClash). Called with busy held.
 func (s *Server) codexAskOne(ctx context.Context, now bool) {
 	mark := loginMark(codexHome())
 	s.cx.mu.Lock()
@@ -225,6 +229,18 @@ func (s *Server) codexAskOne(ctx context.Context, now bool) {
 		if one.next.IsZero() && mark == one.mark {
 			if q := s.codexNow(); q != nil && q.Reached != "" {
 				one.next = time.Now()
+			}
+			if q := codexQuota(); q != nil && one.acct != nil && q.AsOf.After(one.acct.ReadAt) {
+				if weekClash(one.acct.Windows, q.Windows, time.Now()) {
+					one.next = one.at.Add(codexDoubt)
+				} else if q.Reached == "" {
+					a := *one.acct
+					a.Windows, a.ReadAt = q.Windows, q.AsOf
+					one.acct = &a
+					s.cx.mu.Lock()
+					s.cx.one.acct = &a
+					s.cx.mu.Unlock()
+				}
 			}
 		}
 		if !now && mark == one.mark && (one.next.IsZero() || time.Now().Before(one.next)) {
@@ -244,11 +260,36 @@ func (s *Server) codexAskOne(ctx context.Context, now bool) {
 				}
 			}
 		}
-		one.mark = loginMark(codexHome()) // Codex may have renewed it when asked
+		one.mark, one.at = loginMark(codexHome()), time.Now() // Codex may have renewed it when asked
 	}
 	s.cx.mu.Lock()
 	s.cx.one = one
 	s.cx.mu.Unlock()
+}
+
+// codexDoubt: how often Codex is asked while its logs contradict what it said.
+const codexDoubt = 5 * time.Minute
+
+// codexAskNow asks Codex about the login in use, unless that was just done.
+func (s *Server) codexAskNow(ctx context.Context) {
+	if codexBin() == "" || !s.cx.busy.TryLock() { // it is being asked, or a switch is under way
+		return
+	}
+	defer s.cx.busy.Unlock()
+	s.cx.mu.Lock()
+	s.codexLoad()
+	n, at := len(s.cx.st.Accounts), s.cx.one.at
+	if n > 1 {
+		at = s.cx.active
+	}
+	s.cx.mu.Unlock()
+	switch {
+	case time.Since(at) < codexFresh:
+	case n > 1:
+		_ = s.codexActive(ctx, true)
+	default:
+		s.codexAskOne(ctx, true)
+	}
 }
 
 // ---- asking Codex ----
@@ -421,6 +462,9 @@ func (s *Server) codexActive(ctx context.Context, fresh bool) error {
 		return errors.New("Codex has no login in " + filepath.Join(codexHome(), "auth.json") + " (log in with `codex login`; logins kept in the Keychain cannot be switched)")
 	}
 	got, err := codexAsk(ctx, codexHome())
+	c.mu.Lock()
+	c.active = time.Now()
+	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -480,7 +524,7 @@ func (s *Server) codexRefresh(ctx context.Context, all bool) {
 		return
 	}
 	var wg sync.WaitGroup
-	_ = s.codexActive(ctx, all)
+	_ = s.codexActive(ctx, all || s.codexClash())
 	for _, a := range s.codexList() {
 		if a.Active || (!all && time.Since(a.ReadAt) < 15*time.Minute) || !exists(filepath.Join(s.codexSlot(a.Number), "auth.json")) {
 			continue
@@ -492,6 +536,24 @@ func (s *Server) codexRefresh(ctx context.Context, all bool) {
 		}(a.Number)
 	}
 	wg.Wait()
+}
+
+// codexClash: with several accounts, whether the logs contradict what is known of the one in use and
+// it is time to ask. When they do not, what they say is kept.
+func (s *Server) codexClash() bool {
+	c, q, now := &s.cx, codexQuota(), time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, a := range c.st.Accounts {
+		if !a.Active || q == nil || !q.AsOf.After(c.st.SwitchedAt) || !q.AsOf.After(a.ReadAt) {
+			continue
+		}
+		if weekClash(a.Windows, q.Windows, now) {
+			return now.Sub(c.active) >= codexDoubt
+		}
+		a.Windows, a.ReadAt = q.Windows, q.AsOf
+	}
+	return false
 }
 
 func (s *Server) codexReadSlot(ctx context.Context, n int) (*codexAccount, error) {

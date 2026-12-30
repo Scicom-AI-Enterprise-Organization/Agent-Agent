@@ -204,6 +204,7 @@ agent-agent ls                          # sessions, status, goals
 agent-agent goal <session> "<text>"     # set a goal
 agent-agent send <session|all> "<text>" # write to a session
 agent-agent resources                   # who uses what
+agent-agent quota                       # how much of Claude's and Codex's limits is used
 claude-ping exec "<command>"            # run something on a remote box
 ```
 

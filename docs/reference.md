@@ -130,6 +130,7 @@ Each session gets a name: its folder name (`<folder>-codex` for a Codex session)
 | `board_set`, `board_get`, `board_delete` | facts other sessions may need: an endpoint, a path, a result |
 | `limit_set`, `limit_remove` | a cap that all sessions share: a link's speed, a service's requests per second |
 | `rules`, `rule_add` | what the user wants of every session |
+| `quota` | how much of Claude's and Codex's usage limits is used, by window, and when each resets; either kind can look at both |
 | `claim`, `release`, `resources` | claim every shared resource used (GPUs, nodes, ports, YouTube downloads), alone or shared, or wait in line for it; give it back; see who uses what |
 
 **Names and numbers.** Every agent has a number, shown as `#17`, and a name. Send to either: `send #17 …`, `agent-agent send 17 …`.
@@ -306,6 +307,7 @@ agent-agent model <session|all> <model|default>   # which model checks goals and
 agent-agent wake <session> [text]     # type into its terminal now
 agent-agent resume <session>          # reopen an exited session
 agent-agent board                     # facts and claimed resources
+agent-agent quota [claude|codex]      # how much of Claude's and Codex's limits is used
 agent-agent resources                 # who uses what, and who waits
 agent-agent rules                     # what every session follows
 agent-agent rules add <text> | change <number> <text> | rm <number>
@@ -355,7 +357,9 @@ With [claude-swap](https://github.com/realiti4/claude-swap) installed, the dashb
 
 Switching is always your decision: the supervisor never does it by itself, and a session that tries is refused. Sessions parked on a usage limit go on by themselves after a switch.
 
-**Codex quota.** Codex writes its quota into its logs after every turn, so the top bar also shows Codex's 5-hour and weekly usage, as of its last turn (no cswap needed). Once the limit is reached Codex writes no percentages any more; the refused turn then counts as 100% until the reset it names. After a new login or another plan the logs are still about the old one, so Codex itself is asked, within about a minute, and every two minutes while it is at its limit; sessions that were waiting for the limit go on as soon as there is room. The chip reads out each window's percent for both (on a phone, the fuller one), and its menu has a Codex section with when each window resets.
+**Codex quota.** Codex writes its quota into its logs after every turn, so the top bar also shows Codex's 5-hour and weekly usage, as of its last turn (no cswap needed). Once the limit is reached Codex writes no percentages any more; the refused turn then counts as 100% until the reset it names. After a new login or another plan the logs are still about the old one, so Codex itself is asked, within about a minute, and every two minutes while it is at its limit; sessions that were waiting for the limit go on as soon as there is room. Codex is also asked when a log speaks of another week than the one it named: when OpenAI starts a new week early, some sessions still get the old number for a few minutes. The chip reads out each window's percent for both (on a phone, the fuller one), and its menu has a Codex section with when each window resets.
+
+**Quota for agents.** Every session can ask for both with the tool `quota` (or `agent-agent quota` in the shell), so a rule such as "work with Codex while less than 90% of its quota is used" can be followed. Codex itself is asked, at most once a minute; Claude's numbers come from cswap. The answer covers the accounts in use on this computer and does not name them.
 
 **Codex accounts.** Codex keeps one login. To switch between several, add the others:
 
@@ -533,6 +537,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `cswap.go` | Claude accounts through claude-swap |
 | `codexacct.go` | Codex accounts: adding, reading, switching |
 | `swap.go` | when the account in use runs low, and which one to use instead |
+| `quota.go` | the `quota` tool, and which reading of Codex's to believe |
 | `codexquota.go` | Codex's quota, read from its rollouts |
 | `folder.go` | sessions in the same folder: who is there, their goals, files both changed |
 | `watchdog.go` | the 15-second sweep and waking idle sessions |

@@ -46,6 +46,7 @@ Everyday:
   agent-agent compact <session> [what to keep]  type /compact into it (when it stops, if it is working)
   agent-agent board                    shared facts and claimed resources
   agent-agent rules                    what every agent follows: rules add <text> | change <number> <text> | rm <number> | check [session]
+  agent-agent quota [claude|codex]     how much of Claude's and Codex's limits is used
   agent-agent resources                who uses which GPU, node or service, and who waits
   agent-agent resources release <resource> [session]
   agent-agent resources limit <resource> "<number> <unit>" [note] | unlimit <resource>
@@ -115,7 +116,7 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "tasks", "resources", "rules", "rename", "restart", "new", "compact", "digest", "backup", "notify":
+	case "ls", "goal", "send", "model", "wake", "resume", "log", "status", "board", "tasks", "resources", "quota", "rules", "rename", "restart", "new", "compact", "digest", "backup", "notify":
 		err = runCLI(cfg, cmd, args)
 	case "version", "--version", "-v":
 		fmt.Println("agent-agent", version)

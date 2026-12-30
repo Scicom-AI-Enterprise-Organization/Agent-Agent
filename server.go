@@ -597,6 +597,7 @@ func (s *Server) intro(ctx context.Context, sess *Session) string {
 		"tools: sessions, send (to a session name or \"all\"), ask, inbox, goal_set, goal_progress, goal_done, goal_blocked. "+
 		"ask sends a question, a review or a piece of work and hands you the answer inside the same tool call, so you do not stop and wait: use it "+
 		"whenever you need the answer to go on. ask to=%s reaches the %s session in your folder, and starts one in the background when none is open. "+
+		"quota says how much of Claude's and of Codex's usage limits is used: look before you give the other kind a lot of work, or when a rule depends on it (`agent-agent quota` in the shell does the same). "+
 		"Claim every shared resource before you use it, and release it when you are done, so every session can see who uses "+
 		"what: GPUs (gpu-<box>:<ids>, e.g. gpu-1024:4-6), whole nodes, ports, staging boxes, and rate-limited outside services "+
 		"such as YouTube downloads (youtube). claim with shared=true when others may use it at the same time; if it is taken, "+
