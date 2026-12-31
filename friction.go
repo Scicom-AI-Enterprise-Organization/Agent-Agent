@@ -183,7 +183,8 @@ func (s *Server) pointsDue(ctx context.Context, alive []*Session) {
 			"Look at each one, put right what is right, then record what came of it, several numbers at once if they share an answer:\n"+
 			"  agent-agent points answer <number,number> fixed|wrong|later \"<what changed, or why>\"\n"+
 			"If you fixed it long ago, just record that. `later` is a fine answer for what belongs to paused work or needs the user: do not start paused work for this. "+
-			"Codex is told without being woken, so send it nothing about these.", len(ps), pointLines(ps)))
+			"Codex is told without being woken, so send it nothing about these. "+
+			"When they are settled, go on with the next step you had planned, if you had one and it waits for nothing: do not end your turn by naming it.", len(ps), pointLines(ps)))
 		s.st.Event(ctx, sess.ID, "points_asked", fmt.Sprintf("%d point(s) from Codex without an answer", len(ps)))
 	}
 }

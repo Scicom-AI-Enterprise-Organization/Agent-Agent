@@ -1020,6 +1020,16 @@ try:
         ok(out.get("decision") is None and open(JLOG).read().count("=====") == n + 1, "a question no rule answers stays the user's", out)
         hq("UserPromptSubmit", prompt="and now?")
         ok(hq("Stop", last_assistant_message="[[BOOM]] Should I?").get("decision") is None, "so does one the check failed on")
+        hq("UserPromptSubmit", prompt="and the old points?")
+        out = hq("Stop", last_assistant_message="[[GO]] All answered. I haven't started on the second one yet. It still comes first.")
+        ok(out.get("decision") == "block" and "still to do: switch to the second" in out["reason"], "a session that names its next step and stops is told to do it", out)
+        out = hq("Stop", last_assistant_message="[[GO]] I haven't started on it yet.")
+        ok(out.get("decision") is None, "only once per prompt", out)
+        hq("UserPromptSubmit", prompt="goal: switch to the second")
+        n = open(JLOG).read().count("ONE AGENT STOPPED")
+        hq("Stop", last_assistant_message="[[GO]] I haven't started on it yet.")
+        ok(open(JLOG).read().count("ONE AGENT STOPPED") == n, "with a goal, the goal's own check decides")
+        hq("UserPromptSubmit", prompt="goal: off")
         op(7796, "rule_remove", {"id": rgo})
 
         # 1. a job with an ETA: left alone until then, then told what it was waiting for

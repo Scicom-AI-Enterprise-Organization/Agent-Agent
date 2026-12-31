@@ -18,6 +18,21 @@ func TestAsksSomething(t *testing.T) {
 	}
 }
 
+func TestPlansSomething(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"I haven't started on the fixes yet. Held vowels are still first.":  true,
+		"**Next:** I'd start with the held vowels.":                         true,
+		"Two are left. I’ll fix the parser after that.":                     true,
+		"Done. Everything is committed and pushed.":                         false,
+		"The run ends about 14:00, and the scores are read by the watcher.": false,
+		"": false,
+	} {
+		if plansSomething(msg) != want {
+			t.Errorf("%q: want %v", msg, want)
+		}
+	}
+}
+
 func TestRuleAgent(t *testing.T) {
 	for in, want := range map[string][2]string{
 		"codex: read the diff":            {"read the diff", "codex"},
