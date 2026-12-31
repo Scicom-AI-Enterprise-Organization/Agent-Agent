@@ -878,7 +878,7 @@ button.hb.off { opacity: .35; }
 @media (max-width: 720px) { .rl { grid-template-columns: 20px minmax(0, 1fr) auto; gap: 0 10px; padding: 13px 16px; } .rl-new { padding: 14px 16px; } .rl-add { flex-wrap: wrap; } .rl-add .input { flex: 1 0 100%; } .rl-add .rl-for { margin-right: auto; } .rl-why { grid-column: 1 / -1; } .rl-why li { grid-template-columns: 18px minmax(0, 1fr) auto; } .rl-why li > span:last-of-type:not(:only-of-type), .rl-why li:not(.more) > span { grid-column: 2 / -1; grid-row: 2; } .rl-why .more { grid-template-columns: 18px minmax(0, 1fr); } }
 
 /* ── Claude and Codex on each other's work ── */
-.pv { --pv-fix: var(--good-fill); --pv-yes: color-mix(in srgb, var(--good-fill) 38%, var(--surface)); --pv-no: var(--bad-fill); --pv-open: var(--surface-3); display: grid; gap: 16px; margin-top: 16px; }
+.pv { --pv-fix: var(--good-fill); --pv-yes: color-mix(in srgb, var(--good-fill) 38%, var(--surface)); --pv-no: var(--bad-fill); --pv-open: var(--surface-3); --pv-later: color-mix(in srgb, var(--warn-fill) 55%, var(--surface)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; }
 .pv-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .pv-card { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
 .pv-card h2 { font-size: 18px; line-height: 28px; font-weight: 600; }
@@ -890,7 +890,7 @@ button.hb.off { opacity: .35; }
 .pbar { display: flex; gap: 2px; height: 20px; min-width: 0; }
 .pbar > i { display: block; min-width: 3px; background: var(--c); transition: opacity .15s; }
 .pbar > i[data-o="open"] { box-shadow: inset 0 0 0 1px var(--border-strong); }
-.pv [data-o="fix"] { --c: var(--pv-fix); } .pv [data-o="yes"] { --c: var(--pv-yes); } .pv [data-o="no"] { --c: var(--pv-no); } .pv [data-o="open"] { --c: var(--pv-open); }
+.pv [data-o="fix"] { --c: var(--pv-fix); } .pv [data-o="yes"] { --c: var(--pv-yes); } .pv [data-o="no"] { --c: var(--pv-no); } .pv [data-o="open"] { --c: var(--pv-open); } .pv [data-o="later"] { --c: var(--pv-later); }
 .pbar:hover > i:not(:hover) { opacity: .45; }
 .pbar.thin { height: 10px; }
 .pv-key { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--text-2); }
@@ -907,6 +907,10 @@ button.hb.off { opacity: .35; }
 .pv-m .side { display: flex; align-items: center; gap: 8px; min-width: 0; } .pv-m .side.l { flex-direction: row-reverse; } .pv-m .side.l .pbar { flex-direction: row-reverse; }
 .pv-m .side > span { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .pv-f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 20px 16px; } .pv-f .select { width: auto; } .pv-f .hint { margin-left: auto; }
+.pv-fr { padding: 0 20px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.pv-fr .pv-n { max-width: 860px; } .pv-fr .pv-n i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
+@media (min-width: 721px) { .pv-scroll { overflow-x: auto; } .pv-scroll .tbl { min-width: 620px; } }
+.pv-fr h3 { font-size: 14px; font-weight: 600; margin-bottom: 4px; } .pv-fr .pv-l > li { padding: 8px 0; font-size: 13px; line-height: 20px; display: grid; grid-template-columns: 116px minmax(0, 1fr) auto; gap: 4px 16px; } .pv-fr .pv-l time { font-size: 12px; color: var(--text-3); }
 .pv-l { list-style: none; margin: 0; padding: 0; }
 .pv-l > li { border-top: 1px solid var(--border); }
 .pv-r { display: grid; grid-template-columns: 116px minmax(0, 1fr) auto; gap: 4px 16px; width: 100%; padding: 12px 20px; border: 0; background: none; text-align: left; font-size: 13px; line-height: 20px; color: var(--text); }
@@ -920,6 +924,7 @@ button.hb.off { opacity: .35; }
 .pv-msgs p { margin-top: 4px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
 @media (max-width: 1000px) { .pv-two { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 720px) {
+  .pv-fr { padding: 0 16px 16px; } .pv-fr .pv-l > li { grid-template-columns: minmax(0, 1fr) auto; } .pv-fr .pv-l > li > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
   .pv-card { padding: 16px; } .pv-f { padding: 0 16px 14px; } .pv-m { padding: 0 16px 16px; } .pv-m .row3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pv-m .f { grid-column: 1 / -1; grid-row: 1; }
   .pv-r { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; } .pv-r > span:nth-child(2) { grid-column: 1 / -1; grid-row: 2; } .pv-msgs { padding: 0 16px 14px; }
 }

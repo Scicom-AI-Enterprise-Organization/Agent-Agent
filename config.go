@@ -25,6 +25,7 @@ type Config struct {
 	WakeMax    time.Duration // never leave a waiting session unchecked longer than this
 	MsgWake    time.Duration // idle this long with unread messages -> watchdog wakes it
 	RuleCheck  time.Duration // read a session against the rules at most this often; 0: only when asked
+	PointAsk   time.Duration // put to Claude Code what Codex raised and it did not answer for this long; 0: never
 	PairRead   time.Duration // read what a Claude Code and a Codex wrote to each other at most this often; 0: only when asked
 	SwapAt     int           // an account is low once a window of its limits is this full, in percent
 	TypeQuiet  time.Duration // no key pressed in its terminal for this long -> nobody is typing there
@@ -71,7 +72,7 @@ func hostName() string {
 // settingKeys are the keys the dashboard may write to ~/.agent-agent/env.
 var settingKeys = []string{"AA_JUDGE", "AA_JUDGE_MODEL", "AA_INFER_MODEL", "AA_MAX_NUDGES", "AA_MAX_WAKES", "AA_IDLE_WAKE",
 	"AA_RECHECK", "AA_SMART_WAKE", "AA_WAKE_MAX", "AA_MSG_WAKE", "AA_RESTORE", "AA_TARGET", "AA_VSCODE_WORKSPACE", "AA_AUTO_RESUME", "AA_RESUME_TEXT",
-	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY", "AA_RULE_CHECK", "AA_PAIR_READ", "AA_SWAP_AT",
+	"AA_CHECK_TIMEOUT", "AA_DIGEST_AT", "AA_TELEGRAM_TOKEN", "AA_TELEGRAM_CHAT", "AA_TELEGRAM_NOTIFY", "AA_RULE_CHECK", "AA_PAIR_READ", "AA_POINT_ASK", "AA_SWAP_AT",
 	"AA_BACKUP_AT", "AA_BACKUP_DIR", "AA_BACKUP_KEEP", "AA_CODEX_TRIM", "AA_CODEX_KEEP", "AA_MEM_LIMIT"}
 
 // saveSettings rewrites the given keys in ~/.agent-agent/env and keeps every other line.
@@ -169,6 +170,7 @@ func loadConfig() Config {
 		MsgWake:    dur("AA_MSG_WAKE", 20*time.Second),
 		RuleCheck:  dur("AA_RULE_CHECK", 3*time.Hour),
 		PairRead:   dur("AA_PAIR_READ", time.Hour),
+		PointAsk:   dur("AA_POINT_ASK", 2*time.Hour),
 		SwapAt:     num("AA_SWAP_AT", 90),
 		TypeQuiet:  dur("AA_TYPE_QUIET", time.Minute),
 		Tick:       dur("AA_TICK", 15*time.Second),

@@ -765,6 +765,7 @@ try:
     th.join(15)
     r = box.get("r", {})
     ok(r.get("ok") and "answers (" in r.get("text", "") and "Yes, 8091 is free." in r.get("text", "") and "firewall" not in r.get("text", ""), "…and the answer comes back in the asker's tool call", r)
+    ok("do not settle them silently" in r.get("text", ""), "what the other kind found has to be answered: the asker is told so", r)
     ok(sql("select count(*) from messages a join messages q on q.id=a.answers where q.asked and a.body='Yes, 8091 is free.' and a.delivered_at is not null") == "1", "the answer is on record against its question, and read")
     c = ctx_(hook(7799, "PostToolUse", F1, cwd=fold, tool_name="Read", tool_input={}))
     ok("8091 is free" not in c and "check the firewall rule" in c, "…so it is not delivered a second time, and the other message arrives the usual way", c)
@@ -1514,8 +1515,9 @@ try:
 
         print("Claude Code and Codex on each other's work")
         CL, CX, CX2 = "77777777-0000-0000-0000-0000000000e1", "01a28896-0000-7000-8000-0000000000e2", "01a28896-0000-7000-8000-0000000000e3"
-        for sid, agent in ((CL, ""), (CX, "codex"), (CX2, "codex")):
-            post(7796, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=sid, cwd="/tmp/duo", transcript_path="", source="startup"), "pid": 0, "pane": "", "agent": agent})
+        duo = subprocess.Popen([os.path.join(procdir, "claude"), "900"]); procs.append(duo) # only a running session is reminded of anything
+        for sid, agent, pid in ((CL, "", duo.pid), (CX, "codex", 0), (CX2, "codex", 0)):
+            post(7796, "/hook", {"input": dict(hook_event_name="SessionStart", session_id=sid, cwd="/tmp/duo", transcript_path="", source="startup"), "pid": pid, "pane": "", "agent": agent})
         def wrote(a, b, body, ago="5 hours", fyi="false"):
             return sql("insert into messages (from_session, from_name, to_session, body, created_at, delivered_at, fyi) values ('%s', 'x', '%s', '%s', now() - interval '%s', now(), %s) returning id" % (a, b, body, ago, fyi)).split()[0]
         pairs = lambda: get(7796, "/api/pairs")
@@ -1539,13 +1541,41 @@ try:
         ok([(q["claude"], q["codex"], q["messages"], q["unread"]) for q in x["pairs"] if q["claude"] == CL] == [(CL, CX, 4, 0)], "the pair and how much of it was read", x["pairs"])
         r = op(7796, "pairs_read")
         ok(r["ok"] and "read already" in r["text"], "nothing new: no model is asked", r)
-        m5 = wrote(CL, CX, "[[FIXED]] seed set", ago="1 minute")
+        reminded = lambda: sql("select count(*) || ' ' || coalesce(string_agg(body, ' '), '') from messages where to_session='%s' and from_name='agent-agent' and body like 'Codex raised%%'" % CL)
+        end = time.time() + 20
+        while time.time() < end and reminded().startswith("0"):
+            time.sleep(0.3)
+        m5 = wrote(CL, CX, "[[FIXED]] seed set [[REFUSE]]", ago="1 minute")
         time.sleep(6)
         ok(pairs()["points"] == x["points"] or P["seed is not set"]["outcome"] == "open", "it is not read again within the hour")
         r = op(7796, "pairs_read"); y = until(lambda y: not y["busy"] and all(q["unread"] == 0 for q in y["pairs"]))
         s = [p for p in y["points"] if p["what"] == "seed is not set"]
         ok(r["ok"] and len(y["points"]) == 3 and s[0]["outcome"] == "right" and str(s[0]["reply"]) == m5, "Read now reads the rest, and a later answer settles an open point", (r, y["points"]))
         ok([m["body"] for m in get(7796, "/api/pairmsg?id=%s&id=%s" % (m1, m2))] == ["[[POINT]] the totals are counted twice", "[[FIXED]] you are right"], "the messages of a point can be read")
+        ok([(f["kind"], f["by"], f["what"], str(f["msg"])) for f in y["friction"] if f["claude"] == CL] == [("refused", "claude", "will not release it", m5)], "a flat refusal is friction", y["friction"])
+        ok(reminded().startswith("1 ") and "seed is not set" in reminded() and "clip list" not in reminded() and "agent-agent points answer" in reminded(), "what Codex found and Claude never answered is put to Claude once", reminded())
+        r = op(7796, "points", session=CX)
+        ok(r["ok"] and "your clip list is old" in r["text"] and "seed" not in r["text"], "a session can list what is open about its own work", r)
+        pid = str(next(p["id"] for p in y["points"] if p["what"].startswith("your clip list")))
+        r = op(7796, "points", {"ids": pid, "result": "wrong", "text": "no"}, session=CL)
+        ok(not r["ok"], "whoever raised a point cannot settle it", r)
+        r = op(7796, "points", {"ids": pid, "result": "fixed"}, session=CX)
+        ok(not r["ok"] and "what changed" in r["text"], "fixed needs a word on what changed", r)
+        one = lambda: next(p for p in pairs()["points"] if str(p["id"]) == pid)
+        r = op(7796, "points", {"ids": pid, "result": "later", "text": "after the new recording"}, session=CX)
+        ok(r["ok"] and (one()["outcome"], one()["note"]) == ("later", "after the new recording"), "later is an answer too", (r, one()))
+        r = op(7796, "points", {"ids": "#%s, 999999" % pid, "result": "fixed", "text": "list made again"}, session=CX)
+        ok(r["ok"] and "other 1" in r["text"] and (one()["outcome"], one()["changed"], one()["note"]) == ("right", "list made again", ""), "and can become fixed", (r, one()))
+        r = post(7796, "/hook", {"input": dict(hook_event_name="PostToolUse", session_id=CL, cwd="/tmp/duo", tool_name="Read", tool_input={}), "pid": 0, "pane": "", "agent": ""})
+        ok("settled what you raised" in json.dumps(r) and "list made again" in json.dumps(r) and sql("select count(*) from messages where from_session='%s' and body like '%%settled what%%'" % CX) == "0", "the one who raised it is told in passing", r)
+        ok(not op(7796, "points", {"ids": pid, "result": "wrong", "text": "no"}, session=CX)["ok"], "a settled point stays settled")
+        wrote(CX, CL, "a new look", ago="0 seconds"); sql("update messages set delivered_at=null where from_session='%s' and body='a new look'" % CX)
+        r = json.dumps(post(7796, "/hook", {"input": dict(hook_event_name="PostToolUse", session_id=CL, cwd="/tmp/duo", tool_name="Read", tool_input={}), "pid": 0, "pane": "", "agent": ""}))
+        ok("a new look" in r and "do not settle them silently" in r, "what Codex sends Claude asks for word back", r)
+        for sid, tool, inp, agent in ((CL, "Edit", {"file_path": "/tmp/duo/a.py"}, ""), (CX, "apply_patch", {"command": "*** Begin Patch\n*** Update File: a.py\n@@\n-a\n+b\n*** End Patch"}, "codex")):
+            post(7796, "/hook", {"input": dict(hook_event_name="PostToolUse", session_id=sid, cwd="/tmp/duo", tool_name=tool, tool_input=inp), "pid": 0, "pane": "", "agent": agent})
+        op(7796, "claim", {"resource": "gpu-duo:1"}, session=CL); op(7796, "claim", {"resource": "gpu-duo:1", "queue": "true"}, session=CX)
+        ok(sorted((f["kind"], f["by"], f["what"]) for f in pairs()["friction"] if f["claude"] == CL and f["codex"] == CX) == [("file", "codex", "a.py"), ("refused", "claude", "will not release it"), ("wait", "codex", "gpu-duo:1")], "a file both changed and a wait for the other's claim are friction", pairs()["friction"])
 
         print("clearing storage")
         home, tmproot = base["HOME"], base["AA_CLAUDE_TMP"]

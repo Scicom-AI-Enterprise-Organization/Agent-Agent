@@ -435,13 +435,18 @@ try:
         ROWS = "(() => [...document.querySelectorAll('.pv-r')].map((r) => r.querySelector('.pill').textContent + ':' + r.querySelector('.w').textContent).join(' | '))()"
         v, log = browse("pairs.html", NUM, ROWS, "(() => { document.querySelector('#chips [data-o=no]').click(); return 'clicked'; })()", ROWS, "(() => { document.querySelector('[data-by=claude]').click(); document.querySelector('#chips [data-o=\"\"]').click(); return 'clicked'; })()", ROWS,
                         "(() => { document.querySelector('.pv-r').click(); return 'clicked'; })()", "document.querySelector('.pv-msgs').textContent", "(() => { document.querySelector('#range [data-r=\"7\"]').click(); return 'clicked'; })()", NUM)
-        ok("EXCEPTION" not in log and v[:1] == ["codex 1,67%,3,7 of 8 1,1,1,1 | claude 1,100%,1 1,0,0,0"], "it counts what each found, how often it was right and the hidden checks", (v, log[-400:]))
+        ok("EXCEPTION" not in log and v[:1] == ["codex 1,67%,3,7 of 8 1,1,1,0,1 | claude 1,100%,1 1,0,0,0,0"], "it counts what each found, how often it was right and the hidden checks", (v, log[-400:]))
         ok(v[1:2] == ["Improved:point <b>0</b> | Right:point <b>1</b> | Wrong:point <b>2</b> | No answer:point <b>3</b> | Partly right:point <b>4</b>"], "every point is listed with what came of it", v)
         ok(v[3:4] == ["Wrong:point <b>2</b>"] and v[5:6] == ["Partly right:point <b>4</b>"], "the list can be narrowed", v)
         ok(v[7:8] and "The <b>total</b> is wrong" in v[7], "a click shows the messages it is from", v)
-        ok(v[9:10] == ["codex 1,100%,1,7 of 8 1,0,0,0 | claude 0,–,0 0,0,0,0"], "7 days leaves the older ones out", v)
+        ok(v[9:10] == ["codex 1,100%,1,7 of 8 1,0,0,0,0 | claude 0,–,0 0,0,0,0,0"], "7 days leaves the older ones out", v)
+        sql("update points set outcome='later', note='after <b>lunch</b>' where what='point <b>3</b>'")
+        sql("insert into refusals (claude, codex, by_agent, what, msg, at) values ('%s', '%s', 'codex', 'no <b>release</b>', %s, now())" % (SID, CX, mid))
+        FRIC = "(() => [...document.querySelectorAll('#friction .pv-n b')].map((b) => b.textContent).join(',') + ' | ' + [...document.querySelectorAll('#friction .pv-scroll tbody tr')].map((r) => [...r.querySelectorAll('td.r')].map((c) => c.textContent).join(',')).join(';') + ' | ' + [...document.querySelectorAll('#friction .pv-l li')].map((l) => l.textContent.includes('no <b>release</b>')).join() + ' | ' + document.querySelectorAll('#rubday svg.chart').length)()"
+        v, log = browse("pairs.html", FRIC, ROWS)
+        ok("EXCEPTION" not in log and v[:1] == ["1 of 4 answered,1,0,0 | 1,1,–,–,– | true | 1"] and "Later:point <b>3</b>" in v[1], "friction: what was wrong, refused, changed by both or waited for, and by whom", (v, log[-400:]))
         for size in ((1440, 900), (390, 844)):
-            v, log = browse("pairs.html", "document.documentElement.scrollWidth <= innerWidth", size=size)
+            v, log = browse("pairs.html", "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.card, .card *')].filter((e) => !e.closest('.pv-scroll, .tview-scroll, svg')).every((e) => e.getBoundingClientRect().right <= innerWidth)", size=size)
             ok(v == [True], "nothing runs off the page at %d px" % size[0], v)
     if section("metrics page"):
         mach = sql("select machine from sessions where id='%s'" % SID)

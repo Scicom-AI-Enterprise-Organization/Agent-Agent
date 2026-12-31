@@ -437,7 +437,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	settings := map[string]string{
 		"AA_JUDGE": cfg.Judge, "AA_JUDGE_MODEL": cfg.JudgeModel,
 		"AA_MAX_NUDGES": itoa(cfg.MaxNudges), "AA_MAX_WAKES": itoa(cfg.MaxWakes),
-		"AA_IDLE_WAKE": shortDur(cfg.IdleWake), "AA_RECHECK": shortDur(cfg.Recheck), "AA_MSG_WAKE": shortDur(cfg.MsgWake), "AA_RULE_CHECK": shortDur(cfg.RuleCheck), "AA_PAIR_READ": shortDur(cfg.PairRead),
+		"AA_IDLE_WAKE": shortDur(cfg.IdleWake), "AA_RECHECK": shortDur(cfg.Recheck), "AA_MSG_WAKE": shortDur(cfg.MsgWake), "AA_RULE_CHECK": shortDur(cfg.RuleCheck), "AA_PAIR_READ": shortDur(cfg.PairRead), "AA_POINT_ASK": shortDur(cfg.PointAsk),
 		"AA_SMART_WAKE": bool01(cfg.SmartWake), "AA_WAKE_MAX": shortDur(cfg.WakeMax),
 		"AA_RESTORE": bool01(cfg.Restore), "AA_TARGET": cfg.Target, "AA_VSCODE_WORKSPACE": cfg.Workspace,
 		"AA_AUTO_RESUME": bool01(cfg.AutoResume), "AA_RESUME_TEXT": cfg.ResumeText,
@@ -479,6 +479,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		case "AA_RULE_CHECK", "AA_PAIR_READ":
 			if d, err := time.ParseDuration(v); err != nil || (d != 0 && d < 10*time.Minute) {
 				writeJSON(w, opResp{OK: false, Text: k + ": use 0 (only when asked) or 10m and up, like 3h"})
+				return
+			}
+		case "AA_POINT_ASK":
+			if d, err := time.ParseDuration(v); err != nil || (d != 0 && d < 10*time.Minute) {
+				writeJSON(w, opResp{OK: false, Text: k + ": use 0 (never) or 10m and up, like 2h"})
 				return
 			}
 		case "AA_WAKE_MAX":

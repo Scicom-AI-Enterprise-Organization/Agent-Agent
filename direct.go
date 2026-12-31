@@ -285,7 +285,11 @@ func (s *Server) askOp(ctx context.Context, req opReq) (string, error) {
 			if late {
 				return fmt.Sprintf("%s answered; its message reached you already with another tool call's result (above).", t.Tag()), nil
 			}
-			return fmt.Sprintf("%s answers (%s):\n\n%s", t.Tag(), shortDur(time.Since(start).Round(time.Second)), text), nil
+			out := fmt.Sprintf("%s answers (%s):\n\n%s", t.Tag(), shortDur(time.Since(start).Round(time.Second)), text)
+			if (t.Agent == "codex") != (me.Agent == "codex") {
+				out += fmt.Sprintf("\n\n%s %s", fromAA, tellBack)
+			}
+			return out, nil
 		}
 		if n%3 == 0 { // about once a second: is it sitting idle with the question unread?
 			s.askWake(ctx, t.ID)
@@ -581,7 +585,16 @@ func (s *Server) partnerAsk(ctx context.Context, me *Session, kind, body string,
 		}
 		text = <-job.finished
 	}
-	return fmt.Sprintf("Your %s partner answers (%s):\n\n%s", name, shortDur(time.Since(start).Round(time.Second)), text), nil
+	out := fmt.Sprintf("Your %s partner answers (%s):\n\n%s", name, shortDur(time.Since(start).Round(time.Second)), text)
+	if kind == otherKind(me) {
+		var num int
+		_ = s.st.db.QueryRow(ctx, `SELECT coalesce(x.num, 0) FROM partners p JOIN sessions x ON x.id=p.session_id WHERE p.machine=$1 AND p.cwd=$2 AND p.agent=$3`,
+			s.st.Machine, realPath(me.Cwd), kind).Scan(&num)
+		if num > 0 {
+			out += fmt.Sprintf("\n\n%s It is #%d. %s", fromAA, num, tellBack)
+		}
+	}
+	return out, nil
 }
 
 // partnerRun runs one question through the folder's partner, one at a time per folder and kind, and

@@ -250,6 +250,15 @@ func runCLI(cfg Config, cmd string, args []string) error {
 			return errors.New("usage: agent-agent quota [claude|codex]")
 		}
 		out, err = callOp(cfg, "quota", map[string]string{"agent": strings.Join(args, "")})
+	case "points":
+		switch {
+		case len(args) == 0:
+			out, err = callAs(cfg, "points", nil)
+		case len(args) >= 3 && args[0] == "answer":
+			out, err = callAs(cfg, "points", map[string]string{"ids": args[1], "result": args[2], "text": strings.Join(args[3:], " ")})
+		default:
+			return errors.New("usage: agent-agent points [answer <number,number> fixed|wrong|later <what changed, or why>]")
+		}
 	case "resources":
 		switch {
 		case len(args) == 0:
@@ -437,6 +446,8 @@ var mcpTools = []tool{
 		schemaOf([]string{"session"}, map[string]string{"session": "a session's name or #number, or me for yourself", "model": "optional. Claude Code: opus, sonnet, haiku, fable or a full id. Codex: one of its own, e.g. as shown when a wrong one is refused", "effort": "optional: low, medium, high, xhigh or max; some Codex models have more"})},
 	{"quota", "How much of Claude's and of Codex's usage limits is used right now, by window, and when each resets. Claude Code and Codex can both look at both. Check it before you hand the other kind a lot of work or start something big yourself, and whenever a rule of the user depends on it. Asking costs nothing.",
 		schemaOf(nil, map[string]string{"agent": "optional: claude or codex; both when left out"})},
+	{"points", "What the other kind of agent (Codex for Claude Code, Claude Code for Codex) raised about your work, and settling it. Without ids: the points that have no answer yet. With ids, result and text: record what came of them. The one who raised them is told without being woken.",
+		schemaOf(nil, map[string]string{"ids": "optional: numbers of the points, e.g. 1471,1472", "result": "fixed, wrong or later", "text": "what changed (fixed), why it is not so (wrong), or what it waits for (later)"})},
 	{"inbox", "Fetch unread messages sent to this session (they're also delivered automatically).",
 		schemaOf(nil, nil)},
 	{"goal_set", "Set this session's goal. agent-agent then keeps this session working until the goal is done: when you stop early it sends you back to work. Write a goal with a clear, checkable finish line.",

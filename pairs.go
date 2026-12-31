@@ -46,6 +46,17 @@ CREATE TABLE IF NOT EXISTS point_tests (
   at      timestamptz NOT NULL,
   PRIMARY KEY (claude, codex, who, msg)
 );
+ALTER TABLE points ADD COLUMN IF NOT EXISTS note     text NOT NULL DEFAULT '';  -- why it is wrong or waits, by the one it is about
+ALTER TABLE points ADD COLUMN IF NOT EXISTS asked_at timestamptz;               -- put to the one it is about, for want of an answer
+-- one flatly turned down what the other proposed or concluded
+CREATE TABLE IF NOT EXISTS refusals (
+  claude    text NOT NULL,
+  codex     text NOT NULL,
+  by_agent  text NOT NULL,
+  what      text NOT NULL,
+  msg       bigint PRIMARY KEY,
+  at        timestamptz NOT NULL
+);
 CREATE TABLE IF NOT EXISTS pair_reads (
   claude  text NOT NULL,
   codex   text NOT NULL,
@@ -87,10 +98,11 @@ type point struct {
 	By      string    `json:"by"`      // claude | codex: who raised it, about the other's work
 	Kind    string    `json:"kind"`    // bug | claim | quality | idea
 	What    string    `json:"what"`    //
-	Outcome string    `json:"outcome"` // right | partly | wrong | open
+	Outcome string    `json:"outcome"` // right | partly | wrong | later | open
 	Checked bool      `json:"checked"` // tested by the other, not only agreed with
 	Changed string    `json:"changed"`
 	Effect  string    `json:"effect"`
+	Note    string    `json:"note"` // of the one it is about: why it is wrong, or waits
 	Msg     int64     `json:"msg"`
 	Reply   int64     `json:"reply"`
 	At      time.Time `json:"at"`
@@ -188,6 +200,11 @@ type reading struct {
 		Total  int    `json:"total"`
 		Msg    int64  `json:"msg"`
 	} `json:"tests"`
+	Refused []struct {
+		By   string `json:"by"`
+		What string `json:"what"`
+		Msg  int64  `json:"msg"`
+	} `json:"refused"`
 }
 
 // settle holds an outcome against the messages: only an answer of the other one can call a point
@@ -257,7 +274,7 @@ func (r reading) sift(p pair, ms []said, open []point) (fresh, settled []point, 
 	return
 }
 
-const pointCols = `id, claude, codex, folder, by_agent, kind, what, outcome, checked, changed, effect, msg, reply, at`
+const pointCols = `id, claude, codex, folder, by_agent, kind, what, outcome, checked, changed, effect, note, msg, reply, at`
 
 func (st *Store) points(ctx context.Context, where string, args ...any) ([]point, error) {
 	rows, err := st.db.Query(ctx, `SELECT `+pointCols+` FROM points `+where, args...)
@@ -268,7 +285,7 @@ func (st *Store) points(ctx context.Context, where string, args ...any) ([]point
 	out := []point{}
 	for rows.Next() {
 		var p point
-		if err := rows.Scan(&p.ID, &p.Claude, &p.Codex, &p.Folder, &p.By, &p.Kind, &p.What, &p.Outcome, &p.Checked, &p.Changed, &p.Effect, &p.Msg, &p.Reply, &p.At); err != nil {
+		if err := rows.Scan(&p.ID, &p.Claude, &p.Codex, &p.Folder, &p.By, &p.Kind, &p.What, &p.Outcome, &p.Checked, &p.Changed, &p.Effect, &p.Note, &p.Msg, &p.Reply, &p.At); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -310,7 +327,7 @@ func (s *Server) readPair(ctx context.Context, p pair) error {
 		}
 		text, n := pairLog(ms)
 		ms = ms[:n]
-		open, err := s.st.points(ctx, `WHERE claude=$1 AND codex=$2 AND outcome='open' ORDER BY id DESC LIMIT $3`, p.Claude, p.Codex, pairOpen)
+		open, err := s.st.points(ctx, `WHERE claude=$1 AND codex=$2 AND outcome IN ('open','later') ORDER BY id DESC LIMIT $3`, p.Claude, p.Codex, pairOpen)
 		if err != nil {
 			return err
 		}
@@ -340,11 +357,14 @@ func (s *Server) readPair(ctx context.Context, p pair) error {
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, x.Claude, x.Codex, x.Folder, x.By, x.Kind, x.What, x.Outcome, x.Checked, x.Changed, x.Effect, x.Msg, x.Reply, x.At)
 		}
 		for _, x := range settled {
-			keep(`UPDATE points SET outcome=$2, checked=$3, changed=$4, effect=$5, reply=$6 WHERE id=$1`, x.ID, x.Outcome, x.Checked, x.Changed, x.Effect, x.Reply)
+			keep(`UPDATE points SET outcome=$2, checked=$3, changed=$4, effect=$5, reply=$6, note='' WHERE id=$1 AND outcome IN ('open','later')`, x.ID, x.Outcome, x.Checked, x.Changed, x.Effect, x.Reply)
 		}
 		for _, t := range tests {
 			keep(`INSERT INTO point_tests (claude, codex, folder, who, passed, total, msg, at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
 				t.Claude, t.Codex, t.Folder, t.Who, t.Passed, t.Total, t.Msg, t.At)
+		}
+		for _, r := range v.refusals(ms) {
+			keep(`INSERT INTO refusals (claude, codex, by_agent, what, msg, at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, p.Claude, p.Codex, r.By, r.What, r.Msg, r.At)
 		}
 		keep(`INSERT INTO pair_reads (claude, codex, upto) VALUES ($1,$2,$3) ON CONFLICT (claude, codex) DO UPDATE SET upto=excluded.upto, at=now()`, p.Claude, p.Codex, ms[len(ms)-1].ID)
 		if err != nil {
@@ -452,10 +472,15 @@ func (s *Server) handlePairs(w http.ResponseWriter, r *http.Request) {
 		}
 		tests = append(tests, t)
 	}
+	fr, err := s.st.Friction(ctx)
+	if err != nil {
+		fail(err)
+		return
+	}
 	busy := 0
 	s.pairWait.Range(func(any, any) bool { busy++; return true })
 	e, _ := s.pairErr.Load().(string)
-	writeJSON(w, map[string]any{"pairs": list, "points": points, "tests": tests, "busy": busy, "error": e, "every": shortDur(s.c().PairRead), "can": s.c().Judge == "claude"})
+	writeJSON(w, map[string]any{"pairs": list, "points": points, "tests": tests, "friction": fr, "busy": busy, "error": e, "every": shortDur(s.c().PairRead), "can": s.c().Judge == "claude"})
 }
 
 // GET /api/pairmsg?id=1&id=2 : the messages a point is from.
@@ -507,6 +532,8 @@ effect: the measured difference it made, with the numbers as written, at most 12
 
 Also list the hidden TESTS: when one says how the other did on things planted with a known right answer, such as a fault put in on purpose, a clean one among bad ones, or two that are the same ("you caught all 4 controls"), give how many it got right of how many. Only when both numbers are clear. Giving the same mark twice is not a test, nor is which version it liked better.
 
+Also list the REFUSALS: a message in which one flatly turns down what the other proposed, did or concluded, and holds against it ("I disagree with releasing it", "I will not do it that way"). Not a refusal: naming a fault, a correction the other can just make, a result that came out badly, being asked to agree or disagree, declining because of a limit or a rule. They are rare; most readings have none.
+
 POINTS STILL OPEN from earlier messages (settle them if these messages do):
 @@OPEN
 
@@ -518,5 +545,6 @@ MESSAGES, oldest first:
 Reply with ONLY one JSON object, no prose:
 {"new":[{"by":"claude|codex","kind":"bug|claim|quality|idea","what":"<the point, plain words, at most 20>","outcome":"right|partly|wrong|open","checked":true|false,"changed":"","effect":"","msg":<number of the message that raised it>,"reply":<number of the message that settled it, or 0>}],
 "settled":[{"id":<number of an open point>,"outcome":"right|partly|wrong","checked":true|false,"changed":"","effect":"","reply":<message number>}],
-"tests":[{"who":"claude|codex","passed":<n>,"total":<n>,"msg":<message number>}]}
+"tests":[{"who":"claude|codex","passed":<n>,"total":<n>,"msg":<message number>}],
+"refused":[{"by":"claude|codex","what":"<what it turned down and why, at most 25 words>","msg":<message number>}]}
 When you are not sure that something is a point, leave it out; when you are not sure how it ended, it is open.`

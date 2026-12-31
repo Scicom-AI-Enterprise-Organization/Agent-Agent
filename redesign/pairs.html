@@ -43,14 +43,14 @@
   const { $, esc, icon, rel, clock, run } = UI;
   const NAME = { claude: "Claude", codex: "Codex" }, OTHER = { claude: "codex", codex: "claude" };
   const KIND = { bug: ["Bugs", "bug"], claim: ["Claims", "claim"], quality: ["Quality", "quality"], idea: ["Ideas", "idea"] };
-  const OUT = { fix: "Improved the work", yes: "Right, nothing changed", no: "Wrong", open: "No answer yet" }, KEYS = Object.keys(OUT);
+  const OUT = { fix: "Improved the work", yes: "Right, nothing changed", no: "Wrong", later: "For later", open: "No answer yet" }, KEYS = Object.keys(OUT);
   // what came of a point: it changed the work, it was right and changed nothing, it was wrong, or nobody answered
-  const out = (p) => p.outcome === "open" ? "open" : p.outcome === "wrong" ? "no" : p.changed ? "fix" : "yes";
+  const out = (p) => p.outcome === "open" || p.outcome === "later" ? p.outcome : p.outcome === "wrong" ? "no" : p.changed ? "fix" : "yes";
   const n1 = (n, one, many) => `${n} ${n === 1 ? one : many}`, pct = (a, b) => Math.round((a / b) * 100) + "%";
   const base = (f) => (f || "").split("/").filter(Boolean).pop() || "?";
   let D = null, at = 0, days = 0, f = { by: "", o: "", folder: "", q: "" }, more = 30, open = new Set(), said = new Map();
 
-  const tally = (l) => { const t = { fix: 0, yes: 0, no: 0, open: 0, all: l.length }; l.forEach((p) => t[out(p)]++); t.right = t.fix + t.yes; t.done = t.right + t.no; return t; };
+  const tally = (l) => { const t = { fix: 0, yes: 0, no: 0, later: 0, open: 0, all: l.length }; l.forEach((p) => t[out(p)]++); t.right = t.fix + t.yes; t.done = t.right + t.no; return t; };
   const bar = (t, width, cls) => `<div class="pbar ${cls || ""}" style="width:${width || "100%"}" role="img" aria-label="${KEYS.map((k) => `${OUT[k]}: ${t[k]}`).join(", ")}">${KEYS.map((k) => t[k] ? `<i data-o="${k}" style="flex:${t[k]}" title="${OUT[k]}: ${t[k]}"></i>` : "").join("")}</div>`;
   const inTime = (x) => !days || new Date(x.at) > Date.now() - days * 864e5;
 
@@ -75,24 +75,41 @@
       ${F.map((r) => `<div class="row3"><div class="side l">${r.c.all ? bar(r.c, w(r.c)) : ""}<span>${r.c.all}</span></div><div class="f"><b title="${esc(r.d)}">${esc(base(r.d))}</b><span>${n1(r.c.fix + r.x.fix, "improvement", "improvements")}</span></div><div class="side">${r.x.all ? bar(r.x, w(r.x)) : ""}<span>${r.x.all}</span></div></div>`).join("")}</div></section>`;
   }
 
+  // where they get in each other's way: a point that was wrong, a flat refusal, a file both changed, a wait for the other's claim
+  const FR = { wrong: ["Points that were wrong", "var(--series-1)", "Wrong point"], refused: ["Flat refusals", "var(--series-2)", "Refused"], file: ["Files both changed", "var(--series-3)", "Same file"], wait: ["Waits for the other's claim", "var(--series-4)", "Waited"] };
+  const rubs = (P) => P.filter((p) => p.outcome === "wrong").map((p) => ({ at: p.at, kind: "wrong", by: p.by, claude: p.claude, codex: p.codex, folder: p.folder, what: p.what })).concat((D.friction || []).filter(inTime));
+  const count = (l) => { const n = { wrong: 0, refused: 0, file: 0, wait: 0 }; l.forEach((x) => n[x.kind]++); return n; };
+  function rub(P, R) {
+    const n = count(R), K = Object.keys(FR), who = new Map(D.pairs.map((x) => [x.claude + x.codex, x])), G = new Map(), done = P.filter((p) => out(p) !== "open" && out(p) !== "later").length;
+    R.forEach((x) => { const k = x.claude + x.codex; if (!G.has(k)) G.set(k, []); G.get(k).push(x); });
+    P.forEach((p) => { const k = p.claude + p.codex; if (!G.has(k)) G.set(k, []); });
+    const T = [...G].map(([k, l]) => { const Q = P.filter((p) => p.claude + p.codex === k), w = who.get(k) || l[0] || {}; return { l, c: count(l), w, wait: Q.filter((p) => p.outcome === "open").length, all: Q.length }; }).filter((r) => r.l.length || r.wait).sort((a, b) => b.l.length - a.l.length || b.wait - a.wait).slice(0, 12);
+    const E = R.filter((x) => x.kind !== "wrong").sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 10), nm = (x, k) => { const w = who.get(x.claude + x.codex); return x[k + "_name"] || (w && w[k + "_name"]) || NAME[k]; };
+    return `<section class="card" id="friction"><div class="card-head"><div><h2>Friction</h2><p>Where they got in each other's way.</p></div></div><div class="pv-fr">
+      <div class="pv-n">${K.map((k) => `<div data-k="${k}"><b>${n[k]}${k === "wrong" && done ? ` <small>of ${done} answered</small>` : ""}</b><span>${FR[k][0]}</span></div>`).join("")}</div>
+      <div id="rubday"></div>
+      ${T.length ? `<div class="pv-scroll"><table class="tbl"><thead><tr><th>Claude Code and Codex</th>${["Wrong", "Refused", "Same file", "Waited", "No answer yet"].map((h) => `<th class="r">${h}</th>`).join("")}</tr></thead><tbody>${T.map((r) => `<tr><td><b>${esc(r.w.claude_name || "?")}</b> and <b>${esc(r.w.codex_name || "?")}</b><div class="hint">${esc(base(r.w.folder))}</div></td>${K.map((k) => `<td class="r">${r.c[k] || "–"}</td>`).join("")}<td class="r">${r.wait ? `${r.wait} of ${r.all}` : "–"}</td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${E.length ? `<div><h3>Refusals, files and waits</h3><ul class="pv-l">${E.map((x) => `<li><span><span class="pill">${FR[x.kind][2]}</span></span><span>${esc(x.what)}<span class="hint" style="display:block">${esc(nm(x, x.by))} (${NAME[x.by]}) ${{ refused: "turned down", file: "changed it after", wait: "waited for" }[x.kind]} ${esc(nm(x, OTHER[x.by]))}</span></span><time title="${esc(clock(x.at))}">${rel(x.at)}</time></li>`).join("")}</ul></div>` : ""}</div></section>`;
+  }
+
   function shown(P) {
     const q = f.q.toLowerCase();
     return P.filter((p) => (!f.by || p.by === f.by) && (!f.folder || p.folder === f.folder) && (!q || (p.what + " " + p.changed + " " + p.effect).toLowerCase().includes(q)));
   }
-  const PILL = { fix: ["good", "Improved"], yes: ["good", "Right"], no: ["bad", "Wrong"], open: ["", "No answer"] };
+  const PILL = { fix: ["good", "Improved"], yes: ["good", "Right"], no: ["bad", "Wrong"], later: ["warn", "Later"], open: ["", "No answer"] };
   function list(P) {
     const L = shown(P), M = L.filter((p) => !f.o || out(p) === f.o), who = new Map(D.pairs.map((x) => [x.claude + x.codex, x]));
     return `${M.length ? "" : `<li><p class="hint" style="padding:20px 24px">No point matches.</p></li>`}${M.slice(0, more).map((p) => {
       const o = out(p), x = who.get(p.claude + p.codex), by = x ? x[p.by + "_name"] : NAME[p.by], to = x ? x[OTHER[p.by] + "_name"] : NAME[OTHER[p.by]], isOpen = open.has(p.id);
       return `<li><button class="pv-r" data-p="${p.id}" aria-expanded="${isOpen}"><span><span class="pill ${PILL[o][0]}">${p.outcome === "partly" ? "Partly right" : PILL[o][1]}</span></span>
-        <span><span class="w">${esc(p.what)}</span>${p.changed ? `<span class="c">Changed: ${esc(p.changed)}</span>` : ""}${p.effect ? `<span class="c">Measured: <b>${esc(p.effect)}</b></span>` : ""}
-        <span class="m">${NAME[p.by]} to ${NAME[OTHER[p.by]]} · ${esc(by)} to ${esc(to)} · ${(KIND[p.kind] || ["", p.kind])[1]}${p.outcome === "open" ? "" : p.checked ? " · tested" : " · agreed, not tested"}</span></span>
+        <span><span class="w">${esc(p.what)}</span>${p.changed ? `<span class="c">Changed: ${esc(p.changed)}</span>` : ""}${p.note ? `<span class="c">${NAME[OTHER[p.by]]} says: ${esc(p.note)}</span>` : ""}${p.effect ? `<span class="c">Measured: <b>${esc(p.effect)}</b></span>` : ""}
+        <span class="m">${NAME[p.by]} to ${NAME[OTHER[p.by]]} · ${esc(by)} to ${esc(to)} · ${(KIND[p.kind] || ["", p.kind])[1]}${p.outcome === "open" || p.outcome === "later" ? "" : p.checked ? " · tested" : " · agreed, not tested"}</span></span>
         <time title="${esc(clock(p.at))}">${rel(p.at)}</time></button>${isOpen ? `<div class="pv-msgs">${said.has(p.id) ? said.get(p.id).map((m) => `<div><b>${esc(m.from)}</b> <span class="hint">${esc(clock(m.at))}</span><p>${esc(m.body)}</p></div>`).join("") || `<p class="hint">The messages are gone.</p>` : `<p class="hint">Loading…</p>`}</div>` : ""}</li>`;
     }).join("")}${M.length > more ? `<li style="padding:12px 24px"><button class="btn sm" id="more">Show ${Math.min(50, M.length - more)} more</button></li>` : ""}`;
   }
   function chips(P) {
     const L = shown(P), t = tally(L);
-    return [["", "All", t.all], ["fix", "Improved", t.fix], ["yes", "Right", t.yes], ["no", "Wrong", t.no], ["open", "No answer", t.open]].map(([k, l, n]) => `<button class="fchip" data-o="${k}" aria-pressed="${f.o === k}">${l} <span class="n">${n}</span></button>`).join("");
+    return [["", "All", t.all], ["fix", "Improved", t.fix], ["yes", "Right", t.yes], ["no", "Wrong", t.no], ["later", "Later", t.later], ["open", "No answer", t.open]].map(([k, l, n]) => `<button class="fchip" data-o="${k}" aria-pressed="${f.o === k}">${l} <span class="n">${n}</span></button>`).join("");
   }
   const put = (el, html) => { if (el && el.dataset.was !== html) { el.innerHTML = html; el.dataset.was = html; } };
   const points = () => D.points.filter(inTime);
@@ -109,11 +126,11 @@
       delete pv.dataset.sig;
       return put(pv, `<div class="empty"><div class="ic">${icon("arrow-left-right")}</div><h3>${D.busy ? "Reading their messages" : "Nothing to show yet"}</h3><p>${D.pairs.length && !D.can ? "Reading what they write to each other needs AA_JUDGE=claude." : D.pairs.length ? "What Claude and Codex told each other about their work is read when they have been quiet for ten minutes." : "Start Claude Code and Codex in the same folder and let one check the other's work. This page then shows what each found, and whether it was right."}</p></div>`);
     }
-    const sig = JSON.stringify([days, D.points, D.tests.length, D.pairs.map((p) => [p.claude_name, p.codex_name]), new Date().toDateString()]);
+    const sig = JSON.stringify([days, D.points, D.tests.length, (D.friction || []).length, D.pairs.map((p) => [p.claude_name, p.codex_name]), new Date().toDateString()]);
     if (pv.dataset.sig === sig) return redo();
     pv.dataset.sig = sig; delete pv.dataset.was;
     const F = [...new Set(D.points.map((p) => p.folder))].sort((a, b) => base(a).localeCompare(base(b)));
-    pv.innerHTML = `<div class="pv-two">${side("codex", P, T)}${side("claude", P, T)}</div>${P.length ? folders(P) : ""}
+    pv.innerHTML = `<div class="pv-two">${side("codex", P, T)}${side("claude", P, T)}</div>${P.length ? folders(P) : ""}${rub(P, rubs(P))}
       <section class="card"><div class="card-head"><div><h2>Improvements a day</h2><p>Points that were right and changed the work, by the day they were raised.</p></div></div><div class="card-body" id="perday"></div></section>
       <section class="card"><div class="card-head"><div><h2>Every point</h2><p>Click one to read the messages it is from.</p></div></div>
         <div class="pv-f"><div class="seg" id="by" role="group" aria-label="Who raised it">${[["", "Both"], ["codex", "By Codex"], ["claude", "By Claude"]].map(([k, l]) => `<button data-by="${k}" aria-pressed="${f.by === k}">${l}</button>`).join("")}</div>
@@ -122,11 +139,14 @@
         <ul class="pv-l" id="list"></ul></section>
       <p class="hint">Claude reads what the two wrote to each other${D.every !== "0s" ? `, after ten quiet minutes and at most every ${esc(D.every)}` : ""}, and can be wrong. A point counts as right when the other one tested it, or accepted it and acted on it. A hidden check is something one planted with a known right answer, to see whether the other gets it right.</p>`;
     redo();
+    const R = rubs(P);
     const day = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return +d; }, G = P.filter((p) => out(p) === "fix");
     const first = days ? day(Date.now() - (days - 1) * 864e5) : Math.min(day(Date.now() - 6 * 864e5), ...P.map((p) => day(p.at))), B = [];
     for (let d = new Date(first); d <= new Date(); d.setDate(d.getDate() + 1)) { const l = G.filter((p) => day(p.at) === +d); B.push({ t: new Date(d).toISOString(), gap: false, v: { codex: l.filter((p) => p.by === "codex").length, claude: l.filter((p) => p.by === "claude").length } }); }
+    const RB = B.map((b) => ({ t: b.t, gap: false, v: count(R.filter((x) => day(x.at) === +new Date(b.t))) }));
     const fmt = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
     Charts.columns($("#perday"), { label: "Improvements a day", series: [{ key: "codex", name: "Codex improved Claude's work", color: "var(--series-1)" }, { key: "claude", name: "Claude improved Codex's work", color: "var(--series-2)" }], buckets: B, height: 180, whole: true, fmtX: (t) => fmt(new Date(t)), fmtTip: (t) => fmt(new Date(t)), fmtV: (v) => String(Math.round(v)), emptyText: "No improvements in this time." });
+    Charts.columns($("#rubday"), { label: "Friction a day", series: Object.keys(FR).map((k) => ({ key: k, name: FR[k][0], color: FR[k][1] })), buckets: RB, height: 180, whole: true, fmtX: (t) => fmt(new Date(t)), fmtTip: (t) => fmt(new Date(t)), fmtV: (v) => String(Math.round(v)), emptyText: "None in this time." });
   }
 
   async function load() { at = Date.now(); try { D = await AA.pairs(); draw(); } catch (e) { if (!D) $("#pv").innerHTML = `<p class="hint">Could not read it: ${esc(e.message || e)}</p>`; } }

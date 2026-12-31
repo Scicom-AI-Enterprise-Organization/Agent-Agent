@@ -667,7 +667,7 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 		b.WriteString(notes + "\n\n")
 	}
 	fmt.Fprintf(&b, "%s %d new message(s) relayed to you (`%s`, #%d):\n", fromAA, len(msgs), sess.Name, sess.Num)
-	direct, phone := 0, false
+	direct, phone, other := 0, false, false
 	var asks []string
 	for _, m := range msgs {
 		from := m.FromName
@@ -678,6 +678,7 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 			from += " to every session, for information"
 		} else {
 			direct++
+			other = other || m.FromAgent != "" && (m.FromAgent == "codex") != (sess.Agent == "codex")
 		}
 		if m.Phone {
 			from, phone = "the user, on their phone", true
@@ -698,6 +699,9 @@ func (s *Server) inbox(ctx context.Context, sess *Session) string {
 	}
 	if direct > len(asks) {
 		b.WriteString("\nAct on them. To reply, call the agent-agent send tool with to=<sender name or #number>; reply only when the sender needs an answer, not to acknowledge.")
+		if other {
+			b.WriteString(" " + tellBack)
+		}
 	} else if direct == 0 {
 		b.WriteString("\nNothing to do unless it changes your own work: do not reply, and carry on.")
 	}

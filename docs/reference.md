@@ -187,6 +187,8 @@ These notes reach a session at its next step. They never wake an idle one; a `se
 - A point is *right* when the other one tested it, or accepted it and acted on it. The one who raised it cannot settle it, only take it back. A later message settles a point that was open.
 - A *hidden check* is something one of them planted with a known right answer, such as a fault or two clips that are the same, to see whether the other gets it right.
 - A pair is read when it has been quiet for ten minutes, at most every `AA_PAIR_READ`, and only what is new; **Read now** does it at once. It needs at least four messages, some from each side, and `AA_JUDGE=claude`. It can be wrong: click a point to read the messages.
+- *Points nobody answers.* A review is not a question, so whoever gets one tends to fix what it says and move on without a word, and the other one never learns what became of it. So a session that is handed something by the other kind is told to say, in one message, what came of each point: fixed, wrong or later. A fault Codex raised that Claude Code has still not answered after `AA_POINT_ASK` is put to it once, at most twelve at a time and every six hours. It settles them with `agent-agent points answer <numbers> fixed|wrong|later "<what changed, or why>"` (or the tool `points`), and Codex is told without being woken.
+- *Friction* counts where they got in each other's way, by day and by pair: points that were wrong, flat refusals (read from the messages, from this version on), a file one changed within half an hour of the other, and waiting for something the other had claimed. The last two are recorded for 90 days.
 
 **Memory guard** (macOS). One program that an agent starts can take all the memory within a minute, and then the whole computer goes down with every session on it. The supervisor looks every 3 seconds. When memory is short and such a program takes more than `AA_MEM_LIMIT` GB (6), or more than 60% of all there is, it is paused, the agent and you are told, and it is ended within two minutes (30 seconds when memory is critical). To let it go on: `kill -CONT <pid>`. When it is many small programs of one session that take more than that together, nothing is ended: the session is told to run fewer, and you are told. A program left running after its parent was ended is found by the session id in its environment. The agents themselves, Codex's shared server and what you start yourself are never touched.
 
@@ -277,7 +279,7 @@ or **Open dashboard** in the menu bar.
 | **Board** | the task kanban and shared facts. Four lanes that scroll by themselves; a card is its title, the last line of its note, who is on it, its project and how long it has been in its lane (a card blocked for more than a day, or in progress for more than three, says so). The six projects with the most open cards are one click away. A card with a rule down its left is a session's goal. **Reports** shows the same cards the way a scrum board reports a sprint, for all projects or one: a burndown of open cards against a steady pace to none, the cumulative flow through the four lanes, the cards finished in each of the last sprints, the lead time from added to done, who holds and who finished what, the sprint in each project and the oldest open cards. A sprint is one, two or four whole weeks ending on Sunday night, and the unit is one card (`GET /api/sprint?weeks=1|2|4&folder=`) |
 | **Resources** | who uses which GPU, node or service, grouped by box, who is waiting in line, and recent use |
 | **Rules** | what every agent has to follow, how many have read it, and who follows it |
-| **Claude and Codex** | how much each improved the other's work and how often it was right, by folder and by day, and every point with the messages it is from |
+| **Claude and Codex** | how much each improved the other's work and how often it was right, by folder and by day, where they got in each other's way, and every point with the messages it is from |
 | **Metrics** | agent work per day, how much of the time a goal was open the session actually worked, at which hours of the day the sessions work (a grid of days and hours; over 30 days, of weekdays and hours), nudges and wake-ups over time, how checks concluded, how goals ended, how long finished goals took and how many nudges they needed, what got in the way (usage limits, errors, sessions that died, wake-ups that failed, stalled goals: pick one to see when), how long sessions waited for your answer, where the work went by folder, agent or machine, the board's cards open and finished, how fast the 5-hour and weekly limits of the account in use fill, and the numbers per session. The range is in the address (`?range=7d`); how fast one session answered another's `ask`; and five histories kept from this version on: tokens used per hour or day and per session (read from the transcripts), how full the context got and how often it was compacted, how hard the GPUs of claimed boxes worked and which claims sat idle, how long cards stay in a column, and which rules were broken on which day |
 | **Digest** | the daily summary, and the last 24 hours on demand |
 | **Activity** | the full event log of the last 90 days, fifty to a page, with search and filters over all of it, including what was sent to and received from Telegram; above it, events per hour or per day, following the search and the filter |
@@ -308,6 +310,8 @@ agent-agent wake <session> [text]     # type into its terminal now
 agent-agent resume <session>          # reopen an exited session
 agent-agent board                     # facts and claimed resources
 agent-agent quota [claude|codex]      # how much of Claude's and Codex's limits is used
+agent-agent points                    # for a session: what the other kind found in its work and it has not answered
+agent-agent points answer 14,15 fixed "what changed"   # or wrong / later, and why
 agent-agent resources                 # who uses what, and who waits
 agent-agent rules                     # what every session follows
 agent-agent rules add <text> | change <number> <text> | rm <number>
@@ -454,6 +458,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_MAX_WAKES` | `12` | wake-ups in a row that the session never picks up |
 | `AA_RULE_CHECK` | `3h` | read what a session did against the rules at most this often, after it stops; `0`: only when asked |
 | `AA_PAIR_READ` | `1h` | read what a Claude Code and a Codex session wrote to each other at most this often; `0`: only when asked |
+| `AA_POINT_ASK` | `2h` | put to Claude Code what Codex found in its work and it did not answer for this long; `0`: never |
 | `AA_SWAP_AT` | `90` | the Claude or Codex account in use is low once its 5-hour or weekly limit is this full, in percent |
 | `AA_TYPE_QUIET` | `1m` | no key pressed in a session's terminal for this long: nobody is typing there, so text may be typed into it. A Claude Code session that is woken without typing waits 10 seconds at most |
 | `AA_IDLE_WAKE` | `15m` | idle this long with a goal and unchecked, then looked at and woken |
@@ -549,6 +554,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `asks.go` | a session that stops to ask what a rule already answers |
 | `rulecheck.go` | who follows the rules, from what each session did |
 | `pairs.go` | what Claude Code and Codex found in each other's work |
+| `friction.go` | points without an answer, and where the two got in each other's way |
 | `direct.go` | `ask`: a question answered in the asker's turn, and partners without a terminal |
 | `history.go` | tokens, context size, GPU use, card moves and rule verdicts over time |
 | `sprint.go` | the Board's reports: the recorded card moves as a sprint |

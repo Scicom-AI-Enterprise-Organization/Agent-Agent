@@ -150,7 +150,7 @@
 
   const settings = {
     AA_JUDGE: "claude", AA_JUDGE_MODEL: "haiku", AA_MAX_NUDGES: "25", AA_MAX_WAKES: "12",
-    AA_IDLE_WAKE: "15m", AA_RECHECK: "10m", AA_MSG_WAKE: "20s", AA_PAIR_READ: "1h", AA_RULE_CHECK: "3h", AA_SMART_WAKE: "1", AA_WAKE_MAX: "2h",
+    AA_IDLE_WAKE: "15m", AA_RECHECK: "10m", AA_MSG_WAKE: "20s", AA_PAIR_READ: "1h", AA_POINT_ASK: "2h", AA_RULE_CHECK: "3h", AA_SMART_WAKE: "1", AA_WAKE_MAX: "2h",
     AA_RESTORE: "1", AA_TARGET: "vscode", AA_VSCODE_WORKSPACE: "/Users/alex/code/shop.code-workspace",
     AA_AUTO_RESUME: "1", AA_RESUME_TEXT: "update",
   };
@@ -655,9 +655,11 @@
     [2, "codex", "claim", "31 of 40 passing counts four scenarios twice", "right", 1, "Counted once", "31 to 27 of 40", 5.4],
     [2, "claude", "idea", "Look at the page in dark mode too", "right", 0, "", "", 5.3],
     [2, "codex", "quality", "Prices jump when the page loads", "open", 0, "", "", 0.6],
+    [2, "codex", "bug", "The basket forgets its items after an hour", "later", 0, "", "", 1.6, "waits for the new login page"],
   ];
   const pairs = () => Promise.resolve({ every: "1h", can: true, busy: 0, error: "", pairs: PAIRS,
-    points: SAID.map(([p, by, kind, what, outcome, checked, changed, effect, d], i) => ({ id: i + 1, claude: PAIRS[p].claude, codex: PAIRS[p].codex, folder: PAIRS[p].folder, by, kind, what, outcome, checked: !!checked, changed, effect, msg: 2 * i + 1, reply: outcome === "open" ? 0 : 2 * i + 2, at: ago(d * 1440 + 30) })).sort((a, b) => (a.at < b.at ? 1 : -1)),
+    points: SAID.map(([p, by, kind, what, outcome, checked, changed, effect, d, note], i) => ({ id: i + 1, claude: PAIRS[p].claude, codex: PAIRS[p].codex, folder: PAIRS[p].folder, by, kind, what, outcome, checked: !!checked, changed, effect, note: note || "", msg: 2 * i + 1, reply: outcome === "open" || outcome === "later" ? 0 : 2 * i + 2, at: ago(d * 1440 + 30) })).sort((a, b) => (a.at < b.at ? 1 : -1)),
+    friction: [["refused", "codex", 1, "Releasing on 40 queries: the check is too small to show it is no worse", 2.3], ["file", "claude", 0, "src/cache.ts", 1.2], ["wait", "codex", 1, "gpu-lab:2", 4.1], ["file", "codex", 2, "tests/checkout.spec.ts", 2.4]].map(([kind, by, p, what, d]) => ({ at: ago(d * 1440), kind, by, claude: PAIRS[p].claude, codex: PAIRS[p].codex, claude_name: PAIRS[p].claude_name, codex_name: PAIRS[p].codex_name, folder: PAIRS[p].folder, what, msg: 0 })),
     tests: [{ who: "codex", passed: 7, total: 8, d: 1 }, { who: "codex", passed: 4, total: 4, d: 3 }, { who: "claude", passed: 3, total: 4, d: 2 }].map((t) => ({ claude: PAIRS[1].claude, codex: PAIRS[1].codex, folder: PAIRS[1].folder, who: t.who, passed: t.passed, total: t.total, msg: 1, at: ago(t.d * 1440) })) });
   const pairmsg = (ids) => Promise.resolve(ids.map((id) => { const x = SAID[(id - 1) >> 1], first = id % 2 === 1, by = first ? x[1] : x[1] === "codex" ? "claude" : "codex";
     return { id, from: PAIRS[x[0]][by + "_name"], at: ago(x[8] * 1440 + (first ? 30 : 5)), body: first ? x[2] + "." : (x[3] === "wrong" ? "I checked, and it is not so. " : "You are right. ") + x[5] + (x[6] ? " (" + x[6] + ")." : ".") }; }));

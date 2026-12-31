@@ -294,6 +294,16 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 	case "storage_clear": // clear what Claude Code and Codex no longer need on disk
 		return s.storageClear(ctx, a["what"])
 
+	case "points": // what the other kind of agent raised about this session's work, and what came of it
+		if !req.fromSession() {
+			return "", errors.New("points is a session's command: your view of them is the Claude and Codex page")
+		}
+		me, err := s.caller(ctx, req)
+		if err != nil {
+			return "", err
+		}
+		return s.pointsOp(ctx, me, a)
+
 	case "pairs_read": // read what Claude Code and Codex wrote to each other
 		return s.readPairsNow(ctx)
 

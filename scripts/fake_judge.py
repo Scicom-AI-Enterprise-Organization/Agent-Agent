@@ -34,7 +34,8 @@ if "Two AI coding agents work in the same folder" in prompt:   # what Claude Cod
     new = [dict(by=w, kind="bug", what=b.replace("[[POINT]]", "").strip(), msg=i, **good(answer(w, i))) for i, w, b in said if "[[POINT]]" in b]
     new.append(dict(by="claude", kind="bug", what="made up", msg=99999999, **good(0)))
     print(json.dumps({"new": new, "settled": [dict(id=int(i), **good(answer(w, 0))) for i, w in was if answer(w, 0)],
-                      "tests": [{"who": "codex", "passed": 3, "total": 4, "msg": i} for i, w, b in said if "[[TEST]]" in b]}))
+                      "tests": [{"who": "codex", "passed": 3, "total": 4, "msg": i} for i, w, b in said if "[[TEST]]" in b],
+                      "refused": [{"by": w, "what": "will not release it", "msg": i} for i, w, b in said if "[[REFUSE]]" in b]}))
     sys.exit(0)
 if "THE RULES:" in prompt:   # does a session follow the rules
     did = prompt.split("WHAT IT DID", 1)[1]

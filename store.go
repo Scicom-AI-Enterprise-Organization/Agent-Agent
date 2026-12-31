@@ -405,6 +405,7 @@ type Goal struct {
 type Message struct {
 	ID        int64
 	FromNum   int
+	FromAgent string // claude | codex; "" when no session sent it
 	FromName  string
 	Body      string
 	CreatedAt time.Time
@@ -934,7 +935,7 @@ func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, e
 	rows, err := st.db.Query(ctx, `UPDATE messages m SET delivered_at=now()
 		WHERE to_session=$1 AND delivered_at IS NULL
 		AND NOT (answers > 0 AND EXISTS (SELECT 1 FROM messages q WHERE q.id=m.answers AND q.wait_until > now()))
-		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), from_name, body, created_at, fyi, tg>0,
+		RETURNING id, coalesce((SELECT num FROM sessions WHERE id=from_session), 0), coalesce((SELECT agent FROM sessions WHERE id=from_session), ''), from_name, body, created_at, fyi, tg>0,
 			CASE WHEN asked THEN wait_until END`, sessionID)
 	if err != nil {
 		return nil, err
@@ -943,7 +944,7 @@ func (st *Store) TakeUnread(ctx context.Context, sessionID string) ([]Message, e
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.FromNum, &m.FromName, &m.Body, &m.CreatedAt, &m.FYI, &m.Phone, &m.WaitUntil); err != nil {
+		if err := rows.Scan(&m.ID, &m.FromNum, &m.FromAgent, &m.FromName, &m.Body, &m.CreatedAt, &m.FYI, &m.Phone, &m.WaitUntil); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
