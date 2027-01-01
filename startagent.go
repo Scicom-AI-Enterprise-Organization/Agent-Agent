@@ -290,25 +290,7 @@ func codexEffort(model, effort string) error {
 // handleStart tells the dialog what there is to choose from.
 func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	folders, yolo := []string{}, map[string]bool{}
-	rows, err := s.st.db.Query(ctx, `SELECT cwd, agent, mode FROM sessions WHERE machine=$1 AND cwd<>'' ORDER BY last_seen DESC NULLS LAST LIMIT 300`, s.st.Machine)
-	if err == nil {
-		seen := map[string]bool{}
-		for rows.Next() {
-			var cwd, agent, mode string
-			if rows.Scan(&cwd, &agent, &mode) != nil {
-				continue
-			}
-			if _, had := yolo[agent]; !had { // as the last one was
-				yolo[agent] = mode == "bypassPermissions"
-			}
-			if fi, err := os.Stat(cwd); !seen[cwd] && len(folders) < 12 && err == nil && fi.IsDir() {
-				folders = append(folders, home(cwd))
-			}
-			seen[cwd] = true
-		}
-		rows.Close()
-	}
+	folders, yolo := s.startDefaults(ctx, 12)
 	_, noClaude := exec.LookPath(claudeBin())
 	writeJSON(w, map[string]any{"target": s.c().Target, "folders": folders, "yolo": yolo, "claude": noClaude == nil, "codex": codexBin() != "", "codex_models": codexModels()})
 }

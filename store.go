@@ -191,6 +191,8 @@ CREATE TABLE IF NOT EXISTS tg_links (
   done        boolean NOT NULL DEFAULT false,
   at          timestamptz NOT NULL DEFAULT now()
 );
+-- the new session that was offered for it: {"agent","folder","name"}
+ALTER TABLE tg_links ADD COLUMN IF NOT EXISTS start text NOT NULL DEFAULT '';
 -- a claim can be shared, and several sessions can then hold one resource
 ALTER TABLE locks ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false;
 DO $$ BEGIN

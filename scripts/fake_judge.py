@@ -18,6 +18,12 @@ if "WHAT THE PERSON WANTS TO SAY" in prompt:   # the Send dialog's "Write it wit
         sys.exit(1)
     print(json.dumps({"message": "Written out: " + note if note else "", "why": "took the note as it is" if note else "say what to tell it"}))
     sys.exit(0)
+if "WHO IS THIS MESSAGE FOR?" in prompt:   # the answer is in the message itself: [[R {...}]]
+    said = prompt.rsplit("THE MESSAGE (", 1)[1]
+    if "[[BOOM]]" in said:
+        sys.exit(1)
+    print(said.split("[[R ", 1)[1].split("]]", 1)[0].replace("~]", "]") if "[[R " in said else json.dumps({"to": [], "sure": False}))
+    sys.exit(0)
 if "ONE AGENT STOPPED" in prompt:   # does a rule answer what it asks
     if "[[BOOM]]" in last:
         sys.exit(1)

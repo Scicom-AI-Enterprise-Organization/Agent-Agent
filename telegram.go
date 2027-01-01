@@ -206,10 +206,11 @@ var tgCommands = []map[string]string{
 
 const tgHelp = `Agent-Agent
 
-Just write. If it is not clear who it is for, tap a session.
+Just write: Claude reads who it is for and passes it on. A tap sends it elsewhere.
 #5 add streaming mode            by number
 for tiny tts, add streaming      by a few words of its name
 #5                               alone: what you write next goes to #5
+who is waiting for me?           about all of them: answered here
 all: stop using node 3           every session
 
 A session's answer comes back here. Reply to any message about a session and your reply goes to it.

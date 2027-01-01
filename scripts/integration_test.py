@@ -1716,8 +1716,9 @@ try:
             time.sleep(0.5)
         time.sleep(3)  # …and it stays that way: no wake-up, no second notice
         ok(sql("select count(*) from events where session_id='%s' and kind='wake'" % TY) == n0 and sql("select count(*) from notifications where kind='deaf' and session_id='%s'" % TY) == "1", "a session that does not react to three wake-ups is left alone, and the user is told once", (n0, sql("select kind, detail, created_at from events where session_id='%s' order by id desc limit 6" % TY)))
-        sql("delete from events where session_id='%s' and kind like 'wake%%'" % TY)
+        # it reads the message first: unread and with no wake-up on record, the next tick would wake it again
         ty("PostToolUse", tool_name="Read", tool_input={}); ty("Stop", last_assistant_message="ok")
+        sql("delete from events where session_id='%s' and kind like 'wake%%'" % TY)
         sql("update sessions set last_wake=null where id='%s'" % TY)
         time.sleep(3.2)
         waiter("four", 4)

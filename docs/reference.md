@@ -236,13 +236,20 @@ Settings → Telegram:
 
 You are told when a session needs you (with its question), when a goal stalls or finishes, when a permission prompt has waited two minutes, when a session hits a usage limit or exits with its goal unfinished, and you get the daily digest. Choose which in Settings.
 
-**Just write.** Your message reaches a session, which wakes up if it was idle, and **its answer comes back to the chat**. Say who it is for in any of these ways:
+**Just write.** Claude reads your message against what every open session works on and said last, and passes it on in your own words. The session wakes up if it was idle, and **its answer comes back to the chat**.
+
+- Each message it placed has a button, **Not for it? Choose another**: the message is taken back, or the first session is told to drop it if it has read it already.
+- Work in separate parts goes to up to four sessions, each told which part is its own.
+- A question about all of them, such as *who is waiting for me?*, is answered in the chat.
+- Work no open session fits gets an offer to open a new one in the right folder. Only your tap opens it.
+- When it is not clear, you get a button per session, the likeliest first. Tap one, or answer `#5`.
+
+To say yourself who it is for:
 
 - reply to any message about a session
 - `#5 add streaming mode`, by number
 - `for tiny tts, add streaming mode`, by a few words of its name, or `checkout: use staging`
 - `#5` alone: what you write next goes to #5, until half an hour passes without a message or you send `/stop`
-- nothing: you get a button per session, the likeliest first. Tap one, or answer `#5`
 
 `all: …` goes to every session. When a session says a background job is still running, what it says at the end comes to the chat too. If you go on at the computer, its answers stay there. Only text gets through, no voice notes or pictures.
 
@@ -258,6 +265,8 @@ You are told when a session needs you (with its question), when a goal stalls or
 /rule <text>             add one
 /digest                  the last 24 hours
 ```
+
+Choosing the session needs `AA_JUDGE=claude`; it is one short call to Sonnet per message that does not say who it is for. Without it you are asked each time.
 
 The token stays in `~/.agent-agent/env` on your machine and is never shown in the dashboard. What a session asks, goal texts and the digest pass through Telegram's servers.
 
@@ -527,6 +536,7 @@ make dist     # macOS and Linux binaries in dist/
 make ping     # claude-ping by itself for Linux, to copy to a box
 PGPORT=5434 python3 scripts/integration_test.py ./agent-agent   # two supervisors, one scratch database, a stand-in Telegram
 PGPORT=5434 python3 scripts/accounts_test.py ./agent-agent      # low accounts, and switching Claude and Codex, with stand-ins for both
+PGPORT=5434 python3 scripts/telegram_test.py ./agent-agent      # who a Telegram message goes to
 PGPORT=5434 python3 scripts/trim_test.py ./agent-agent          # Codex's logs kept small, old conversations deleted
 PGPORT=5434 python3 scripts/memory_test.py ./agent-agent        # the memory guard, on programs of 300 MB (macOS)
 PGPORT=5434 python3 scripts/browser_test.py ./agent-agent       # clicks the dashboard's buttons in headless Chrome (needs node)
@@ -565,7 +575,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `limits.go` | caps on speed and requests, and who uses how much of them |
 | `gpus.go` | GPU boxes: one name each, and what `nvidia-smi` says runs on them |
 | `ping/`, `cmd/claude-ping` | claude-ping: remote boxes over one lasting SSH connection; the second is the binary by itself |
-| `telegram.go`, `telegram_chat.go`, `digest.go` | the bot, notifications, the daily digest |
+| `telegram.go`, `telegram_chat.go`, `telegram_route.go`, `digest.go` | the bot, notifications, the daily digest |
 | `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
 | `metrics.go`, `insight.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |
 | `ops.go`, `client.go` | the operations behind the MCP tools, CLI, dashboard, menu bar and Telegram |

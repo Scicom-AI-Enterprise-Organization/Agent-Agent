@@ -296,18 +296,28 @@ func (s *Server) tgText(ctx context.Context, cfg Config, text string, from, aske
 			to, body = []*Session{x}, text
 		}
 	}
-	if len(to) == 0 { // fine when exactly one session is waiting on you
+	routed := false
+	if len(to) != 1 { // it names nobody, or a few words that fit several: Claude reads who it is for
+		first, read, done := s.tgRouted(ctx, cfg, orText(body, text), from, live)
+		if done {
+			return
+		}
+		if routed = read; len(first) > 0 {
+			to = first
+		}
+	}
+	if len(to) == 0 && !routed { // it could not be asked: fine when exactly one session is waiting on you, and no other is named
 		var waiting []*Session
 		for _, x := range live {
 			if g, _ := st.LastGoal(ctx, x.ID); g != nil && g.Status == "blocked" {
 				waiting = append(waiting, x)
 			}
 		}
-		if len(waiting) == 1 {
+		if len(waiting) == 1 && likely(text, live, nil, waiting[0].ID)[0] == waiting[0] {
 			to = waiting
 		}
 	}
-	if len(to) == 1 {
+	if len(to) == 1 && !routed {
 		out, _ := s.tgDeliver(ctx, to[0], body, from)
 		send(out, to[0].ID, nil)
 		return
@@ -339,6 +349,10 @@ func (s *Server) tgTap(ctx context.Context, cfg Config, tapID, data string, msg 
 			x = l
 		}
 	}
+	if act == "new" {
+		toast = s.tgStart(ctx, cfg, msg)
+		return
+	}
 	if id == "more" {
 		var text string
 		_ = st.db.QueryRow(ctx, `SELECT text FROM tg_links WHERE message_id=$1`, msg).Scan(&text)
@@ -351,6 +365,8 @@ func (s *Server) tgTap(ctx context.Context, cfg Config, tapID, data string, msg 
 		return
 	}
 	switch act {
+	case "mv":
+		toast = s.tgMove(ctx, cfg, msg, x)
 	case "talk":
 		st.Event(ctx, x.ID, "telegram_received", "talk to "+x.Tag())
 		out := s.talkTo(ctx, x)
