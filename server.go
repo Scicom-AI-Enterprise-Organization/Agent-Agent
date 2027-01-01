@@ -141,7 +141,14 @@ func runServe(cfg Config) error {
 	go s.telegram(ctx)
 	log.Printf("agent-agent %s on %s (judge=%s)", version, cfg.Addr, cfg.Judge)
 	<-ctx.Done()
-	return s.srv.Shutdown(context.Background())
+	// what is under way gets a moment to finish, but not the minutes an ask can take: nobody else is
+	// answered meanwhile
+	end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.srv.Shutdown(end); err != nil {
+		return s.srv.Close()
+	}
+	return nil
 }
 
 // ---------------- hooks ----------------

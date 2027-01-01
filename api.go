@@ -27,7 +27,7 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
   const json = async (r) => { if (r.status === 401) { location.replace("/login.html"); throw new Error("not signed in"); } if (!r.ok) throw new Error((await r.text()) || r.statusText); return r.json(); };
   window.AA = {
     live: true,
-    state: () => fetch("/api/state", { cache: "no-store" }).then(json),
+    state: () => fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(20000) }).then(json),
     op: (op, args) => fetch("/op", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op, args: args || {} }) }).then(json),
     saveSettings: (kv) => fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(kv) }).then(json),
     metrics: (range) => fetch("/api/metrics?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),

@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     var item: NSStatusItem!
     let menu = NSMenu()
     var timer: Timer?
+    var misses = 0
     var state: [String: Any]?
     var accts: [String: Any]?
     var acctsAt = Date.distantPast
@@ -104,6 +105,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             let due = Date().timeIntervalSince(self.acctsAt) > 30
             if due { ac = self.request("/api/accounts") }
             DispatchQueue.main.async {
+                // one missed answer is a restart or a busy computer, not a dead supervisor
+                self.misses = st == nil ? self.misses + 1 : 0
+                if st == nil && self.misses < 3 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.refresh() }
+                    return
+                }
                 self.state = st
                 if due { self.acctsAt = Date(); self.accts = st == nil ? nil : ac }
                 self.drawIcon()

@@ -962,15 +962,27 @@
   });
 
   /* ── Data loop ── every page registers one render(state); it re-runs on refresh and after actions. */
-  let renderPage = null, failed = false, linked = false;
+  let renderPage = null, linked = false, misses = 0, lastAt = 0;
+  // One missed answer is a restart of a second or a busy computer: ask again soon, and only then say
+  // so. It is said above the page, which keeps what it shows and goes on by itself after that.
+  function down(e) {
+    const main = $("main.page");
+    misses++;
+    if (window.AA && AA.live && misses < 5) setTimeout(() => { if (misses) refresh(); }, 1000);
+    if (!main || (STATE && misses < 4)) return;
+    let n = $("#sup-down");
+    if (!n) { n = document.createElement("div"); n.id = "sup-down"; main.prepend(n); }
+    const long = misses >= 4;
+    n.className = "notice" + (long ? " bad" : "");
+    n.innerHTML = `${icon(long ? "triangle-alert" : "refresh-cw")}<div><strong>${long ? "The supervisor is not answering." : "Connecting to the supervisor…"}</strong>${long ? ` ${esc(e.message)}<div class="hint" style="margin-top:4px">${STATE ? `This page shows what it said at ${esc(new Date(lastAt).toTimeString().slice(0, 5))}. ` : ""}It goes on by itself once the supervisor answers. If this stays, start it with <code>agent-agent install</code>.</div>` : ""}</div>`;
+  }
   async function refresh() {
     try {
       STATE = await AA.state();
-      failed = false;
+      misses = 0; lastAt = Date.now();
+      $("#sup-down")?.remove();
     } catch (e) {
-      if (!failed) { failed = true; STATE = STATE || null; }
-      const main = $("main.page");
-      if (!STATE && main) { main.innerHTML = `<div class="notice bad">${icon("triangle-alert")}<div><strong>The supervisor is not answering.</strong> ${esc(e.message)}<div class="hint" style="margin-top:4px">Start it with <code>agent-agent serve</code>, or run <code>./install.sh</code> so launchd keeps it up.</div></div></div>`; }
+      down(e);
       renderSidebar(); renderTopbar(); renderTabbar(); setTheme(document.documentElement.dataset.theme || "light");
       return;
     }

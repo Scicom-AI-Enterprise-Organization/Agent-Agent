@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -80,7 +81,14 @@ func runHook(cfg Config, args []string) {
 		req.Host = hostApp(req.PID) // once per session is enough
 	}
 	var out map[string]any
-	if err := post(cfg, "/hook", req, timeout, &out); err != nil || len(out) == 0 {
+	err := post(cfg, "/hook", req, timeout, &out)
+	// A restart takes a second or so. What a tool call says is said again by the next one; the start
+	// and the end of a turn are not.
+	for i := 0; i < 12 && errors.Is(err, syscall.ECONNREFUSED) && probe.Event != "PreToolUse" && probe.Event != "PostToolUse"; i++ {
+		time.Sleep(250 * time.Millisecond)
+		err = post(cfg, "/hook", req, timeout, &out)
+	}
+	if err != nil || len(out) == 0 {
 		return
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(out)

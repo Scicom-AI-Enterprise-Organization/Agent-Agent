@@ -12,7 +12,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 BIN = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUPS = [["session page", "rules page"], ["send dialog", "messages page", "claude and codex page"],  # the page lists what the dialog sent
-          ["new agent", "claude accounts"], ["activity page", "folders"], ["sessions page", "goals page"], ["task board", "storage", "resources page", "rename"], ["sessions map", "metrics page"]]
+          ["new agent", "claude accounts"], ["activity page", "folders"], ["sessions page", "goals page", "supervisor away"], ["task board", "storage", "resources page", "rename"], ["sessions map", "metrics page"]]
 if len(sys.argv) < 3:
     runs = [subprocess.Popen([sys.executable, os.path.abspath(__file__), BIN, str(i)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for i in range(len(GROUPS))]
     outs = [r.communicate()[0] for r in runs]
@@ -628,6 +628,36 @@ try:
         v, log = browse("resources.html", ROWS, REL, CONFIRM, ROWS)
         ok("EXCEPTION" not in log and v[:1] == ["gpu-1024:0-3,b300-node4:0,2 / 1"], "the claim is on the Resources page, which the sidebar links to", (v, log))
         ok(v[3:4] == ["b300-node4:0,2 / 1"] and sql("select count(*) from locks") == "0", "Release lets it go", (v, sql("select resource from locks")))
+
+    if section("supervisor away"):
+        import http.server, threading
+        class Gate(http.server.BaseHTTPRequestHandler):  # passes everything on, except what it is told to miss
+            misses = 0
+            def log_message(self, *a): pass
+            def do_GET(self):
+                if self.path == "/api/state":
+                    Gate.misses -= 1
+                    if Gate.misses >= 0:
+                        return self.send_error(503, "restarting")
+                try: r = urllib.request.urlopen(URL + self.path, timeout=20)
+                except urllib.error.HTTPError as e: r = e
+                b = r.read(); self.send_response(r.status); self.send_header("Content-Type", r.headers.get("Content-Type", "")); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        gate = http.server.ThreadingHTTPServer(("127.0.0.1", PORT + 20), Gate); threading.Thread(target=gate.serve_forever, daemon=True).start()
+        def through(page, *steps):
+            out = subprocess.run(["node", os.path.join(HERE, "cdp.mjs"), "http://127.0.0.1:%d/%s" % (PORT + 20, page)] + list(steps), capture_output=True, text=True)
+            return [json.loads(l.split(": ", 1)[1]) for l in out.stdout.splitlines() if l.startswith("step ")], out.stdout + out.stderr
+        SAYS = "(() => (document.querySelector('#sup-down') || {}).textContent || 'nothing')()"
+        for page, there in (("rules.html", "#facts"), ("index.html", "#tabs"), ("settings.html", "#s-goal")):
+            Gate.misses = 2
+            v, log = through(page, SAYS, "(() => { const e = document.querySelector('%s'); return e && e.textContent.trim().length > 3 ? 'drawn' : 'empty' })()" % there)
+            ok("EXCEPTION" not in log and v == ["nothing", "drawn"], page + " opened during a restart draws itself once the supervisor answers", (v, log[-500:]))
+        MISS = "(async () => { window.__tabs = document.querySelector('#tabs').textContent; window.fetch = ((f, k) => (u, o) => String(u).includes('/api/state') && k-- > 0 ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o))(window.fetch, %d); document.dispatchEvent(new Event('aa-changed')); const end = Date.now() + %d; while (Date.now() < end && !document.querySelector('#sup-down')) await new Promise((r) => setTimeout(r, 50)); return ((document.querySelector('#sup-down') || {}).textContent || 'nothing') + ' / ' + (document.querySelector('#tabs').textContent === window.__tabs ? 'page kept' : 'page lost'); })()"
+        BACK = "(async () => { const end = Date.now() + 12000; while (Date.now() < end && document.querySelector('#sup-down')) await new Promise((r) => setTimeout(r, 50)); return document.querySelector('#sup-down') ? 'still there' : 'gone'; })()"
+        v, log = browse("index.html", MISS % (1, 2500))
+        ok("EXCEPTION" not in log and v == ["nothing / page kept"], "one missed answer is not worth a word", (v, log[-300:]))
+        v, log = browse("index.html", MISS % (6, 9000), BACK)
+        ok("EXCEPTION" not in log and v[:1] and "not answering" in v[0] and "what it said at" in v[0] and "page kept" in v[0] and v[1:2] == ["gone"], "after four it says so above the page, and takes it back when there is an answer", (v, log[-300:]))
+        gate.shutdown()
 
     if section("rename"):
         RN = "(() => { const b = document.querySelector('#rows tr[data-href*=\"%s\"] .rn-btn'); if (!b) return 'no rename button'; b.click(); const m = document.querySelector('.scrim:not([hidden])'); if (!m) return 'no dialog'; const ideas = [...m.querySelectorAll('[data-idea]')].map((x) => x.textContent).join(','); m.querySelector('#rn').value = 'click-renamed'; m.querySelector('[data-go]').click(); return ideas; })()" % SID
