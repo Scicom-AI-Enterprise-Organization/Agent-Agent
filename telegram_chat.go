@@ -24,6 +24,7 @@ var (
 	reTGNum   = regexp.MustCompile(`(?is)^(?:(?:for|to|ask|tell)\s+)?[@#]\s*(\d{1,6})\b[\s,:.\-]*(.*)$`)
 	reTGNum2  = regexp.MustCompile(`(?s)^(\d{1,6})\s*:\s*(.*)$`)
 	reTGFor   = regexp.MustCompile(`(?is)^(for|to|ask|tell)\s+(.+)$`)
+	reTGStop  = regexp.MustCompile(`(?i)^/stop(@\S+)?$`)
 	reTGWords = regexp.MustCompile(`[\p{L}\p{N}]+`)
 )
 
@@ -160,8 +161,8 @@ func likely(text string, live, first []*Session, last string) []*Session {
 			score[x.ID] += 5
 		}
 	}
-	for _, x := range first {
-		score[x.ID] += 1000
+	for i, x := range first { // in the order they were given
+		score[x.ID] += 1000 * (len(first) - i)
 	}
 	out := append([]*Session{}, live...)
 	sort.SliceStable(out, func(a, b int) bool {
@@ -199,10 +200,19 @@ func (s *Server) tgLink(ctx context.Context, msg int64, sid, text string) {
 // tgDeliver gives a message to a session as the human's, and says how it went. from is the human's
 // own Telegram message, so that a reply to it finds the session too.
 func (s *Server) tgDeliver(ctx context.Context, x *Session, text string, from int64) (string, bool) {
-	if _, err := s.op(ctx, opReq{Op: "send", Args: map[string]string{"to": x.ID, "message": text, "via": "telegram"}}); err != nil {
-		return "✗ " + err.Error(), false
+	out, id := s.tgDeliverID(ctx, x, text, from)
+	return out, id > 0
+}
+
+// tgDeliverID also gives the id the message got, 0 when it did not go.
+func (s *Server) tgDeliverID(ctx context.Context, x *Session, text string, from int64) (string, int64) {
+	args := map[string]string{"to": x.ID, "message": text, "via": "telegram"}
+	if _, err := s.op(ctx, opReq{Op: "send", Args: args}); err != nil {
+		return "✗ " + err.Error(), 0
 	}
+	id, _ := strconv.ParseInt(args["id"], 10, 64)
 	s.st.Event(ctx, x.ID, "telegram_received", head(oneLine(text), 160))
+	s.tgSaid(ctx, x.ID, "gave it to "+x.Tag()+": "+head(text, 160))
 	s.st.SetKV(ctx, "tg_last", x.ID)
 	s.tgLink(ctx, from, x.ID, "")
 	how := "It is working and reads this at its next step."
@@ -214,7 +224,7 @@ func (s *Server) tgDeliver(ctx context.Context, x *Session, text string, from in
 	case x.Status != "busy":
 		how = "Waking it up."
 	}
-	return "→ " + x.Tag() + "\n" + how + " Its answer comes here.", true
+	return "→ " + x.Tag() + "\n" + how + " Its answer comes here.", max(id, 1)
 }
 
 // talking: the session chosen with "#5" alone, while that lasts.
@@ -236,10 +246,12 @@ func (s *Server) talkTo(ctx context.Context, x *Session) string {
 	return "Now talking to " + x.Tag() + ". What you write goes to it, until 30 minutes pass without a message. /stop ends it."
 }
 
+// asksMore: a message that names a session, and also wants something the chat does itself.
+var asksMore = regexp.MustCompile(`(?i)\b(open|start|create|spawn|launch|make|new|buka)\b.{0,40}\b(agents?|codex|claude|sessions?)\b`)
+
 // tgText handles a message that is not a command and not a reply to something about a session.
-// asked is the question it replies to, if it does.
-func (s *Server) tgText(ctx context.Context, cfg Config, text string, from, asked int64) {
-	st := s.st
+func (s *Server) tgText(ctx context.Context, cfg Config, in tgIn) {
+	st, text, from, asked := s.st, in.text, in.from, in.asked
 	send := func(t string, sid string, markup map[string]any) int64 {
 		id, _ := tgSendWith(ctx, cfg, cfg.TGChat, t, 0, markup)
 		if sid != "" {
@@ -252,11 +264,15 @@ func (s *Server) tgText(ctx context.Context, cfg Config, text string, from, aske
 		send("✗ "+err.Error(), "", nil)
 		return
 	}
-	if len(live) == 0 {
-		send("No session is running, so nobody can read that.", "", nil)
+	if text == "/stop" { // in line with the messages, so that it ends what they began
+		st.SetKV(ctx, "tg_talk", "")
+		send("Done. I read your next message again myself.", "", nil)
 		return
 	}
 	to, body, all := addressed(text, live)
+	if len(to) > 0 && !reTGNum.MatchString(text) && cfg.Judge == "claude" && asksMore.MatchString(text) {
+		to, body = nil, text
+	}
 	if m := reTGNum.FindStringSubmatch(text); m != nil && len(to) == 0 {
 		send("No running session is #"+m[1]+". /ls lists them.", "", nil)
 		return
@@ -265,6 +281,10 @@ func (s *Server) tgText(ctx context.Context, cfg Config, text string, from, aske
 		to, body = best(text, live), ""
 	}
 	if all && body != "" {
+		var ok bool
+		if ctx, ok = s.tgTaken(ctx, cfg, in.row); !ok {
+			return
+		}
 		out, err := s.op(ctx, opReq{Op: "send", Args: map[string]string{"to": "all", "message": body}})
 		if err != nil {
 			out = "✗ " + err.Error()
@@ -273,11 +293,18 @@ func (s *Server) tgText(ctx context.Context, cfg Config, text string, from, aske
 		send(out, "", nil)
 		return
 	}
+	talk := s.talking(ctx, live)
+	if len(to) == 1 || len(to) == 0 && talk != nil { // from here on nothing waits for a model
+		var ok bool
+		if ctx, ok = s.tgTaken(ctx, cfg, in.row); !ok {
+			return
+		}
+	}
 	if len(to) == 1 && body == "" { // only who: for the text that is waiting for that, or for what comes next
 		var q int64
 		var kept string
 		_ = st.db.QueryRow(ctx, `UPDATE tg_links SET done=true WHERE message_id=(SELECT message_id FROM tg_links
-			WHERE text<>'' AND NOT done AND (message_id=$1 OR ($1=0 AND at > now()-$2::interval)) ORDER BY at DESC, message_id DESC LIMIT 1)
+			WHERE text<>'' AND NOT done AND (message_id=$1 OR ($1=0 AND at > now()-$2::interval)) ORDER BY at DESC, message_id DESC LIMIT 1) AND NOT done
 			RETURNING message_id, text`, asked, fmt.Sprintf("%d seconds", int(tgAskText.Seconds()))).Scan(&q, &kept)
 		if kept == "" {
 			st.Event(ctx, to[0].ID, "telegram_received", head(oneLine(text), 160))
@@ -290,16 +317,24 @@ func (s *Server) tgText(ctx context.Context, cfg Config, text string, from, aske
 		send(out, to[0].ID, nil)
 		return
 	}
-	if len(to) == 0 {
-		if x := s.talking(ctx, live); x != nil {
-			_ = s.talkTo(ctx, x) // it lasts from the latest message
-			to, body = []*Session{x}, text
-		}
+	if len(to) == 0 && talk != nil {
+		_ = s.talkTo(ctx, talk) // it lasts from the latest message
+		to, body = []*Session{talk}, text
 	}
-	routed := false
+	routed, ask := false, ""
 	if len(to) != 1 { // it names nobody, or a few words that fit several: Claude reads who it is for
-		first, read, done := s.tgRouted(ctx, cfg, orText(body, text), from, live)
-		if done {
+		in.text = orText(body, text)
+		first, q, read, done := s.tgRouted(ctx, cfg, in, live)
+		if done || ctx.Err() != nil { // stopped while it was read: it is read again at the next start
+			return
+		}
+		var ok bool
+		if ctx, ok = s.tgTaken(ctx, cfg, in.row); !ok {
+			return
+		}
+		ask = q
+		if len(live) == 0 {
+			send(orText(ask, "No session is running, so nobody can read that."), "", nil)
 			return
 		}
 		if routed = read; len(first) > 0 {
@@ -326,7 +361,9 @@ func (s *Server) tgText(ctx context.Context, cfg Config, text string, from, aske
 	if body == "" {
 		body = text
 	}
-	id := send("Who is that for? Tap one, or answer with its number, like #5.", "", tgButtons("to", likely(text, live, to, st.KV(ctx, "tg_last")), 6))
+	ask = strings.TrimSpace(ask + "\nWho is that for? Tap one, or answer with its number, like #5.")
+	s.tgSaid(ctx, "", ask)
+	id := send(ask, "", tgButtons("to", likely(text, live, to, st.KV(ctx, "tg_last")), 6))
 	s.tgLink(ctx, id, "", body)
 }
 
@@ -348,6 +385,10 @@ func (s *Server) tgTap(ctx context.Context, cfg Config, tapID, data string, msg 
 		if l.ID == id {
 			x = l
 		}
+	}
+	if act == "do" {
+		toast = s.tgHeldGo(ctx, cfg, msg, live)
+		return
 	}
 	if act == "new" {
 		toast = s.tgStart(ctx, cfg, msg)

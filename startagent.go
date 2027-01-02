@@ -22,7 +22,8 @@ import (
 
 type startWant struct {
 	Agent, Cwd, Model, Effort, Name, Prompt string
-	Yolo                                    bool // never asks for permission
+	ID                                      string // its id, when it is wanted before; a Claude Code session then has it
+	Yolo                                    bool   // never asks for permission
 }
 
 var (
@@ -123,7 +124,7 @@ func (s *Server) startAgent(ctx context.Context, w startWant) (string, error) {
 			return "", fmt.Errorf("name %q is taken by another live session", w.Name)
 		}
 	}
-	id := newUUID()
+	id := orText(w.ID, newUUID())
 	runDir := filepath.Join(cfg.Home, "run")
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return "", err
@@ -153,7 +154,7 @@ func (s *Server) startAgent(ctx context.Context, w startWant) (string, error) {
 	if cfg.Target == "vscode" {
 		bringVSCode()
 	}
-	go s.awaitStart(context.WithoutCancel(ctx), w, id, pidFile)
+	go s.awaitStart(context.WithoutCancel(ctx), w, id, time.Now())
 	on := strings.TrimSpace(w.Model + " " + w.Effort)
 	if on != "" {
 		on = " on " + on
@@ -162,9 +163,9 @@ func (s *Server) startAgent(ctx context.Context, w startWant) (string, error) {
 }
 
 // awaitStart waits for the new session to report in, gives it its name and puts the start on record.
-func (s *Server) awaitStart(ctx context.Context, w startWant, id, pidFile string) {
+func (s *Server) awaitStart(ctx context.Context, w startWant, id string, since time.Time) {
+	pidFile := filepath.Join(s.c().Home, "run", id+".pid")
 	defer os.Remove(pidFile)
-	since := time.Now()
 	for time.Since(since) < 15*time.Minute { // it may first ask whether the folder is trusted
 		time.Sleep(time.Second)
 		sid := ""
@@ -178,6 +179,7 @@ func (s *Server) awaitStart(ctx context.Context, w startWant, id, pidFile string
 		if sid == "" {
 			continue
 		}
+		s.arrived.Store(id, sid)
 		if w.Name != "" {
 			if err := s.st.Rename(ctx, sid, w.Name); err != nil {
 				log.Printf("start: name %s: %v", w.Name, err)

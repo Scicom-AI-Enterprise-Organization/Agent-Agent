@@ -192,7 +192,7 @@ Also: a daily backup you can restore from Settings, and a phone layout (`agent-a
 
 ## Away from the desk
 
-- **Telegram:** you are told when a session needs you. Just write back: it finds the session your message is for, and the answer comes to the chat. [Set it up](docs/reference.md#telegram)
+- **Telegram:** you are told when a session needs you. Just talk to it: ask how things stand, think something over, give work, have new agents opened. It finds the session a message is for, and the answer comes to the chat. [Set it up](docs/reference.md#telegram)
 - **New agent:** start a Claude Code or Codex session from the dashboard, with its folder, model and effort. It opens in VS Code, Terminal or tmux.
 - **After a restart:** open sessions are reopened. Ones stopped by a network error or a usage limit carry on when they can.
 - **More machines:** install it on a GPU box with the same database, and its sessions show up next to yours. [How](docs/reference.md#more-than-one-machine)

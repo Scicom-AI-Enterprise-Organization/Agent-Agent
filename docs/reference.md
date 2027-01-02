@@ -236,13 +236,16 @@ Settings → Telegram:
 
 You are told when a session needs you (with its question), when a goal stalls or finishes, when a permission prompt has waited two minutes, when a session hits a usage limit or exits with its goal unfinished, and you get the daily digest. Choose which in Settings.
 
-**Just write.** Claude reads your message against what every open session works on and said last, and passes it on in your own words. The session wakes up if it was idle, and **its answer comes back to the chat**.
+**Just talk.** You have a conversation with the supervisor. It knows what every session works on and said last, and remembers the chat of the last two days. It works out whether your message is for it or for a session.
 
-- Each message it placed has a button, **Not for it? Choose another**: the message is taken back, or the first session is told to drop it if it has read it already.
-- Work in separate parts goes to up to four sessions, each told which part is its own.
-- A question about all of them, such as *who is waiting for me?*, is answered in the chat.
-- Work no open session fits gets an offer to open a new one in the right folder. Only your tap opens it.
-- When it is not clear, you get a button per session, the likeliest first. Tap one, or answer `#5`.
+- **Ask and discuss:** *what should I look at first?*, *how did the last training go?*, *which of the two would you pick?* It answers in the chat, and looks into a session's conversation, the task board, the resources, the quota or the last 24 hours first when it needs to.
+- **Give work:** it is passed on in your own words, the session wakes up if it was idle, and **its answer comes back to the chat**. When your words need the chat to make sense (*ok, tell it to do that*), it writes them out, shows you what it wrote, and the session sees your own words under it.
+- **Open agents:** *open a codex in Shop on high to review the cart page*. It opens at once, with its work, in a folder your sessions worked in, one beside it, or a new one there. For work no open session fits it offers one, with a button. Up to four at a time.
+- **Run things:** set, pause, resume, finish or drop a goal, change a model or effort, compact, rename, open a session again that closed lately, add a card or a rule.
+
+Each message it placed has a button, **Not for it? Choose another**: the message is taken back, or the first session is told to drop it if it has read it already. When it is not clear who a message is for, it asks, with a button per session.
+
+What sessions write is in front of it when it answers, and must not be able to give orders. So whatever it is about to do is first held against what you wrote, in a separate check that sees no session's words. If you did not ask for it, you get a **Yes, do it** button instead. It has no shell and no files, and cannot set a check command, switch accounts, change or remove rules, or answer permission prompts.
 
 To say yourself who it is for:
 
@@ -266,9 +269,9 @@ To say yourself who it is for:
 /digest                  the last 24 hours
 ```
 
-Choosing the session needs `AA_JUDGE=claude`; it is one short call to Sonnet per message that does not say who it is for. Without it you are asked each time.
+Talking needs `AA_JUDGE=claude`. An answer is one call through your own `claude` login, two or three when it looks something up, and one more before it does something. Choose the model in Settings (Sonnet unless you change it). Without it you are asked who each message is for.
 
-The token stays in `~/.agent-agent/env` on your machine and is never shown in the dashboard. What a session asks, goal texts and the digest pass through Telegram's servers.
+The token stays in `~/.agent-agent/env` on your machine and is never shown in the dashboard. What a session asks, what is said in the chat, goal texts and the digest pass through Telegram's servers.
 
 ## Dashboard
 
@@ -482,6 +485,7 @@ Stored in `~/.agent-agent/env` on each machine, editable from the dashboard, the
 | `AA_DIGEST_AT` | `08:00` | when the daily digest is written; empty = never |
 | `AA_TELEGRAM_TOKEN` | | bot token; empty = Telegram off |
 | `AA_TELEGRAM_CHAT` | | the paired chat, set by pairing |
+| `AA_TELEGRAM_MODEL` | `sonnet` | the model you talk to in the chat |
 | `AA_TELEGRAM_NOTIFY` | all | which of `blocked,stalled,done,permission,limited,swap,dead,digest` are sent |
 
 ### Backup
@@ -536,7 +540,7 @@ make dist     # macOS and Linux binaries in dist/
 make ping     # claude-ping by itself for Linux, to copy to a box
 PGPORT=5434 python3 scripts/integration_test.py ./agent-agent   # two supervisors, one scratch database, a stand-in Telegram
 PGPORT=5434 python3 scripts/accounts_test.py ./agent-agent      # low accounts, and switching Claude and Codex, with stand-ins for both
-PGPORT=5434 python3 scripts/telegram_test.py ./agent-agent      # who a Telegram message goes to
+PGPORT=5434 python3 scripts/telegram_test.py ./agent-agent      # talking in Telegram, and who a message goes to
 PGPORT=5434 python3 scripts/trim_test.py ./agent-agent          # Codex's logs kept small, old conversations deleted
 PGPORT=5434 python3 scripts/memory_test.py ./agent-agent        # the memory guard, on programs of 300 MB (macOS)
 PGPORT=5434 python3 scripts/browser_test.py ./agent-agent       # clicks the dashboard's buttons in headless Chrome (needs node)
@@ -575,7 +579,7 @@ AA_ADDR=127.0.0.1:7799 AA_DSN='postgres:///agent_agent_dev?host=/tmp' ./agent-ag
 | `limits.go` | caps on speed and requests, and who uses how much of them |
 | `gpus.go` | GPU boxes: one name each, and what `nvidia-smi` says runs on them |
 | `ping/`, `cmd/claude-ping` | claude-ping: remote boxes over one lasting SSH connection; the second is the binary by itself |
-| `telegram.go`, `telegram_chat.go`, `telegram_route.go`, `digest.go` | the bot, notifications, the daily digest |
+| `telegram.go`, `telegram_chat.go`, `telegram_route.go`, `telegram_talk.go`, `digest.go` | the bot, notifications, the daily digest |
 | `machines.go`, `linux.go` | several supervisors on one database; Linux install and tmux |
 | `metrics.go`, `insight.go`, `timeline.go`, `views.go`, `api.go` | the dashboard API and the embedded pages |
 | `ops.go`, `client.go` | the operations behind the MCP tools, CLI, dashboard, menu bar and Telegram |

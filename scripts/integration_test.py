@@ -490,7 +490,7 @@ try:
     tgmsg(27, "#%s" % bnum)
     ok(until(lambda: got(V, "which one is quicker")) and until(lambda: len(sent()) > seen + 1), "a number alone answers the question")
     seen = len(sent()); tgmsg(28, "#%s" % bnum)
-    ok(until(lambda: len(sent()) > seen) and "Now talking to" in sent()[-1]["text"], "a number alone, with nothing waiting, starts a talk", sent()[-1])
+    ok(until(lambda: any("Now talking to" in m["text"] for m in sent()[seen:])), "a number alone, with nothing waiting, starts a talk", sent()[-1])
     tgmsg(29, "and now without a name")
     ok(until(lambda: got(V, "and now without a name")), "what follows goes to the same session")
     tgmsg(30, "/stop"); until(lambda: "I ask again" in sent()[-1]["text"])

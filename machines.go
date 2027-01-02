@@ -158,5 +158,6 @@ func (s *Server) prune(ctx context.Context) {
 	_ = s.st.Exec(ctx, `DELETE FROM samples WHERE at < now() - interval '40 days'`)
 	_ = s.st.Exec(ctx, `DELETE FROM commands WHERE created_at < now() - interval '2 days'`)
 	_ = s.st.Exec(ctx, `DELETE FROM notifications WHERE created_at < now() - interval '30 days'`)
+	_ = s.st.Exec(ctx, `DELETE FROM tg_chat WHERE at < now() - interval '30 days'`)
 	_ = s.st.Exec(ctx, `DELETE FROM events WHERE created_at < now() - interval '90 days'`)
 }

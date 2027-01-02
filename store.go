@@ -193,6 +193,24 @@ CREATE TABLE IF NOT EXISTS tg_links (
 );
 -- the new session that was offered for it: {"agent","folder","name"}
 ALTER TABLE tg_links ADD COLUMN IF NOT EXISTS start text NOT NULL DEFAULT '';
+-- and the very message it became (sent), and your own message in the chat (src): for taking it back
+ALTER TABLE tg_links ADD COLUMN IF NOT EXISTS sent bigint NOT NULL DEFAULT 0;
+ALTER TABLE tg_links ADD COLUMN IF NOT EXISTS src bigint NOT NULL DEFAULT 0;
+-- the conversation in Telegram: what you wrote, and what was answered or done ('me').
+-- state: 1 waits to be read, 2 is being carried out, 0 done
+CREATE TABLE IF NOT EXISTS tg_chat (
+  id          bigserial PRIMARY KEY,
+  at          timestamptz NOT NULL DEFAULT now(),
+  chat        text NOT NULL DEFAULT '',
+  who         text NOT NULL,
+  session_id  text NOT NULL DEFAULT '',
+  text        text NOT NULL,
+  msg         bigint NOT NULL DEFAULT 0,
+  asked       bigint NOT NULL DEFAULT 0,
+  quote       text NOT NULL DEFAULT '',
+  state       smallint NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS tg_chat_at ON tg_chat(at);
 -- a claim can be shared, and several sessions can then hold one resource
 ALTER TABLE locks ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false;
 DO $$ BEGIN

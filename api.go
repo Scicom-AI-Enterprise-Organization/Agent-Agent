@@ -467,7 +467,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		"AA_CHECK_TIMEOUT": shortDur(cfg.CheckTime), "AA_DIGEST_AT": cfg.DigestAt,
 		"AA_BACKUP_AT": cfg.BackupAt, "AA_BACKUP_DIR": cfg.BackupDir, "AA_BACKUP_KEEP": itoa(cfg.BackupKeep), "AA_MEM_LIMIT": strconv.FormatFloat(cfg.MemLimit, 'f', -1, 64),
 		"AA_CODEX_TRIM": bool01(cfg.CodexTrim), "AA_CODEX_KEEP": itoa(cfg.CodexKeep),
-		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_INFER_MODEL": cfg.InferModel, "AA_SWAP_AT": itoa(cfg.SwapAt),
+		"AA_TELEGRAM_NOTIFY": cfg.TGNotify, "AA_TELEGRAM_MODEL": cfg.TGModel, "AA_INFER_MODEL": cfg.InferModel, "AA_SWAP_AT": itoa(cfg.SwapAt),
 	}
 	return map[string]any{
 		"daemon": map[string]any{"version": version, "addr": cfg.Addr, "postgres": true, "dsn": maskDSN(cfg.DSN),
@@ -529,7 +529,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, opResp{OK: false, Text: "target must be vscode, terminal or tmux"})
 				return
 			}
-		case "AA_JUDGE_MODEL", "AA_INFER_MODEL":
+		case "AA_JUDGE_MODEL", "AA_INFER_MODEL", "AA_TELEGRAM_MODEL":
 			if !modelRe.MatchString(v) {
 				writeJSON(w, opResp{OK: false, Text: k + ": use haiku, sonnet, opus, fable or a full model id"})
 				return

@@ -30,7 +30,8 @@ type tgUpdate struct {
 			FirstName string `json:"first_name"`
 		} `json:"from"`
 		ReplyTo *struct {
-			MessageID int64 `json:"message_id"`
+			MessageID int64  `json:"message_id"`
+			Text      string `json:"text"`
 		} `json:"reply_to_message"`
 	} `json:"message"`
 	Tap *struct { // a tap on a button
@@ -133,6 +134,7 @@ func (s *Server) tgStatus() map[string]any {
 func (s *Server) telegram(ctx context.Context) {
 	s.tgPair = pairCode()
 	go s.tgOutbox(ctx)
+	go s.tgReader(ctx)
 	var offset int64
 	token := ""
 	for ctx.Err() == nil {
@@ -197,7 +199,7 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 
 var tgCommands = []map[string]string{
 	{"command": "ls", "description": "Sessions: what they do, tap one to talk to it"},
-	{"command": "stop", "description": "Stop talking to the chosen session"},
+	{"command": "stop", "description": "Talk to me again, not to the chosen session"},
 	{"command": "board", "description": "Shared facts and claimed resources"},
 	{"command": "rules", "description": "The rules every agent follows"},
 	{"command": "digest", "description": "The last 24 hours"},
@@ -206,11 +208,17 @@ var tgCommands = []map[string]string{
 
 const tgHelp = `Agent-Agent
 
-Just write: Claude reads who it is for and passes it on. A tap sends it elsewhere.
+Just talk. I know what every agent is doing, and I remember this chat.
+what should I look at first?
+how did the last training of tiny tts go?
+tell it to try the smaller model       passed on, its answer comes here
+open a codex in Shop on high to review the cart page
+give #5 the goal "all tests pass"
+
+To say yourself who it is for:
 #5 add streaming mode            by number
 for tiny tts, add streaming      by a few words of its name
 #5                               alone: what you write next goes to #5
-who is waiting for me?           about all of them: answered here
 all: stop using node 3           every session
 
 A session's answer comes back here. Reply to any message about a session and your reply goes to it.
@@ -245,6 +253,11 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 			}
 			s.reload()
 			s.tgPair = pairCode()
+			// nothing that was waiting in the chat before carries over to this one
+			_ = s.st.Exec(ctx, `DELETE FROM tg_links`)
+			_ = s.st.Exec(ctx, `UPDATE notifications SET tg_message_id=0 WHERE tg_message_id>0`)
+			s.st.SetKV(ctx, "tg_talk", "")
+			s.st.SetKV(ctx, "tg_last", "")
 			s.st.Event(ctx, "", "telegram", "paired with a chat")
 			say("Paired with " + s.st.Machine + ". I will tell you when a session needs you.\n\n" + tgHelp)
 		} else {
@@ -293,13 +306,23 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 			say("That session is not running any more, so it cannot read this.")
 			return
 		}
+		row, err := s.tgPut(ctx, x.ID, tgIn{text: text, from: m.MessageID}, 2)
+		if err != nil {
+			say("✗ I could not write that down, so I did not pass it on. Send it again in a moment.")
+			return
+		}
+		if row == 0 {
+			return
+		}
+		ctx = context.WithoutCancel(ctx)
 		out, _ := s.tgDeliver(ctx, x, text, m.MessageID)
 		id, _ := tgSend(ctx, cfg, chat, out, 0)
 		s.tgLink(ctx, id, x.ID, "")
+		s.tgFinished(ctx, row)
 		return
 	}
 
-	if strings.HasPrefix(text, "/") {
+	if strings.HasPrefix(text, "/") && !reTGStop.MatchString(text) {
 		cmd, rest, _ := strings.Cut(text, " ")
 		cmd = strings.ToLower(strings.SplitN(cmd, "@", 2)[0]) // "/ls@my_bot"
 		rest = strings.TrimSpace(rest)
@@ -324,9 +347,6 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 		case "/ls":
 			live, _ := s.st.Sessions(ctx, false)
 			_, _ = tgSendWith(ctx, cfg, chat, s.tgSessions(ctx)+"\nTap one to talk to it.", 0, tgButtons("talk", likely("", live, nil, s.st.KV(ctx, "tg_last")), 8))
-		case "/stop":
-			s.st.SetKV(ctx, "tg_talk", "")
-			say("Done. I ask again who your next message is for.")
 		case "/goal":
 			if need("/goal <session> <text>", first != "" && more != "") {
 				goal, check := splitCheck(more)
@@ -382,7 +402,21 @@ func (s *Server) tgHandle(ctx context.Context, u tgUpdate) {
 		return
 	}
 
-	s.tgText(ctx, cfg, text, m.MessageID, asked)
+	if reTGStop.MatchString(text) {
+		text = "/stop"
+	}
+	in := tgIn{text: text, from: m.MessageID, asked: asked}
+	if m.ReplyTo != nil {
+		in.quote = m.ReplyTo.Text
+	}
+	if _, err := s.tgPut(ctx, "", in, 1); err != nil {
+		say("✗ I could not write that down, so I will not act on it. Send it again in a moment.")
+		return
+	}
+	select {
+	case s.tgWoke <- struct{}{}:
+	default:
+	}
 }
 
 // tgSessions is /ls: one line per live session.

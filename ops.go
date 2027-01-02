@@ -176,7 +176,9 @@ func (s *Server) op(ctx context.Context, req opReq) (string, error) {
 		}
 		fyi := from != "user" && (a["to"] == "all" || a["to"] == "*")
 		if from == "user" && a["via"] == "telegram" && len(to) == 1 {
-			err = st.Exec(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, tg) VALUES ('user','user',$1,$2,1)`, to[0].ID, body)
+			var id int64
+			err = st.db.QueryRow(ctx, `INSERT INTO messages (from_session, from_name, to_session, body, tg) VALUES ('user','user',$1,$2,1) RETURNING id`, to[0].ID, body).Scan(&id)
+			a["id"] = strconv.FormatInt(id, 10) // for the chat, which may have to take it back
 		} else if from != "user" && !fyi {
 			for _, t := range to { // what a session sends another may be the answer that one waits for
 				if err = st.sendTo(ctx, from, fromName, t.ID, body); err != nil {

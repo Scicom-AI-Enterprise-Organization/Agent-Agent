@@ -18,11 +18,18 @@ if "WHAT THE PERSON WANTS TO SAY" in prompt:   # the Send dialog's "Write it wit
         sys.exit(1)
     print(json.dumps({"message": "Written out: " + note if note else "", "why": "took the note as it is" if note else "say what to tell it"}))
     sys.exit(0)
+if "DID THE PERSON ASK FOR IT?" in prompt:
+    print(json.dumps({"ok": "[[NOTASKED]]" not in prompt.split("WHAT THE PERSON WROTE NOW", 1)[1], "why": "-"}))
+    sys.exit(0)
 if "WHO IS THIS MESSAGE FOR?" in prompt:   # the answer is in the message itself: [[R {...}]]
-    said = prompt.rsplit("THE MESSAGE (", 1)[1]
+    said = prompt.rsplit("THE MESSAGE (", 1)[1].split("Reply with ONLY one JSON", 1)[0]
     if "[[BOOM]]" in said:
         sys.exit(1)
-    print(said.split("[[R ", 1)[1].split("]]", 1)[0].replace("~]", "]") if "[[R " in said else json.dumps({"to": [], "sure": False}))
+    if "[[SLOW]]" in said:
+        __import__("time").sleep(4)
+    # ~P is an e that is not in the message itself
+    turns = [t.split("]]", 1)[0].replace("~]", "]").replace("~P", "e") for t in said.split("[[R ")[1:]]
+    print(turns[min(prompt.count("=== look-up"), len(turns) - 1)] if turns else json.dumps({"to": [], "sure": False}))
     sys.exit(0)
 if "ONE AGENT STOPPED" in prompt:   # does a rule answer what it asks
     if "[[BOOM]]" in last:

@@ -20,7 +20,7 @@ class H(BaseHTTPRequestHandler):
         if method == "getMe":
             return self.reply({"ok": True, "result": {"username": "aa_test_bot"}})
         if method == "getUpdates":
-            offset = body.get("offset", 0)
+            state["seen"] = offset = max(body.get("offset", 0), state.get("seen", 0))  # what was confirmed is gone
             deadline = time.time() + 2
             while time.time() < deadline:
                 ups = []
@@ -34,7 +34,7 @@ class H(BaseHTTPRequestHandler):
                     return self.reply({"ok": True, "result": ups})
                 time.sleep(0.2)
             return self.reply({"ok": True, "result": []})
-        if method in ("editMessageText", "editMessageReplyMarkup", "answerCallbackQuery", "setMyCommands"):
+        if method in ("editMessageText", "editMessageReplyMarkup", "answerCallbackQuery", "setMyCommands", "sendChatAction"):
             with open(os.path.join(DIR, "calls.jsonl"), "a") as f:
                 f.write(json.dumps({"method": method, **body}) + "\n")
             return self.reply({"ok": True, "result": True})

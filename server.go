@@ -24,11 +24,14 @@ type Server struct {
 	started time.Time
 	busy    sync.Mutex // one restore pass at a time
 	ticks   int
-	gpus    gpuWatch // the GPU boxes in boxes.json and what runs on them (gpus.go)
-	tgPair  string   // code that pairs a Telegram chat with this supervisor
-	tgBot   string   // the bot's username, once the token has been checked
-	tgErr   string   // last Telegram error, shown on the settings page
-	lastDay string   // day of the last housekeeping pass
+	gpus    gpuWatch      // the GPU boxes in boxes.json and what runs on them (gpus.go)
+	tgWoke  chan struct{} // a message from Telegram waits to be read
+	arrived sync.Map      // by launch: the session that reported in from it
+	tgNames sync.Map      // names of sessions that are opening from the chat
+	tgPair  string        // code that pairs a Telegram chat with this supervisor
+	tgBot   string        // the bot's username, once the token has been checked
+	tgErr   string        // last Telegram error, shown on the settings page
+	lastDay string        // day of the last housekeeping pass
 
 	deciding sync.Map          // sessions whose idle check is running (see decideIdle)
 	folder   folderState       // what sessions sharing a folder should hear about each other (folder.go)
@@ -113,7 +116,7 @@ func runServe(cfg Config) error {
 		}
 	}
 	defer st.Close()
-	s := &Server{cfg: cfg, st: st, started: time.Now(), quit: ctx.Done()}
+	s := &Server{cfg: cfg, st: st, started: time.Now(), quit: ctx.Done(), tgWoke: make(chan struct{}, 1)}
 	_ = st.Exec(ctx, `UPDATE sessions SET status='ended', pid=0 WHERE status NOT IN ('ended','dead') AND machine=$2 AND cwd ~ $1`, throwaway, st.Machine)
 
 	s.loadBoxes(ctx)
