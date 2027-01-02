@@ -132,6 +132,14 @@ try:
         ok("EXCEPTION" not in log and events() == "goal_paused,goal_done", "Mark done works, on a paused goal too", (events(), log))
 
         fresh_goal()
+        sql("update goals set note=(select string_agg('12-12 09:40 step '||i||' '||repeat('x',90), E'\\n' order by i) from generate_series(1,400) i)")
+        size = len(urllib.request.urlopen(URL + "/api/state", timeout=20).read())
+        v, log = browse(session, "(() => [document.querySelector('#notes-more').textContent.includes('step 1 '), document.querySelector('.notes').textContent.includes('step 400 ')])()",
+                        "(async () => { document.querySelector('#notes-more').open = true; for (let i = 0; i < 50 && !document.querySelector('#notes-more').textContent.includes('step 1 '); i++) await new Promise((r) => setTimeout(r, 200)); return [document.querySelector('#notes-more').textContent.includes('step 1 '), document.querySelectorAll('.notes .n').length]; })()",
+                        "(async () => { await fetch('/op', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'goal_progress', session: '%s', args: { note: 'one more' } }) }); await new Promise((r) => setTimeout(r, 7000)); return [document.querySelector('#notes-more').open, document.querySelectorAll('.notes .n').length]; })()" % SID)
+        ok("EXCEPTION" not in log and v == [[False, True], [True, 403], [True, 404]] and size < 40000, "a long goal comes with its newest notes, and all of them once unfolded", (size, v, log))
+
+        fresh_goal()
         v, log = browse(session, click(".page-head .actions", "wake"), TOAST)
         ok("EXCEPTION" not in log and "terminal" in (v[1:2] or [""])[0], "a button that fails says why", (v, log))
 

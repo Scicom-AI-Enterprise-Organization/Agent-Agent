@@ -114,6 +114,7 @@ func runServe(cfg Config) error {
 	}
 	defer st.Close()
 	s := &Server{cfg: cfg, st: st, started: time.Now(), quit: ctx.Done()}
+	_ = st.Exec(ctx, `UPDATE sessions SET status='ended', pid=0 WHERE status NOT IN ('ended','dead') AND machine=$2 AND cwd ~ $1`, throwaway, st.Machine)
 
 	s.loadBoxes(ctx)
 
@@ -215,11 +216,20 @@ func (s *Server) handleHook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// throwaway is a folder a script made with mkdtemp for one short run. A job that asks Codex about
+// thousands of items starts one there each time: none of them is an agent anybody works with.
+const throwaway = `^(/private)?(/var/folders/[^/]+/[^/]+/T|/tmp)/tmp[a-z0-9_]{8}$`
+
+var reThrowaway = regexp.MustCompile(throwaway)
+
 var goalPrefix = regexp.MustCompile(`(?is)^\s*goal\s*:\s*(.+?)\s*$`)
 
 const fromAA = "[agent-agent]"
 
 func (s *Server) hook(ctx context.Context, req hookReq, in hookIn) (map[string]any, error) {
+	if reThrowaway.MatchString(in.Cwd) {
+		return map[string]any{}, nil
+	}
 	st := s.st
 	mode := in.PermissionMode
 	if req.Agent == "codex" {

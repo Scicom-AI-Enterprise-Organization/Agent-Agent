@@ -95,7 +95,18 @@
 
   let notesOpen = false;
   const noteRow = (n) => { const m = n.match(/^(\d\d-\d\d \d\d:\d\d) (.*)$/); return `<div class="n"><time>${m ? m[1] : "paused"}</time><span>${esc(m ? m[2] : n)}</span></div>`; };
-  document.addEventListener("toggle", (e) => { if (e.target.id === "notes-more") notesOpen = e.target.open; }, true);
+  // a long goal comes with its newest notes only ("…" first); all of them are fetched when unfolded
+  const ALL = {}, lines = (t) => (t || "").split("\n").filter(Boolean);
+  const allRows = (id) => `<summary>All notes</summary>` + (ALL[id] ? lines(ALL[id].note).map(noteRow).join("") : '<div class="n"><time></time><span>Loading…</span></div>');
+  function loadNotes(id, at) {
+    if (!AA.goalnote || (ALL[id] && ALL[id].at === at)) return;
+    AA.goalnote(id).then((r) => { ALL[id] = { at, note: r.note }; const d = $("#notes-more"); if (d && d.dataset.cut === String(id)) d.innerHTML = allRows(id); }).catch(() => {});
+  }
+  document.addEventListener("toggle", (e) => {
+    if (e.target.id !== "notes-more") return;
+    notesOpen = e.target.open;
+    if (notesOpen && e.target.dataset.cut) loadNotes(e.target.dataset.cut, e.target.dataset.at); // also after each redraw: it may have grown
+  }, true);
   function goalCard(s, history, st) {
     const g = s.goal || s.last_goal;
     if (!g || g.status === "replaced") {
@@ -104,7 +115,7 @@
     }
     const active = !!s.goal, held = UI.paused(s);
     const pct = Math.min(100, Math.round((g.nudges / Math.max(1, g.max_nudges)) * 100));
-    const notes = (g.note || "").split("\n").filter(Boolean);
+    const cut = (g.note || "").startsWith("…\n"), notes = lines(g.note).slice(cut ? 1 : 0);
     const state = {
       done: ["good", "circle-check", "Finished."], blocked: ["warn", "hand", "Paused: it needs you. Reply in the session (or send a message) and the goal picks up again."],
       stalled: ["bad", "triangle-alert", "Stopped pushing. Type in the session to re-arm it, or set the goal again."], cancelled: ["", "x", "Dropped."],
@@ -121,7 +132,7 @@
         ${g.check ? `<div class="checkbox"><div class="row wrap"><span class="lbl">Done when this exits 0</span><code class="cmd">${esc(g.check)}</code>${g.check_at ? `<span class="pill ${g.check_ok ? "good" : "bad"}">${g.check_ok ? "Passed" : "Failed"}</span><span class="muted">${rel(g.check_at)}</span>` : '<span class="muted">not run yet: it runs the next time the session stops</span>'}</div>${g.check_at && g.check_out ? `<details><summary>Output of the last run</summary><pre>${esc(g.check_out)}</pre></details>` : ""}</div>` : ""}
         ${active && latestLine(s) ? `<div class="nowline"><span class="lbl">Latest${latestLine(s).lead ? " · " + latestLine(s).lead : ""}</span><span class="tx">${esc(latestLine(s).text)}</span><time>${rel(latestLine(s).at)}</time></div>` : ""}
         ${active && g.stuck >= 2 ? `<div class="notice warn" style="margin-top:12px">${icon("rotate-cw")}<div><strong>Going in circles.</strong> It has stopped in the same place ${g.stuck + 1} times and has been told to change approach. After 5 its goal is stalled.</div></div>` : ""}
-        ${notes.length ? `<div class="notes">${notes.length > 3 ? `<details id="notes-more" ${notesOpen ? "open" : ""}><summary>${notes.length - 3} earlier note${notes.length > 4 ? "s" : ""}</summary>${notes.slice(0, -3).map(noteRow).join("")}</details>` : ""}${notes.slice(-3).map(noteRow).join("")}</div>` : ""}
+        ${notes.length ? `<div class="notes">${cut ? `<details id="notes-more" data-cut="${g.id}" data-at="${g.updated_at}" ${notesOpen ? "open" : ""}>${allRows(g.id)}</details>` : notes.length > 3 ? `<details id="notes-more" ${notesOpen ? "open" : ""}><summary>${notes.length - 3} earlier note${notes.length > 4 ? "s" : ""}</summary>${notes.slice(0, -3).map(noteRow).join("")}</details>` : ""}${notes.slice(-3).map(noteRow).join("")}</div>` : ""}
       </div>
       ${history.length ? `<div class="card-foot">${icon("history", "sm")}<span>${history.length} earlier goal${history.length > 1 ? "s" : ""}: ${history.slice(0, 3).map((h) => `${esc(h.text.slice(0, 46))}${h.text.length > 46 ? "…" : ""} <b style="color:var(--text-2)">${h.status}</b>`).join(" · ")}</span><a class="link" href="goals.html?q=${encodeURIComponent(s.name)}" style="margin-left:auto">All goals</a></div>` : ""}
     </div>`;

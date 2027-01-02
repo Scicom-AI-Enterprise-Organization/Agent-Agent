@@ -28,6 +28,7 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
   window.AA = {
     live: true,
     state: () => fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(20000) }).then(json),
+    goalnote: (id) => fetch("/api/goalnote?id=" + id, { cache: "no-store" }).then(json),
     op: (op, args) => fetch("/op", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op, args: args || {} }) }).then(json),
     saveSettings: (kv) => fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(kv) }).then(json),
     metrics: (range) => fetch("/api/metrics?range=" + encodeURIComponent(range), { cache: "no-store" }).then(json),
@@ -58,6 +59,15 @@ const liveDataJS = `/* Agent-Agent dashboard: live data source (served by the da
 
 func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/state", s.handleState)
+	mux.HandleFunc("GET /api/goalnote", func(w http.ResponseWriter, r *http.Request) { // all of it: the state carries the newest part
+		id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+		var note string
+		if err := s.st.db.QueryRow(r.Context(), `SELECT note FROM goals WHERE id=$1`, id).Scan(&note); err != nil {
+			http.Error(w, "no such goal", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]string{"note": note})
+	})
 	mux.HandleFunc("POST /api/settings", s.handleSettings)
 	mux.HandleFunc("GET /api/metrics", s.handleMetrics)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
@@ -179,6 +189,18 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// newest: a note longer than n characters, of which only the end was read, begins with a whole line. Goals that run for
+// weeks gather hundreds of kilobytes of progress, and this answer is asked for every few seconds.
+func newest(note string, n int) string {
+	if len([]rune(note)) <= n {
+		return note
+	}
+	if _, rest, ok := strings.Cut(note, "\n"); ok {
+		note = rest
+	}
+	return "…\n" + note
+}
+
 func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	st, cfg := s.st, s.c()
 	db := st.db
@@ -187,7 +209,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	goals := []*goalJSON{}
 	active, last := map[string]*goalJSON{}, map[string]*goalJSON{}
 	rows, err := db.Query(ctx, `SELECT g.id, g.session_id, s.name, g.text, g.status, g.nudges, g.max_nudges,
-		g.note, g.recheck_at, g.created_at, g.updated_at, g.check_cmd, g.check_ok, g.check_out, g.check_at, g.stuck, g.wake_msg
+		right(g.note, 4001), g.recheck_at, g.created_at, g.updated_at, g.check_cmd, g.check_ok, g.check_out, g.check_at, g.stuck, g.wake_msg
 		FROM goals g JOIN sessions s ON s.id=g.session_id ORDER BY g.id DESC LIMIT 300`)
 	if err != nil {
 		return nil, err
@@ -199,6 +221,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 			rows.Close()
 			return nil, err
 		}
+		g.Note = newest(g.Note, 4000)
 		goals = append(goals, g)
 		if g.Status == "active" {
 			active[g.SessionID] = g
@@ -243,7 +266,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 	// live sessions, plus exited ones from the last 7 days
 	sessions, listed := []sessionJSON{}, []*Session{}
 	srows, err := db.Query(ctx, `SELECT `+sessionCols+` FROM sessions
-		WHERE status NOT IN ('ended','dead') OR last_seen > now() - interval '7 days'
+		WHERE (status NOT IN ('ended','dead') OR last_seen > now() - interval '7 days') AND cwd !~ '`+throwaway+`'
 		ORDER BY (status IN ('ended','dead')), name LIMIT 300`)
 	if err != nil {
 		return nil, err
@@ -367,7 +390,7 @@ func (s *Server) state(ctx context.Context) (map[string]any, error) {
 		return nil, err
 	}
 	behind := []string{} // live sessions that have not read the rules as they are now
-	if rows, err := st.db.Query(ctx, `SELECT id FROM sessions WHERE rules <> CASE agent WHEN 'codex' THEN $2 ELSE $1 END`,
+	if rows, err := st.db.Query(ctx, `SELECT id FROM sessions WHERE status NOT IN ('ended','dead') AND rules <> CASE agent WHEN 'codex' THEN $2 ELSE $1 END`,
 		rulesMark(rulesFor(rules, "claude")), rulesMark(rulesFor(rules, "codex"))); err == nil {
 		for rows.Next() {
 			var id string
