@@ -522,7 +522,9 @@ func loadAgent(label string, prog []string, env map[string]string, logPath strin
 	for _, a := range prog {
 		fmt.Fprintf(&b, "<string>%s</string>", xmlEsc(a))
 	}
-	b.WriteString("</array>\n  <key>RunAtLoad</key><true/>\n")
+	// Without a type launchd runs it below every app: on a busy computer the supervisor then answers
+	// last, and looks dead.
+	b.WriteString("</array>\n  <key>RunAtLoad</key><true/>\n  <key>ProcessType</key><string>Interactive</string>\n")
 	if keepAlive {
 		b.WriteString("  <key>KeepAlive</key><true/>\n  <key>ThrottleInterval</key><integer>5</integer>\n")
 	} else {
